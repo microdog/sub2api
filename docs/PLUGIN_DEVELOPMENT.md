@@ -139,7 +139,7 @@ UI 是插件包内的静态页面，不需要修改 Sub2API 前端源码。宿�
 }
 ```
 
-打包器会自动填充目标平台运行时、UI 和运行时文件的 SHA-256。清单中的 `requires.sub2api` 是硬兼容范围；`tested_sub2api_versions` 应只填写真实验证过的版本；`recommended_sub2api_version` 用于管理页面展示。当前宿主仅处理 `openai.oauth.outbound_transport.v1`，声明其他能力不会自动产生新路由。后续增加 Provider 支持时，会在协议、能力清单和宿主路由完成适配后，再补充对应的清单示例。
+打包器会自动填充目标平台运行时、UI 和运行时文件的 SHA-256。清单中的 `requires.sub2api` 是硬兼容范围；`tested_sub2api_versions` 应只填写真实验证过的版本；`recommended_sub2api_version` 用于管理页面展示。宿主支持 `openai.oauth.outbound_transport.v1` 和 `gateway.content_processor.v1`，每个包声明一个能力。两者可同时安装和启用，具体路由和生命周期相互独立。内容能力的清单和流协议见下文。
 
 ## 7. 生成密钥并签名
 
@@ -228,6 +228,16 @@ SUB2API_TEST_PLUGIN_PACKAGE=plugins/my-openai-plugin/dist/my-openai-plugin.s2plu
 
 Sub2API 后续会持续补充更多 Provider 的插件适配说明，包括能力标识、请求和响应契约、配置字段、UI Bridge 使用方式、版本兼容要求以及测试清单。本文会随着这些能力的落地继续更新，Provider 专属章节会放在本节之后。
 
-## 12. 示例仓库预留
+## 12. 内容处理插件
+
+内容包声明 `gateway.content_processor.v1`，`platform` 和 `account_type` 均为 `*`，`requires.content_api` 为 `1`。共用的 `plugin_protocol`、`ui_bridge` 保持 `1`，已有的 `transport_api: 1` 可保留。入口使用 `pluginv1.ServeContent` 并实现 `ContentPluginServer`。GetInfo 返回 `content_api_version=1`，能力列表与清单中的唯一能力一致。
+
+Process 在单个双向流中完成请求和响应处理。宿主先发送 `start`、`body_chunk*`、`body_end`，插件完整转换后发送 `prepared_body_chunk*` 和 `decision`。宿主获得允许决定后才继续网关处理。每个字节块最大 64 KiB，原始和转换后的请求体均受实际 `max_body_bytes` 上限约束。
+
+响应通过 `response_start` 开始并以 `response_ack` 应答。每个 `response_chunk` 或 `response_flush` 对应零到多个输出块及一个 `response_ack`。最终 `response_end` 对应剩余输出和 `finished`。请求取消时及时释放流资源，配置变更时保留已开始请求所用的配置及映射。
+
+内容插件先经配置页保存完整规范化配置，再以 100% 比例启用。生成的映射密钥由宿主加密保存，后续校验保持该值稳定。HostService 提供插件自己的 KV 命名空间，内容能力仅接收认证建立的用户、API Key、组和内容元数据。命中信息只返回分类、动作及数量，错误描述保持固定安全文本。
+
+## 13. 示例仓库预留
 
 后续计划提供独立的插件示例仓库，用于存放可复用的运行时骨架、UI 组件、打包工具和各 Provider 的最小实现。目前示例仓库尚未准备完成，因此暂不提供地址；正式发布后会在这里补充仓库地址、适用的 Sub2API 版本、示例插件版本和构建说明。

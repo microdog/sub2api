@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"strings"
 
-	pluginv1 "github.com/Wei-Shaw/sub2api/pkg/pluginapi/v1"
 	"golang.org/x/mod/semver"
 )
 
@@ -20,11 +19,10 @@ func EvaluatePluginCompatibility(manifest PluginManifest, host PluginHostInfo) P
 		RecommendedSub2API: manifest.Requires.RecommendedSub2APIVersion,
 		PluginProtocol:     manifest.Requires.PluginProtocol,
 		TransportAPI:       manifest.Requires.TransportAPI,
+		ContentAPI:         manifest.Requires.ContentAPI,
 		UIBridge:           manifest.Requires.UIBridge,
 	}
-	if manifest.Requires.PluginProtocol != pluginv1.ProtocolVersion ||
-		manifest.Requires.TransportAPI != pluginv1.TransportAPIVersion ||
-		manifest.Requires.UIBridge != pluginv1.UIBridgeVersion {
+	if manifest.validateCapability() != nil || !manifest.protocolCompatible() {
 		result.Status = "incompatible"
 		result.Message = "插件协议版本与当前 Sub2API 不兼容"
 		return result

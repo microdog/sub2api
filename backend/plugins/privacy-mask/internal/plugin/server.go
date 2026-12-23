@@ -1,0 +1,168 @@
+package plugin
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	pluginv1 "github.com/Wei-Shaw/sub2api/pkg/pluginapi/v1"
+	hcplugin "github.com/hashicorp/go-plugin"
+	"google.golang.org/grpc"
+)
+
+// Server implements the standalone content capability. Every Process call owns
+// its engine and mapping cache. Configuration snapshots are immutable.
+type Server struct {
+	pluginv1.UnimplementedContentPluginServer
+	config     atomic.Pointer[settings]
+	configMu   sync.Mutex
+	hostMu     sync.RWMutex
+	broker     *hcplugin.GRPCBroker
+	connection *grpc.ClientConn
+	host       pluginv1.HostServiceClient
+	sessions   chan struct{}
+	active     atomic.Int64
+	completed  atomic.Int64
+	blocked    atomic.Int64
+	failed     atomic.Int64
+	hits       atomic.Int64
+	unresolved atomic.Int64
+}
+
+func New() *Server {
+	return &Server{sessions: make(chan struct{}, 16)}
+}
+
+func (s *Server) SetHostBroker(broker *hcplugin.GRPCBroker) {
+	s.hostMu.Lock()
+	defer s.hostMu.Unlock()
+	s.broker = broker
+}
+
+func (s *Server) hostClient() pluginv1.HostServiceClient {
+	s.hostMu.RLock()
+	defer s.hostMu.RUnlock()
+	return s.host
+}
+
+func (s *Server) GetInfo(context.Context, *pluginv1.GetInfoRequest) (*pluginv1.GetInfoResponse, error) {
+	return &pluginv1.GetInfoResponse{
+		PluginId: ID, PluginVersion: Version, ProtocolVersion: pluginv1.ProtocolVersion,
+		ContentApiVersion: pluginv1.ContentAPIVersion, Capabilities: []string{capability},
+	}, nil
+}
+
+func (s *Server) status() string {
+	value, _ := json.Marshal(map[string]any{
+		"config_ready": s.config.Load() != nil,
+		"host_ready":   s.hostClient() != nil,
+		"active":       s.active.Load(), "completed": s.completed.Load(),
+		"blocked": s.blocked.Load(), "failed": s.failed.Load(),
+		"hits": s.hits.Load(), "unresolved": s.unresolved.Load(),
+	})
+	return string(value)
+}
+
+func (s *Server) Health(context.Context, *pluginv1.HealthRequest) (*pluginv1.HealthResponse, error) {
+	ready := s.config.Load() != nil && s.hostClient() != nil
+	message := "Privacy masking is ready"
+	if !ready {
+		message = "Save configuration and connect host mapping storage before enabling privacy masking"
+	}
+	return &pluginv1.HealthResponse{Healthy: ready, Message: message, StatusJson: s.status()}, nil
+}
+
+func (s *Server) ValidateConfig(_ context.Context, request *pluginv1.ValidateConfigRequest) (*pluginv1.ValidateConfigResponse, error) {
+	s.configMu.Lock()
+	defer s.configMu.Unlock()
+	config, err := parseConfig(request.GetConfigJson(), s.config.Load(), true)
+	if err != nil {
+		return &pluginv1.ValidateConfigResponse{Message: err.Error()}, nil
+	}
+	raw, err := json.Marshal(config.config)
+	if err != nil {
+		return &pluginv1.ValidateConfigResponse{Message: "Unable to normalize configuration"}, nil
+	}
+	return &pluginv1.ValidateConfigResponse{Valid: true, NormalizedConfigJson: raw}, nil
+}
+
+func (s *Server) ApplyConfig(_ context.Context, request *pluginv1.ApplyConfigRequest) (*pluginv1.ApplyConfigResponse, error) {
+	s.configMu.Lock()
+	defer s.configMu.Unlock()
+	config, err := parseConfig(request.GetConfigJson(), s.config.Load(), false)
+	if err != nil {
+		return &pluginv1.ApplyConfigResponse{Message: err.Error()}, nil
+	}
+	s.config.Store(config)
+	return &pluginv1.ApplyConfigResponse{Applied: true}, nil
+}
+
+func (s *Server) InitHostServices(ctx context.Context, request *pluginv1.InitHostServicesRequest) (*pluginv1.InitHostServicesResponse, error) {
+	s.hostMu.Lock()
+	defer s.hostMu.Unlock()
+	if s.host != nil {
+		return &pluginv1.InitHostServicesResponse{Ready: true}, nil
+	}
+	if request == nil || request.HostServiceApiVersion < 1 || request.HostServiceId == 0 || s.broker == nil {
+		return &pluginv1.InitHostServicesResponse{Message: "Host mapping storage broker is required"}, nil
+	}
+	connection, err := s.broker.Dial(request.HostServiceId)
+	if err != nil {
+		return &pluginv1.InitHostServicesResponse{Message: "Unable to connect host mapping storage"}, nil
+	}
+	if ctx.Err() != nil {
+		_ = connection.Close()
+		return nil, ctx.Err()
+	}
+	s.connection = connection
+	s.host = pluginv1.NewHostServiceClient(connection)
+	return &pluginv1.InitHostServicesResponse{Ready: true}, nil
+}
+
+func (s *Server) TestConfig(ctx context.Context, request *pluginv1.TestConfigRequest) (*pluginv1.TestConfigResponse, error) {
+	started := time.Now()
+	result := &pluginv1.TestConfigResponse{}
+	defer func() {
+		result.LatencyMs = time.Since(started).Milliseconds()
+		result.StatusJson = s.status()
+	}()
+	config, err := parseConfig(request.GetConfigJson(), s.config.Load(), false)
+	if err != nil {
+		result.Message = err.Error()
+		return result, nil
+	}
+	store, _, err := newMappingStore(ctx, s.hostClient(), config, &pluginv1.ContentRequestStart{})
+	if err != nil {
+		result.Message = "Host mapping storage is unavailable"
+		return result, nil
+	}
+	var random [32]byte
+	if _, err = rand.Read(random[:]); err != nil {
+		result.Message = "Unable to initialize the storage test"
+		return result, nil
+	}
+	placeholder := "__S2API_MASK_" + hex.EncodeToString(random[:]) + "__"
+	store.ttl = 60
+	if err = store.persist(map[string]string{placeholder: "privacy-mask-storage-test"}); err == nil {
+		var restored string
+		restored, err = store.resolve(placeholder)
+		if restored != "privacy-mask-storage-test" {
+			err = errStore
+		}
+	}
+	key, _ := store.storageKey(placeholder)
+	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), storeTimeout)
+	_, cleanupErr := store.client.KVDelete(cleanupCtx, &pluginv1.KVDeleteRequest{Namespace: mappingNamespace, Key: key})
+	cancel()
+	if err != nil || cleanupErr != nil {
+		result.Message = "Encrypted mapping storage round-trip failed"
+		return result, nil
+	}
+	result.Success = true
+	result.Message = "Policy validated and encrypted mapping storage round-trip passed"
+	return result, nil
+}

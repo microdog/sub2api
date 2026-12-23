@@ -229,7 +229,7 @@
                 max="100"
                 step="1"
                 class="mt-2 w-full accent-primary-600"
-                :disabled="hasEnabledBinding(plugin)"
+                :disabled="hasEnabledBinding(plugin) || isContentPlugin(plugin)"
                 @input="setRollout(plugin.id, $event)"
               />
             </div>
@@ -439,10 +439,13 @@ async function handleFileSelected(event: Event): Promise<void> {
 }
 
 function currentRollout(plugin: PluginInstallation): number {
-  return (
-    plugin.bindings.find(
-      (binding) => binding.capability === "openai.oauth.outbound_transport.v1",
-    )?.rollout_percent || 100
+  if (isContentPlugin(plugin)) return 100;
+  return plugin.bindings[0]?.rollout_percent || 100;
+}
+
+function isContentPlugin(plugin: PluginInstallation): boolean {
+  return plugin.bindings.some(
+    (binding) => binding.capability === "gateway.content_processor.v1",
   );
 }
 
@@ -466,7 +469,7 @@ async function enablePlugin(plugin: PluginInstallation): Promise<void> {
     await pluginStepUp.run(() =>
       adminAPI.plugins.enable(
         plugin.id,
-        rolloutValues.value[plugin.id] || 100,
+        isContentPlugin(plugin) ? 100 : rolloutValues.value[plugin.id] || 100,
         acceptUntested,
       ),
     );

@@ -7,6 +7,16 @@ import (
 	"google.golang.org/grpc"
 )
 
+// LifecycleClient contains the RPCs shared by all plugin capabilities.
+type LifecycleClient interface {
+	GetInfo(context.Context, *GetInfoRequest, ...grpc.CallOption) (*GetInfoResponse, error)
+	Health(context.Context, *HealthRequest, ...grpc.CallOption) (*HealthResponse, error)
+	ValidateConfig(context.Context, *ValidateConfigRequest, ...grpc.CallOption) (*ValidateConfigResponse, error)
+	ApplyConfig(context.Context, *ApplyConfigRequest, ...grpc.CallOption) (*ApplyConfigResponse, error)
+	TestConfig(context.Context, *TestConfigRequest, ...grpc.CallOption) (*TestConfigResponse, error)
+	InitHostServices(context.Context, *InitHostServicesRequest, ...grpc.CallOption) (*InitHostServicesResponse, error)
+}
+
 const (
 	// ProtocolVersion 是宿主与插件进程握手协议版本。
 	ProtocolVersion = 1
@@ -22,8 +32,11 @@ const (
 	// （状态/调度/限流/暂停原因等），供插件排除不可调度账号。纯加法变更，v1
 	// 插件忽略新字段即可继续工作。
 	HostServiceAPIVersion = 2
-	// TransportPluginName 是 go-plugin 中注册的唯一能力名称。
-	TransportPluginName = "oauth_transport"
+	// TransportPluginName 是 go-plugin 中注册的传输能力名称。
+	TransportPluginName  = "oauth_transport"
+	ContentAPIVersion    = 1
+	ContentPluginName    = "content_processor"
+	ContentMaxChunkBytes = 64 * 1024
 )
 
 // HandshakeConfig 防止普通可执行文件被误当成 Sub2API 插件启动。
@@ -71,7 +84,41 @@ func (p *GRPCPlugin) GRPCClient(_ context.Context, broker *hcplugin.GRPCBroker, 
 func ClientPluginMap() map[string]hcplugin.Plugin {
 	return map[string]hcplugin.Plugin{
 		TransportPluginName: &GRPCPlugin{},
+		ContentPluginName:   &ContentGRPCPlugin{},
 	}
+}
+
+// ContentClient bundles the content RPC client and its reverse-service broker.
+type ContentClient struct {
+	ContentPluginClient
+	Broker *hcplugin.GRPCBroker
+}
+
+// ContentGRPCPlugin registers the independent content capability.
+type ContentGRPCPlugin struct {
+	hcplugin.NetRPCUnsupportedPlugin
+	Impl ContentPluginServer
+}
+
+func (p *ContentGRPCPlugin) GRPCServer(broker *hcplugin.GRPCBroker, server *grpc.Server) error {
+	RegisterContentPluginServer(server, p.Impl)
+	if receiver, ok := p.Impl.(HostBrokerReceiver); ok {
+		receiver.SetHostBroker(broker)
+	}
+	return nil
+}
+
+func (p *ContentGRPCPlugin) GRPCClient(_ context.Context, broker *hcplugin.GRPCBroker, conn *grpc.ClientConn) (any, error) {
+	return &ContentClient{ContentPluginClient: NewContentPluginClient(conn), Broker: broker}, nil
+}
+
+// ServeContent starts a process exposing the content capability.
+func ServeContent(impl ContentPluginServer) {
+	hcplugin.Serve(&hcplugin.ServeConfig{
+		HandshakeConfig: HandshakeConfig,
+		Plugins:         map[string]hcplugin.Plugin{ContentPluginName: &ContentGRPCPlugin{Impl: impl}},
+		GRPCServer:      hcplugin.DefaultGRPCServer,
+	})
 }
 
 // Serve 启动一个实现了传输协议的插件进程。

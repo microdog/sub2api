@@ -25,8 +25,11 @@ ui/assets/...
 - `recommended_sub2api_version`：建议宿主版本。
 - `tested_sub2api_versions`：发布者真实验证过的版本。
 - `plugin_protocol`：进程握手协议。
-- `transport_api`：请求和响应帧协议。
+- `transport_api`：传输能力请求和响应帧协议，当前为 `1`。
+- `content_api`：内容能力 Process 协议，当前为 `1`。内容清单独立声明该字段，并可保留 `transport_api: 1`。
 - `ui_bridge`：配置 UI 消息协议。
+
+每个包声明且只能声明一个能力。传输范围固定为 `openai/oauth`，内容范围固定为 `*/*`。插件安装后默认停用，内容插件先保存配置，随后以 100% 比例启用。
 
 ## 签名
 

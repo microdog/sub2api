@@ -1,0 +1,80 @@
+package plugin
+
+import (
+	"bytes"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"io"
+
+	"github.com/Wei-Shaw/sub2api/pkg/masking"
+)
+
+const (
+	ID             = "microdog.privacy-mask"
+	Version        = "0.1.0"
+	capability     = "gateway.content_processor.v1"
+	defaultTTL     = int64(86400)
+	maxTTL         = int64(90 * 86400)
+	maxConfigBytes = 256 << 10
+)
+
+// Config is persisted by the host's encrypted configuration service.
+type Config struct {
+	MappingKey        string         `json:"mapping_key"`
+	Policy            masking.Policy `json:"policy"`
+	MappingTTLSeconds int64          `json:"mapping_ttl_seconds"`
+}
+
+type settings struct {
+	config Config
+	key    []byte
+}
+
+func parseConfig(raw []byte, current *settings, generate bool) (*settings, error) {
+	if len(raw) > maxConfigBytes {
+		return nil, errors.New("Configuration exceeds the size limit")
+	}
+	config := Config{Policy: masking.Policy{Secrets: true}, MappingTTLSeconds: defaultTTL}
+	if len(bytes.TrimSpace(raw)) == 0 {
+		raw = []byte("{}")
+	}
+	if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+		return nil, errors.New("Configuration must be a JSON object")
+	}
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	if decoder.Decode(&config) != nil || decoder.Decode(new(any)) != io.EOF {
+		return nil, errors.New("Configuration must contain one valid JSON object with supported fields")
+	}
+	if config.MappingTTLSeconds < 1 || config.MappingTTLSeconds > maxTTL {
+		return nil, errors.New("Mapping retention must be between 1 and 7776000 seconds")
+	}
+	if err := masking.ValidatePolicy(config.Policy); err != nil {
+		return nil, errors.New("Policy is invalid or exceeds a detector, word, rule, or exclusion limit")
+	}
+	if config.MappingKey == "" {
+		if !generate {
+			return nil, errors.New("Save the plugin configuration once before enabling privacy masking")
+		}
+		if current != nil {
+			config.MappingKey = current.config.MappingKey
+		} else {
+			key := make([]byte, 32)
+			if _, err := rand.Read(key); err != nil {
+				return nil, errors.New("Unable to initialize the mapping key")
+			}
+			config.MappingKey = base64.StdEncoding.EncodeToString(key)
+		}
+	}
+	key, err := base64.StdEncoding.Strict().DecodeString(config.MappingKey)
+	if err != nil || len(key) != 32 {
+		return nil, errors.New("Mapping key must encode exactly 32 bytes in standard Base64")
+	}
+	config.MappingKey = base64.StdEncoding.EncodeToString(key)
+	if current != nil && !bytes.Equal(key, current.key) {
+		return nil, errors.New("The existing mapping key must be preserved when updating policy")
+	}
+	return &settings{config: config, key: key}, nil
+}

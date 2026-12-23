@@ -19,9 +19,11 @@
 
 独立进程是代码和发布边界，不是操作系统安全沙箱。插件拥有 Sub2API 服务用户所拥有的文件和网络权限，因此只应安装可信发布者的签名包。闭源二进制可提高源码分发门槛，但不能承诺无法反编译。
 
-## 初期能力边界
+## 能力边界
 
-当前只接受 `openai.oauth.outbound_transport.v1`：
+每个安装包声明一个能力。宿主可以同时启用一个 `openai.oauth.outbound_transport.v1` 传输插件和一个 `gateway.content_processor.v1` 内容插件。两者拥有独立路由、配置、健康状态和进程生命周期。
+
+`openai.oauth.outbound_transport.v1` 的范围如下。
 
 - 仅匹配 `platform=openai` 且 `account_type=oauth` 的上游 HTTP 请求。
 - API Key 账号、其他 provider、OAuth 登录与 Token 刷新流程不进入插件。
@@ -30,9 +32,25 @@
 - Sub2API 继续负责响应状态处理、SSE 解析、错误映射、用量统计、计费和下游输出。
 - 灰度比例以账号 ID 稳定分桶，未命中的 OAuth 账号继续使用原有内置路径。
 
+## 内容处理能力
+
+内容清单使用 `gateway.content_processor.v1`，范围固定为 `platform="*"`、`account_type="*"`，启用比例固定为 `100`。内容插件入口调用 `pluginv1.ServeContent`，实现 `ContentPluginServer`。其生命周期 RPC 与传输服务一致，Go SDK 提供共用的 `LifecycleClient`。
+
+`Process` 是单请求拥有的双向流，所有字节帧最大为 64 KiB。宿主提供认证建立的 `user_id`、`api_key_id`、`group_id`，以及协议、路径和实际请求体大小上限。内容插件经 HostService 获得自己的 KV 命名空间，账号目录与出站凭据服务仅授权给对应传输能力。
+
+1. 宿主发送 `ContentProcessRequest.start`、`body_chunk`、`body_end`。
+2. 插件完整处理请求并发送 `ContentProcessResponse.prepared_body_chunk`，最后发送 `decision`。宿主收齐已转换请求和允许决定后才调用下游处理器及上游服务。
+3. 宿主发送 `response_start`，插件回复 `response_ack=true`。响应元数据仅包含状态码、Content-Type 和 Content-Encoding。
+4. 每个 `response_chunk` 或 `response_flush` 对应零到多个输出 `response_chunk`，以 `response_ack=true` 结束当前交换。
+5. 宿主发送 `response_end`，插件发送剩余输出并以 `finished=true` 结束。
+
+`decision.hits` 仅携带种类、动作和次数。拒绝决定包含 4xx 状态码和安全错误类型，宿主使用固定错误描述。流错误、越界分块、错误帧顺序及运行时不可用均使请求失败关闭。宿主在每次网关准入时通过同一条数据库语句读取当前启用绑定和配置，并校验本实例的运行时版本。远端启用尚未同步、配置已更新、绑定冲突及数据库读取失败均执行失败关闭。该数据库快照确定请求使用的策略代际，快照之后提交的变更作用于后续准入请求。
+
+管理员先保存内容插件配置，再启用插件。宿主将规范化配置加密持久化，启用和实例恢复时要求规范化结果与已保存值一致，确保映射密钥跨实例和重启保持一致。停用、配置替换和重协调停止旧运行时接收新请求，已有内容会话保留该进程直到响应结束或请求取消。
+
 ## 宿主服务（HostService）
 
-`HostService` 是宿主经 go-plugin broker 反向暴露给插件的通用能力层，独立于具体插件类型，供有状态插件使用。它通过 `TransportPlugin.InitHostServices` 在运行时协商：宿主启动后把一个 broker 流 id 交给插件，插件用它拨号回宿主并获得 `HostServiceClient`。
+`HostService` 是宿主经 go-plugin broker 反向暴露给插件的通用能力层，独立于具体插件类型，供有状态插件使用。它通过 `TransportPlugin.InitHostServices` 或 `ContentPlugin.InitHostServices` 在运行时协商：宿主启动后把一个 broker 流 id 交给插件，插件用它拨号回宿主并获得 `HostServiceClient`。
 
 - **可选且向后兼容**：未实现 `InitHostServices` 的旧插件返回 `Unimplemented`，宿主静默跳过，转发能力不受影响。宿主服务有独立的 `HostServiceAPIVersion`，新增能力不会改变传输契约版本，也不会使既有插件失效。
 - **随进程回收**：宿主服务实例与插件进程生命周期绑定，插件退出时 broker 关闭并自动 `GracefulStop`，无需插件手动清理。
@@ -68,7 +86,9 @@ ui/assets/...
 - `requires.sub2api`：允许的 Sub2API 语义化版本范围。
 - `requires.recommended_sub2api_version`：建议使用的宿主版本。
 - `requires.tested_sub2api_versions`：发布者实际验证过的宿主版本。
-- `plugin_protocol`、`transport_api`、`ui_bridge`：三个独立协议版本。
+- `plugin_protocol` 和 `ui_bridge` 声明共用握手及配置页协议版本，当前均为 `1`。
+- 传输能力使用 `transport_api: 1`。内容能力独立使用 `content_api: 1`，可保留 `transport_api: 1` 以沿用已有生命周期声明。
+- `GetInfo` 返回清单中的唯一能力以及对应的 `transport_api_version` 或 `content_api_version`。宿主同时校验插件 ID、版本和能力列表。
 
 宿主版本超出范围时，插件可以安装并查看，但保持“不兼容”状态且不能启用。版本在范围内但未列入已测试版本时，管理员必须再次确认才能启用。
 

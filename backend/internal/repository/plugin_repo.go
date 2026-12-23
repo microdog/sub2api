@@ -45,6 +45,59 @@ func (r *pluginRepository) List(ctx context.Context) ([]*service.PluginInstallat
 	return plugins, nil
 }
 
+// GetContentProcessingInstallation returns installation identity, configuration,
+// and its complete binding list from one PostgreSQL statement snapshot. Selecting
+// every enabled content binding also surfaces conflicting noncanonical scopes.
+func (r *pluginRepository) GetContentProcessingInstallation(ctx context.Context) (*service.PluginInstallation, error) {
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT jsonb_build_object(
+			'id', p.id, 'plugin_key', p.plugin_key, 'version', p.version,
+			'manifest', p.manifest, 'binary_sha256', p.binary_sha256,
+			'config_encrypted', p.config_encrypted
+		), COALESCE((
+			SELECT jsonb_agg(to_jsonb(binding) ORDER BY binding.id)
+			FROM sub2api_plugin_bindings binding WHERE binding.plugin_id = p.id
+		), '[]'::jsonb)
+		FROM sub2api_plugin_installations p
+		JOIN sub2api_plugin_bindings enabled ON enabled.plugin_id = p.id
+		WHERE enabled.capability = $1 AND enabled.enabled = TRUE
+		ORDER BY enabled.id
+		LIMIT 2
+	`, service.PluginCapabilityContentProcessor)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var installation *service.PluginInstallation
+	for rows.Next() {
+		if installation != nil {
+			return nil, fmt.Errorf("multiple enabled content plugin bindings")
+		}
+		var rawInstallation, rawBindings []byte
+		if err := rows.Scan(&rawInstallation, &rawBindings); err != nil {
+			return nil, err
+		}
+		// Explicitly select the public record fields plus encrypted config. Paths
+		// and artifacts are unnecessary for admission and remain unmaterialized.
+		var record struct {
+			service.PluginInstallation
+			ConfigEncrypted string `json:"config_encrypted"`
+		}
+		if err := json.Unmarshal(rawInstallation, &record); err != nil {
+			return nil, fmt.Errorf("decode content plugin installation: %w", err)
+		}
+		record.PluginInstallation.ConfigEncrypted = record.ConfigEncrypted
+		if err := json.Unmarshal(rawBindings, &record.Bindings); err != nil {
+			return nil, fmt.Errorf("decode content plugin bindings: %w", err)
+		}
+		installation = &record.PluginInstallation
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return installation, nil
+}
+
 func (r *pluginRepository) GetByID(ctx context.Context, id int64) (*service.PluginInstallation, error) {
 	plugin, err := scanPlugin(r.db.QueryRowContext(ctx, pluginSelectSQL+` WHERE id = $1`, id))
 	if err != nil {
@@ -333,3 +386,4 @@ func (r *pluginRepository) listBindings(ctx context.Context, pluginID int64) ([]
 }
 
 var _ service.PluginRepository = (*pluginRepository)(nil)
+var _ service.PluginContentAdmissionRepository = (*pluginRepository)(nil)

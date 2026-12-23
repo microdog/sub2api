@@ -113,6 +113,24 @@ const plugin = {
   runtime_message: '',
 }
 
+const contentPlugin = {
+  ...plugin,
+  id: 9,
+  plugin_key: 'microdog.privacy-mask',
+  name: 'Privacy Mask',
+  bindings: [
+    {
+      ...plugin.bindings[0],
+      id: 2,
+      plugin_id: 9,
+      capability: 'gateway.content_processor.v1',
+      platform: '*',
+      account_type: '*',
+      rollout_percent: 100,
+    },
+  ],
+}
+
 function mountView() {
   return mount(PluginsView, {
     global: {
@@ -153,6 +171,23 @@ describe('管理员插件页二次验证', () => {
 
     expect(stepUpRun).toHaveBeenCalledTimes(1)
     expect(enablePlugin).toHaveBeenCalledWith(7, 100, false)
+  })
+
+  it('always enables content processors at 100 percent and disables rollout adjustment', async () => {
+    listPlugins.mockResolvedValue([contentPlugin])
+    const wrapper = mountView()
+    await flushPromises()
+
+    const rollout = wrapper.get('input[type="range"]')
+    expect((rollout.element as HTMLInputElement).value).toBe('100')
+    expect(rollout.attributes('disabled')).toBeDefined()
+
+    const button = wrapper.findAll('button').find((item) => item.text().includes('admin.plugins.enable'))
+    expect(button).toBeDefined()
+    await button!.trigger('click')
+    await flushPromises()
+
+    expect(enablePlugin).toHaveBeenCalledWith(9, 100, false)
   })
 
   it.each([7, 8])('keeps the latest session when reopening configuration for plugin %s', async (id) => {

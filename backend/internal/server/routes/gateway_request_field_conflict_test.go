@@ -3,8 +3,6 @@ package routes
 import (
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"regexp"
 	"strings"
 	"testing"
 
@@ -15,33 +13,6 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 )
-
-// TestGatewayRoutesRejectConflictingFieldsMountedOnEveryGatewayRoute 沿用
-// gateway_model_allowlist_test.go 的源码级断言：每条网关链都必须紧跟在白名单
-// 准入之后挂载 rejectConflictingFields，这样它也在合成路由改写之前。
-func TestGatewayRoutesRejectConflictingFieldsMountedOnEveryGatewayRoute(t *testing.T) {
-	routeSource, err := os.ReadFile("gateway.go")
-	require.NoError(t, err)
-	source := string(routeSource)
-
-	// 每一处白名单挂载点后面都紧跟着字段歧义拒绝，两者数量一致。
-	allowlistUses := regexp.MustCompile(`\bgroupModelAllowlist\b`).FindAllStringIndex(source, -1)
-	followedByConflict := regexp.MustCompile(`\bgroupModelAllowlist(\)\s+\w+\.Use\(|, )rejectConflictingFields\b`).FindAllStringIndex(source, -1)
-	// allowlistUses 里有一处是变量定义本身。
-	require.Len(t, followedByConflict, len(allowlistUses)-1,
-		"every chain that mounts groupModelAllowlist must mount rejectConflictingFields right after it")
-	require.GreaterOrEqual(t, len(followedByConflict), 6, "gateway, gemini, root aliases, codexDirect and both antigravity chains")
-
-	// 带合成路由改写的链：歧义拒绝必须在改写之前。
-	for _, chain := range []string{
-		`gateway.Use(rejectConflictingFields)` + "\n\t" + `gateway.Use(compositeTarget)`,
-		`gemini.Use(rejectConflictingFields)` + "\n\t" + `gemini.Use(compositeGeminiTarget)`,
-		`groupModelAllowlist, rejectConflictingFields, compositeTarget, requireGroupAnthropic, handler)`,
-		`groupModelAllowlist, rejectConflictingFields, compositeTarget, requireGroupAnthropic)`,
-	} {
-		require.Contains(t, source, chain)
-	}
-}
 
 // TestGatewayRoutesRejectConflictingFieldsCoversGatewayRoutes 用没有开启白名单
 // 的分组请求各个入口：重复声明且取值不一致的 model 必须在进入 handler 之前

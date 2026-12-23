@@ -18,6 +18,71 @@ service TransportPlugin {
   rpc InitHostServices(InitHostServicesRequest) returns (InitHostServicesResponse);
 }
 
+service ContentPlugin {
+  rpc GetInfo(GetInfoRequest) returns (GetInfoResponse);
+  rpc Health(HealthRequest) returns (HealthResponse);
+  rpc ValidateConfig(ValidateConfigRequest) returns (ValidateConfigResponse);
+  rpc ApplyConfig(ApplyConfigRequest) returns (ApplyConfigResponse);
+  rpc TestConfig(TestConfigRequest) returns (TestConfigResponse);
+  rpc InitHostServices(InitHostServicesRequest) returns (InitHostServicesResponse);
+  rpc Process(stream ContentProcessRequest) returns (stream ContentProcessResponse);
+}
+
+// Each chunk is at most 64 KiB. Request preparation must complete before the
+// decision. The host sends response frames only after an allowed decision.
+message ContentRequestStart {
+  int64 user_id = 1;
+  int64 api_key_id = 2;
+  int64 group_id = 3;
+  string protocol = 4;
+  string path = 5;
+  int64 max_body_bytes = 6;
+}
+
+message ContentResponseStart {
+  int32 status_code = 1;
+  map<string, HeaderValues> headers = 2;
+}
+
+message ContentProcessRequest {
+  oneof frame {
+    ContentRequestStart start = 1;
+    bytes body_chunk = 2;
+    bool body_end = 3;
+    ContentResponseStart response_start = 4;
+    bytes response_chunk = 5;
+    bool response_flush = 6;
+    bool response_end = 7;
+  }
+}
+
+message ContentHit {
+  string kind = 1;
+  string action = 2;
+  int64 count = 3;
+}
+
+message ContentDecision {
+  bool allowed = 1;
+  int32 status_code = 2;
+  string error_type = 3;
+  // Safe static description only. Never include matched values or payloads.
+  string message = 4;
+  repeated ContentHit hits = 5;
+}
+
+message ContentProcessResponse {
+  oneof frame {
+    bytes prepared_body_chunk = 1;
+    ContentDecision decision = 2;
+    bytes response_chunk = 3;
+    // One acknowledgement ends response_start, each chunk, and each flush.
+    bool response_ack = 4;
+    // Finishes response_end after any final response chunks.
+    bool finished = 5;
+  }
+}
+
 // HostService is implemented by the host and dialed by the plugin over the
 // go-plugin broker id delivered via InitHostServices. It exposes generic,
 // capability-neutral facilities that any plugin may use; new facilities are
@@ -46,6 +111,7 @@ message GetInfoResponse {
   uint32 protocol_version = 3;
   uint32 transport_api_version = 4;
   repeated string capabilities = 5;
+  uint32 content_api_version = 6;
 }
 
 message HealthRequest {}

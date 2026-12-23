@@ -37,9 +37,10 @@ type pluginRoute struct {
 	runtime        *pluginRuntime
 	rolloutPercent int
 	unavailable    string
+	capability     string
 }
 
-// PluginManager 管理插件安装、配置、进程生命周期和 OpenAI OAuth 能力绑定。
+// PluginManager 管理插件安装、配置、进程生命周期及独立的传输和内容能力绑定。
 type PluginManager struct {
 	repo      PluginRepository
 	encryptor SecretEncryptor
@@ -60,6 +61,7 @@ type PluginManager struct {
 	reconcileCancel    context.CancelFunc
 	reconcileDone      chan struct{}
 	route              atomic.Pointer[pluginRoute]
+	contentRoute       atomic.Pointer[pluginRoute]
 }
 
 func NewPluginManager(repo PluginRepository, encryptor SecretEncryptor, cfg *config.Config, hostInfo PluginHostInfo, kvStore PluginKVStore) *PluginManager {
@@ -131,6 +133,7 @@ func (m *PluginManager) Stop() {
 	}
 	m.runtimes = make(map[int64]*pluginRuntime)
 	m.route.Store(nil)
+	m.contentRoute.Store(nil)
 	m.started = false
 	m.mu.Unlock()
 	m.operationMu.Unlock()
@@ -146,8 +149,8 @@ func (m *PluginManager) List(ctx context.Context) ([]*PluginInstallation, error)
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	route := m.route.Load()
 	for _, installation := range plugins {
+		route := m.routeForCapability(installation.Manifest.capabilityID()).Load()
 		installation.Compatibility = EvaluatePluginCompatibility(installation.Manifest, m.hostInfo)
 		if runtime := m.runtimes[installation.ID]; runtime != nil && !runtime.client.Exited() {
 			installation.RuntimeHealthy = true
@@ -174,7 +177,7 @@ func (m *PluginManager) Get(ctx context.Context, id int64) (*PluginInstallation,
 	installation.RuntimeHealthy = runtime != nil && !runtime.client.Exited()
 	if installation.RuntimeHealthy {
 		installation.RuntimeMessage = "插件进程运行中"
-	} else if route := m.route.Load(); route != nil && route.pluginID == id {
+	} else if route := m.routeForCapability(installation.Manifest.capabilityID()).Load(); route != nil && route.pluginID == id {
 		installation.RuntimeMessage = route.unavailable
 	}
 	return installation, nil
@@ -189,7 +192,7 @@ func (m *PluginManager) Install(ctx context.Context, reader io.Reader, installed
 	}
 	var previous *PluginInstallation
 	if existing, getErr := m.repo.GetByKey(ctx, packageInfo.PluginKey); getErr == nil {
-		if existing.State == PluginStateEnabled || hasEnabledOpenAIBinding(existing.Bindings) {
+		if existing.State == PluginStateEnabled || hasEnabledPluginBinding(existing.Bindings) {
 			cleanupErr := m.cleanupInstallationFiles(packageInfo)
 			return nil, errors.Join(errors.New("请先停用当前插件，再上传同 ID 的新版本"), cleanupErr)
 		}
@@ -270,56 +273,69 @@ func (m *PluginManager) reconcileOnce(ctx context.Context) error {
 
 	installations, err := m.repo.List(ctx)
 	if err != nil {
-		// 无法读取权威绑定状态时不能假设插件未启用，否则会把 OAuth 请求静默回落到旧直连路径。
-		m.publishUnavailableRoute(0, 100, "插件启用状态暂时无法读取")
+		m.publishUnavailableCapability(PluginCapabilityOpenAIOAuthOutbound, 0, 100, "插件启用状态暂时无法读取")
+		m.publishUnavailableCapability(PluginCapabilityContentProcessor, 0, 100, "内容处理启用状态暂时无法读取")
 		return fmt.Errorf("读取插件启用状态: %w", err)
 	}
 	m.cleanupStaleLocalInstallations(installations)
-	var enabled *PluginInstallation
-	for _, installation := range installations {
-		if !hasEnabledOpenAIBinding(installation.Bindings) {
-			continue
-		}
-		if enabled != nil {
-			err := errors.New("检测到多个 OpenAI OAuth 出站插件同时启用")
-			m.publishUnavailableRoute(enabled.ID, 100, err.Error())
-			return err
-		}
-		enabled = installation
-	}
-	if enabled == nil {
+	var reconcileErr error
+	for _, capability := range []string{PluginCapabilityOpenAIOAuthOutbound, PluginCapabilityContentProcessor} {
+		var enabled *PluginInstallation
+		conflict := false
 		for _, installation := range installations {
-			if installation.State != PluginStateStarting || !m.startingStateExpired(installation) {
+			if !hasEnabledCapabilityBinding(installation.Bindings, capability) {
 				continue
 			}
-			if err := m.repo.UpdateState(
-				ctx, installation.ID, PluginStateDisabled, "插件启动超时，已自动恢复为停用状态", nil,
-				installation.BinarySHA256, PluginStateStarting,
-			); err != nil && !errors.Is(err, ErrPluginStateChanged) {
-				return fmt.Errorf("恢复超时插件状态: %w", err)
+			if enabled != nil {
+				conflict = true
+				break
 			}
+			enabled = installation
 		}
-		runtimes := m.detachAllRuntimes()
-		for _, runtime := range runtimes {
-			runtime.drain(10 * time.Second)
+		if conflict {
+			err := errors.New("检测到同一能力的多个插件同时启用")
+			m.publishUnavailableCapability(capability, 0, 100, err.Error())
+			reconcileErr = errors.Join(reconcileErr, err)
+			continue
 		}
-		return nil
+		if enabled == nil {
+			m.routeForCapability(capability).Store(nil)
+			for _, runtime := range m.detachCapabilityRuntimes(capability) {
+				go runtime.drain(10 * time.Second)
+			}
+			continue
+		}
+		reconcileErr = errors.Join(reconcileErr, m.reconcileCapability(ctx, capability, enabled))
 	}
+	for _, installation := range installations {
+		if installation.State != PluginStateStarting || hasEnabledPluginBinding(installation.Bindings) || !m.startingStateExpired(installation) {
+			continue
+		}
+		if err := m.repo.UpdateState(ctx, installation.ID, PluginStateDisabled, "插件启动超时，已自动恢复为停用状态", nil,
+			installation.BinarySHA256, PluginStateStarting); err != nil && !errors.Is(err, ErrPluginStateChanged) {
+			reconcileErr = errors.Join(reconcileErr, err)
+		}
+	}
+	return reconcileErr
+}
 
-	rollout := bindingRollout(enabled.Bindings)
-	current := m.route.Load()
+func (m *PluginManager) reconcileCapability(ctx context.Context, capability string, enabled *PluginInstallation) error {
+	rollout := capabilityBindingRollout(enabled.Bindings, capability)
+	if err := validatePluginActivation(enabled, capability, rollout); err != nil {
+		m.publishUnavailableCapability(capability, enabled.ID, rollout, err.Error())
+		return err
+	}
+	routeSlot := m.routeForCapability(capability)
+	current := routeSlot.Load()
 	if current != nil && current.pluginID == enabled.ID && current.runtime != nil &&
 		!current.runtime.client.Exited() && current.rolloutPercent == rollout &&
-		current.runtime.installation.BinarySHA256 == enabled.BinarySHA256 &&
+		samePluginPackage(current.runtime.installation, enabled) &&
 		current.runtime.installation.ConfigEncrypted == enabled.ConfigEncrypted {
 		healthCtx, cancel := context.WithTimeout(ctx, pluginHealthTimeout)
 		healthErr := current.runtime.checkHealth(healthCtx)
 		cancel()
 		if healthErr != nil {
-			if stateErr := m.markRuntimeUnavailable(current, healthErr.Error()); stateErr != nil {
-				return errors.Join(healthErr, stateErr)
-			}
-			return healthErr
+			return errors.Join(healthErr, m.markRuntimeUnavailable(current, healthErr.Error()))
 		}
 		if enabled.State == PluginStateError || (enabled.State == PluginStateStarting && m.startingStateExpired(enabled)) {
 			return m.repo.MarkRuntimeHealthy(ctx, enabled.ID, enabled.BinarySHA256, enabled.ConfigEncrypted)
@@ -327,63 +343,45 @@ func (m *PluginManager) reconcileOnce(ctx context.Context) error {
 		return nil
 	}
 	if enabled.State == PluginStateStarting && !m.startingStateExpired(enabled) {
-		if current == nil {
-			m.route.Store(&pluginRoute{pluginID: enabled.ID, rolloutPercent: rollout, unavailable: "插件正在其他实例中启动"})
+		if current == nil || current.pluginID != enabled.ID {
+			m.publishUnavailableCapability(capability, enabled.ID, rollout, "插件正在其他实例中启动")
 		}
 		return nil
 	}
-
 	local, err := m.ensureLocalInstallation(ctx, enabled)
 	if err != nil {
-		m.publishUnavailableRoute(enabled.ID, rollout, err.Error())
+		m.publishUnavailableCapability(capability, enabled.ID, rollout, err.Error())
 		return err
 	}
 	runtime, err := m.prepareRuntime(ctx, local, true)
 	if err != nil {
-		m.publishUnavailableRoute(enabled.ID, rollout, err.Error())
+		m.publishUnavailableCapability(capability, enabled.ID, rollout, err.Error())
 		return err
 	}
-
-	// 启动进程期间绑定可能已在其他实例上变化，发布前必须重新确认。
 	latest, err := m.repo.GetByID(ctx, enabled.ID)
 	if err != nil {
 		runtime.kill()
+		m.publishUnavailableCapability(capability, enabled.ID, rollout, "插件启用状态暂时无法确认")
 		return err
 	}
-	if !hasEnabledOpenAIBinding(latest.Bindings) || latest.BinarySHA256 != enabled.BinarySHA256 ||
-		latest.ConfigEncrypted != enabled.ConfigEncrypted || bindingRollout(latest.Bindings) != rollout {
+	if !hasEnabledCapabilityBinding(latest.Bindings, capability) || !samePluginPackage(latest, enabled) ||
+		latest.ConfigEncrypted != enabled.ConfigEncrypted || capabilityBindingRollout(latest.Bindings, capability) != rollout ||
+		(latest.State == PluginStateStarting && !m.startingStateExpired(latest)) {
 		runtime.kill()
-		return nil
-	}
-	if latest.State == PluginStateStarting && !m.startingStateExpired(latest) {
-		runtime.kill()
+		m.publishUnavailableCapability(capability, enabled.ID, rollout, "插件启用状态已变化")
 		return nil
 	}
 	if err := m.repo.MarkRuntimeHealthy(ctx, enabled.ID, enabled.BinarySHA256, enabled.ConfigEncrypted); err != nil {
 		runtime.kill()
+		m.publishUnavailableCapability(capability, enabled.ID, rollout, "插件启用状态暂时无法确认")
 		if errors.Is(err, ErrPluginStateChanged) {
 			return nil
 		}
 		return err
 	}
-
 	m.mu.Lock()
-	stale := make([]*pluginRuntime, 0, len(m.runtimes))
-	for id, candidate := range m.runtimes {
-		if candidate != runtime {
-			candidate.draining.Store(true)
-			stale = append(stale, candidate)
-		}
-		if id != enabled.ID {
-			delete(m.runtimes, id)
-		}
-	}
-	m.runtimes[enabled.ID] = runtime
-	m.route.Store(&pluginRoute{pluginID: enabled.ID, runtime: runtime, rolloutPercent: rollout})
+	m.publishRuntimeLocked(local, runtime)
 	m.mu.Unlock()
-	for _, candidate := range stale {
-		candidate.drain(10 * time.Second)
-	}
 	return nil
 }
 
@@ -412,21 +410,56 @@ func (m *PluginManager) detachAllRuntimes() []*pluginRuntime {
 		delete(m.runtimes, id)
 	}
 	m.route.Store(nil)
+	m.contentRoute.Store(nil)
 	return runtimes
 }
 
-func (m *PluginManager) publishUnavailableRoute(pluginID int64, rollout int, message string) {
+func (m *PluginManager) routeForCapability(capability string) *atomic.Pointer[pluginRoute] {
+	if capability == PluginCapabilityContentProcessor {
+		return &m.contentRoute
+	}
+	return &m.route
+}
+
+func runtimeCapability(runtime *pluginRuntime) string {
+	if runtime != nil && runtime.installation != nil {
+		return runtime.installation.Manifest.capabilityID()
+	}
+	return PluginCapabilityOpenAIOAuthOutbound
+}
+
+func (m *PluginManager) detachCapabilityRuntimes(capability string) []*pluginRuntime {
 	m.mu.Lock()
-	stale := make([]*pluginRuntime, 0, len(m.runtimes))
+	defer m.mu.Unlock()
+	return m.detachCapabilityRuntimesLocked(capability)
+}
+
+func (m *PluginManager) detachCapabilityRuntimesLocked(capability string) []*pluginRuntime {
+	var stale []*pluginRuntime
 	for id, runtime := range m.runtimes {
+		if runtimeCapability(runtime) != capability {
+			continue
+		}
 		runtime.draining.Store(true)
 		stale = append(stale, runtime)
 		delete(m.runtimes, id)
 	}
-	m.route.Store(&pluginRoute{pluginID: pluginID, rolloutPercent: rollout, unavailable: message})
+	return stale
+}
+
+func (m *PluginManager) publishUnavailableRoute(pluginID int64, rollout int, message string) {
+	m.publishUnavailableCapability(PluginCapabilityOpenAIOAuthOutbound, pluginID, rollout, message)
+}
+
+func (m *PluginManager) publishUnavailableCapability(capability string, pluginID int64, rollout int, message string) {
+	m.mu.Lock()
+	m.routeForCapability(capability).Store(&pluginRoute{
+		pluginID: pluginID, rolloutPercent: rollout, unavailable: message, capability: capability,
+	})
+	stale := m.detachCapabilityRuntimesLocked(capability)
 	m.mu.Unlock()
 	for _, runtime := range stale {
-		runtime.drain(10 * time.Second)
+		go runtime.drain(10 * time.Second)
 	}
 }
 
@@ -437,7 +470,7 @@ func (m *PluginManager) ensureLocalInstallation(ctx context.Context, installatio
 	m.mu.Lock()
 	local := m.localInstallations[installation.ID]
 	m.mu.Unlock()
-	if local != nil && local.BinarySHA256 == installation.BinarySHA256 && local.Version == installation.Version {
+	if samePluginPackage(local, installation) {
 		if err := verifyLocalPluginBinary(local, m.installer.RootDir()); err == nil {
 			return mergeLocalInstallation(local, installation), nil
 		}
@@ -564,10 +597,14 @@ func (m *PluginManager) Enable(ctx context.Context, id int64, acceptUntested boo
 	if err != nil {
 		return nil, err
 	}
-	if active := m.route.Load(); active != nil && active.pluginID != id {
-		return nil, errors.New("OpenAI OAuth 出站能力已有启用插件，请先停用当前插件")
+	capability := installation.Manifest.capabilityID()
+	if err := validatePluginActivation(installation, capability, rolloutPercent); err != nil {
+		return nil, err
 	}
-	if installation.State == PluginStateEnabled && hasEnabledOpenAIBinding(installation.Bindings) {
+	if active := m.routeForCapability(capability).Load(); active != nil && active.pluginID != id {
+		return nil, errors.New("该能力已有启用插件，请先停用当前插件")
+	}
+	if installation.State == PluginStateEnabled && hasEnabledCapabilityBinding(installation.Bindings, capability) {
 		installation.Compatibility = EvaluatePluginCompatibility(installation.Manifest, m.hostInfo)
 		m.mu.Lock()
 		runtime := m.runtimes[id]
@@ -602,8 +639,8 @@ func (m *PluginManager) Enable(ctx context.Context, id int64, acceptUntested boo
 		stateCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		stateErr := m.repo.UpdateState(stateCtx, id, PluginStateError, err.Error(), nil, installation.BinarySHA256, PluginStateStarting)
 		cancel()
-		if hasEnabledOpenAIBinding(originalBindings) {
-			m.route.Store(&pluginRoute{pluginID: id, rolloutPercent: bindingRollout(originalBindings), unavailable: err.Error()})
+		if hasEnabledCapabilityBinding(originalBindings, capability) {
+			m.publishUnavailableCapability(capability, id, capabilityBindingRollout(originalBindings, capability), err.Error())
 		}
 		return nil, errors.Join(err, stateErr)
 	}
@@ -618,13 +655,21 @@ func (m *PluginManager) Enable(ctx context.Context, id int64, acceptUntested boo
 		cancel()
 		return nil, errors.Join(err, stateErr)
 	}
+	result, err := m.repo.GetByID(ctx, id)
+	if err != nil {
+		runtime.kill()
+		m.publishUnavailableCapability(capability, id, rolloutPercent, "插件启用状态暂时无法确认")
+		return nil, err
+	}
+	if !samePluginPackage(installation, result) || result.ConfigEncrypted != installation.ConfigEncrypted ||
+		!hasEnabledCapabilityBinding(result.Bindings, capability) || capabilityBindingRollout(result.Bindings, capability) != rolloutPercent {
+		runtime.kill()
+		m.publishUnavailableCapability(capability, id, rolloutPercent, "插件启用状态已变化")
+		return nil, ErrPluginStateChanged
+	}
 	m.mu.Lock()
 	m.publishRuntimeLocked(installation, runtime)
 	m.mu.Unlock()
-	result, err := m.repo.GetByID(ctx, id)
-	if err != nil {
-		return nil, err
-	}
 	result.Compatibility = compatibility
 	result.RuntimeHealthy = true
 	result.RuntimeMessage = "插件进程运行中"
@@ -664,7 +709,7 @@ func (m *PluginManager) Delete(ctx context.Context, id int64) error {
 		m.mu.Unlock()
 		return err
 	}
-	if installation.State == PluginStateEnabled || hasEnabledOpenAIBinding(installation.Bindings) {
+	if installation.State == PluginStateEnabled || hasEnabledPluginBinding(installation.Bindings) {
 		m.mu.Unlock()
 		return errors.New("请先停用插件，再执行卸载")
 	}
@@ -722,6 +767,9 @@ func (m *PluginManager) SaveConfig(ctx context.Context, id int64, raw json.RawMe
 	if err != nil {
 		return nil, err
 	}
+	if installation.Manifest.capabilityID() == PluginCapabilityContentProcessor {
+		return m.saveContentPluginConfig(ctx, installation, canonical)
+	}
 	m.mu.Lock()
 	runtime := m.runtimes[id]
 	m.mu.Unlock()
@@ -743,6 +791,9 @@ func (m *PluginManager) SaveConfig(ctx context.Context, id int64, raw json.RawMe
 		canonical, err = runtime.validateAndApplyNormalizedConfig(applyCtx, canonical)
 		cancel()
 		if err != nil {
+			if !temporary {
+				err = errors.Join(err, m.restoreRuntimeConfig(id, runtime, previousConfig))
+			}
 			return nil, err
 		}
 	}
@@ -772,7 +823,7 @@ func (m *PluginManager) restoreRuntimeConfig(id int64, runtime *pluginRuntime, p
 	rollbackCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	if err := runtime.validateAndApplyConfig(rollbackCtx, previous); err != nil {
-		route := m.route.Load()
+		route := m.routeForCapability(runtimeCapability(runtime)).Load()
 		if route != nil && route.pluginID == id && route.runtime == runtime {
 			stateErr := m.markRuntimeUnavailable(route, "插件配置回滚失败: "+err.Error())
 			return errors.Join(err, stateErr)
@@ -816,7 +867,11 @@ func (m *PluginManager) Test(ctx context.Context, id int64) (*pluginv1.TestConfi
 	if err := runtime.validateAndApplyConfig(testCtx, configJSON); err != nil {
 		return nil, err
 	}
-	return runtime.api.TestConfig(testCtx, &pluginv1.TestConfigRequest{ConfigJson: configJSON})
+	result, err := runtime.lifecycleAPI().TestConfig(testCtx, &pluginv1.TestConfigRequest{ConfigJson: configJSON})
+	if err != nil && installation.Manifest.capabilityID() == PluginCapabilityContentProcessor {
+		return nil, errors.New("内容插件配置测试失败")
+	}
+	return result, err
 }
 
 // Status returns the plugin's passive runtime status (its Health response, including
@@ -990,21 +1045,25 @@ func (m *PluginManager) ShouldRouteOpenAIOAuth(account *Account) bool {
 
 func (m *PluginManager) markRuntimeUnavailable(failedRoute *pluginRoute, message string) error {
 	m.mu.Lock()
-	current := m.route.Load()
-	if current != failedRoute {
+	slot := m.routeForCapability(failedRoute.capability)
+	if slot.Load() != failedRoute {
 		m.mu.Unlock()
 		return nil
 	}
 	if failedRoute.runtime != nil {
-		failedRoute.runtime.kill()
+		failedRoute.runtime.draining.Store(true)
 	}
-	delete(m.runtimes, failedRoute.pluginID)
-	m.route.Store(&pluginRoute{
-		pluginID:       failedRoute.pluginID,
-		rolloutPercent: failedRoute.rolloutPercent,
-		unavailable:    message,
+	if m.runtimes[failedRoute.pluginID] == failedRoute.runtime {
+		delete(m.runtimes, failedRoute.pluginID)
+	}
+	slot.Store(&pluginRoute{
+		pluginID: failedRoute.pluginID, rolloutPercent: failedRoute.rolloutPercent,
+		unavailable: message, capability: failedRoute.capability,
 	})
 	m.mu.Unlock()
+	if failedRoute.runtime != nil {
+		go failedRoute.runtime.drain(10 * time.Second)
+	}
 	return nil
 }
 
@@ -1016,7 +1075,11 @@ func (m *PluginManager) prepareRuntime(ctx context.Context, installation *Plugin
 	configJSON, err := m.decryptConfig(installation)
 	if err == nil && validateConfig {
 		applyCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-		err = runtime.validateAndApplyConfig(applyCtx, configJSON)
+		if installation.Manifest.capabilityID() == PluginCapabilityContentProcessor {
+			err = applySavedContentPluginConfig(applyCtx, runtime, configJSON)
+		} else {
+			err = runtime.validateAndApplyConfig(applyCtx, configJSON)
+		}
 		cancel()
 	}
 	if err != nil {
@@ -1027,15 +1090,16 @@ func (m *PluginManager) prepareRuntime(ctx context.Context, installation *Plugin
 }
 
 func (m *PluginManager) publishRuntimeLocked(installation *PluginInstallation, runtime *pluginRuntime) {
-	if old := m.runtimes[installation.ID]; old != nil {
-		old.kill()
-	}
-	m.runtimes[installation.ID] = runtime
-	m.route.Store(&pluginRoute{
-		pluginID:       installation.ID,
-		runtime:        runtime,
-		rolloutPercent: bindingRollout(installation.Bindings),
+	capability := installation.Manifest.capabilityID()
+	m.routeForCapability(capability).Store(&pluginRoute{
+		pluginID: installation.ID, runtime: runtime, capability: capability,
+		rolloutPercent: capabilityBindingRollout(installation.Bindings, capability),
 	})
+	stale := m.detachCapabilityRuntimesLocked(capability)
+	m.runtimes[installation.ID] = runtime
+	for _, old := range stale {
+		go old.drain(10 * time.Second)
+	}
 }
 
 func (m *PluginManager) newRuntime(ctx context.Context, installation *PluginInstallation) (*pluginRuntime, error) {
@@ -1098,8 +1162,13 @@ func pluginAccountScopeFromManifest(manifest PluginManifest) PluginAccountScope 
 func (m *PluginManager) removeRuntimeLocked(id int64) *pluginRuntime {
 	runtime := m.runtimes[id]
 	delete(m.runtimes, id)
-	if route := m.route.Load(); route != nil && route.pluginID == id {
-		m.route.Store(nil)
+	for _, slot := range []*atomic.Pointer[pluginRoute]{&m.route, &m.contentRoute} {
+		if route := slot.Load(); route != nil && route.pluginID == id {
+			slot.Store(nil)
+		}
+	}
+	if runtime != nil {
+		runtime.draining.Store(true)
 	}
 	return runtime
 }

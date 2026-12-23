@@ -29,13 +29,43 @@ type pluginRuntime struct {
 	installation *PluginInstallation
 	client       *hcplugin.Client
 	api          pluginv1.TransportPluginClient
+	content      pluginv1.ContentPluginClient
+	lifecycle    pluginv1.LifecycleClient
 	inFlight     atomic.Int64
 	draining     atomic.Bool
 	done         chan struct{}
 	doneOnce     sync.Once
 }
 
-func startPluginRuntime(ctx context.Context, installation *PluginInstallation, startTimeout time.Duration, socketDir string, hostServices pluginv1.HostServiceServer) (*pluginRuntime, error) {
+func (r *pluginRuntime) lifecycleAPI() pluginv1.LifecycleClient {
+	if r.lifecycle != nil {
+		return r.lifecycle
+	}
+	if r.content != nil {
+		return r.content
+	}
+	return r.api
+}
+
+func pluginRuntimeInfoMatches(installation *PluginInstallation, info *pluginv1.GetInfoResponse) bool {
+	if installation == nil || info == nil || installation.Manifest.validateCapability() != nil ||
+		!installation.Manifest.protocolCompatible() || info.PluginId != installation.PluginKey ||
+		info.PluginVersion != installation.Version || info.ProtocolVersion != pluginv1.ProtocolVersion ||
+		len(info.Capabilities) != 1 || info.Capabilities[0] != installation.Manifest.capabilityID() {
+		return false
+	}
+	if installation.Manifest.capabilityID() == PluginCapabilityContentProcessor {
+		return info.ContentApiVersion == pluginv1.ContentAPIVersion
+	}
+	return info.TransportApiVersion == pluginv1.TransportAPIVersion
+}
+
+func startPluginRuntime(ctx context.Context, installation *PluginInstallation, startTimeout time.Duration, socketDir string, hostServices pluginv1.HostServiceServer) (_ *pluginRuntime, err error) {
+	defer func() {
+		if err != nil && installation != nil && installation.Manifest.capabilityID() == PluginCapabilityContentProcessor {
+			err = errors.New("内容插件运行时启动失败")
+		}
+	}()
 	if installation == nil {
 		return nil, errors.New("插件安装记录为空")
 	}
@@ -65,22 +95,28 @@ func startPluginRuntime(ctx context.Context, installation *PluginInstallation, s
 		client.Kill()
 		return nil, fmt.Errorf("启动插件进程: %w", err)
 	}
-	dispensed, err := rpcClient.Dispense(pluginv1.TransportPluginName)
+	pluginName := pluginv1.TransportPluginName
+	if installation.Manifest.capabilityID() == PluginCapabilityContentProcessor {
+		pluginName = pluginv1.ContentPluginName
+	}
+	dispensed, err := rpcClient.Dispense(pluginName)
 	if err != nil {
 		client.Kill()
 		return nil, fmt.Errorf("获取插件传输能力: %w", err)
 	}
-	transportClient, ok := dispensed.(*pluginv1.TransportClient)
-	if !ok || transportClient.TransportPluginClient == nil {
-		client.Kill()
-		return nil, errors.New("插件未实现传输 gRPC 客户端")
+	runtime := &pluginRuntime{installation: installation, client: client, done: make(chan struct{})}
+	var broker *hcplugin.GRPCBroker
+	switch handle := dispensed.(type) {
+	case *pluginv1.TransportClient:
+		runtime.api, runtime.lifecycle, broker = handle.TransportPluginClient, handle.TransportPluginClient, handle.Broker
+	case *pluginv1.ContentClient:
+		runtime.content, runtime.lifecycle, broker = handle.ContentPluginClient, handle.ContentPluginClient, handle.Broker
 	}
-	api := transportClient.TransportPluginClient
-	runtime := &pluginRuntime{
-		installation: installation,
-		client:       client,
-		api:          api,
-		done:         make(chan struct{}),
+	api := runtime.lifecycle
+	if api == nil || (pluginName == pluginv1.ContentPluginName && runtime.content == nil) ||
+		(pluginName == pluginv1.TransportPluginName && runtime.api == nil) {
+		runtime.kill()
+		return nil, errors.New("插件未实现声明的 gRPC 能力")
 	}
 	infoCtx, cancel := context.WithTimeout(ctx, startTimeout)
 	defer cancel()
@@ -89,22 +125,27 @@ func startPluginRuntime(ctx context.Context, installation *PluginInstallation, s
 		runtime.kill()
 		return nil, fmt.Errorf("读取插件信息: %w", err)
 	}
-	if info.PluginId != installation.PluginKey || info.PluginVersion != installation.Version ||
-		info.ProtocolVersion != pluginv1.ProtocolVersion || info.TransportApiVersion != pluginv1.TransportAPIVersion {
+	if !pluginRuntimeInfoMatches(installation, info) {
 		runtime.kill()
 		return nil, errors.New("插件运行时信息与已校验清单不一致")
 	}
+	if pluginName == pluginv1.ContentPluginName {
+		// Content health depends on the host broker and saved configuration. This
+		// process remains private until ApplyConfig and its health gate succeed.
+		offerPluginHostServices(ctx, installation, api, broker, hostServices, startTimeout)
+		return runtime, nil
+	}
 	health, err := api.Health(infoCtx, &pluginv1.HealthRequest{})
-	if err != nil || !health.Healthy {
+	if err != nil || health == nil || !health.Healthy {
 		runtime.kill()
 		if err != nil {
 			return nil, fmt.Errorf("插件健康检查失败: %w", err)
 		}
-		return nil, fmt.Errorf("插件不健康: %s", health.Message)
+		return nil, errors.New("插件报告不健康")
 	}
 	// 可选地把宿主服务（HostService）反向暴露给插件。这是叠加在传输契约之上的能力：
 	// 老插件不实现 InitHostServices（返回 Unimplemented），此处静默跳过，绝不阻断启动。
-	offerPluginHostServices(ctx, installation, api, transportClient.Broker, hostServices, startTimeout)
+	offerPluginHostServices(ctx, installation, api, broker, hostServices, startTimeout)
 	return runtime, nil
 }
 
@@ -115,7 +156,7 @@ func startPluginRuntime(ctx context.Context, installation *PluginInstallation, s
 func offerPluginHostServices(
 	ctx context.Context,
 	installation *PluginInstallation,
-	api pluginv1.TransportPluginClient,
+	api pluginv1.LifecycleClient,
 	broker *hcplugin.GRPCBroker,
 	hostServices pluginv1.HostServiceServer,
 	startTimeout time.Duration,
@@ -139,6 +180,12 @@ func offerPluginHostServices(
 	if installation != nil {
 		pluginKey = installation.PluginKey
 	}
+	if installation != nil && installation.Manifest.capabilityID() == PluginCapabilityContentProcessor {
+		if err != nil || resp == nil || !resp.Ready {
+			slog.Debug("content_plugin_host_services_unavailable", "plugin", pluginKey)
+		}
+		return
+	}
 	if err != nil {
 		if status.Code(err) == codes.Unimplemented {
 			slog.Debug("plugin_host_services_unimplemented", "plugin", pluginKey)
@@ -157,13 +204,18 @@ func (r *pluginRuntime) validateAndApplyConfig(ctx context.Context, configJSON [
 	return err
 }
 
-func (r *pluginRuntime) validateAndApplyNormalizedConfig(ctx context.Context, configJSON []byte) ([]byte, error) {
-	validation, err := r.api.ValidateConfig(ctx, &pluginv1.ValidateConfigRequest{ConfigJson: configJSON})
+func (r *pluginRuntime) validateAndApplyNormalizedConfig(ctx context.Context, configJSON []byte) (_ []byte, err error) {
+	defer func() {
+		if err != nil && runtimeCapability(r) == PluginCapabilityContentProcessor {
+			err = errors.New("内容插件配置校验或应用失败")
+		}
+	}()
+	validation, err := r.lifecycleAPI().ValidateConfig(ctx, &pluginv1.ValidateConfigRequest{ConfigJson: configJSON})
 	if err != nil {
 		return nil, fmt.Errorf("插件配置校验失败: %w", err)
 	}
-	if !validation.Valid {
-		return nil, fmt.Errorf("插件配置无效: %s", validation.Message)
+	if validation == nil || !validation.Valid {
+		return nil, errors.New("插件配置无效")
 	}
 	if len(validation.NormalizedConfigJson) > 0 {
 		configJSON = validation.NormalizedConfigJson
@@ -185,21 +237,32 @@ func (r *pluginRuntime) validateAndApplyNormalizedConfig(ctx context.Context, co
 	if err != nil {
 		return nil, fmt.Errorf("序列化插件规范化配置: %w", err)
 	}
-	applied, err := r.api.ApplyConfig(ctx, &pluginv1.ApplyConfigRequest{ConfigJson: configJSON})
+	applied, err := r.lifecycleAPI().ApplyConfig(ctx, &pluginv1.ApplyConfigRequest{ConfigJson: configJSON})
 	if err != nil {
 		return nil, fmt.Errorf("应用插件配置失败: %w", err)
 	}
-	if !applied.Applied {
-		return nil, fmt.Errorf("插件拒绝应用配置: %s", applied.Message)
+	if applied == nil || !applied.Applied {
+		return nil, errors.New("插件拒绝应用配置")
+	}
+	if runtimeCapability(r) == PluginCapabilityContentProcessor {
+		health, healthErr := r.lifecycleAPI().Health(ctx, &pluginv1.HealthRequest{})
+		if healthErr != nil || health == nil || !health.Healthy {
+			return nil, errors.New("内容插件配置后健康检查失败")
+		}
 	}
 	return configJSON, nil
 }
 
-func (r *pluginRuntime) checkHealth(ctx context.Context) error {
-	if r == nil || r.api == nil || r.client == nil || r.client.Exited() {
+func (r *pluginRuntime) checkHealth(ctx context.Context) (err error) {
+	defer func() {
+		if err != nil && runtimeCapability(r) == PluginCapabilityContentProcessor {
+			err = errors.New("内容插件健康检查失败")
+		}
+	}()
+	if r == nil || r.lifecycleAPI() == nil || r.client == nil || r.client.Exited() {
 		return errors.New("插件进程已退出")
 	}
-	health, err := r.api.Health(ctx, &pluginv1.HealthRequest{})
+	health, err := r.lifecycleAPI().Health(ctx, &pluginv1.HealthRequest{})
 	if err != nil {
 		return fmt.Errorf("插件健康检查失败: %w", err)
 	}
@@ -216,11 +279,16 @@ func (r *pluginRuntime) checkHealth(ctx context.Context) error {
 // status returns the plugin's passive Health response, including any status_json
 // blob it exposes for the config UI. It performs no config apply and no upstream
 // call, so it is safe to serve from a lightweight, ungated status endpoint.
-func (r *pluginRuntime) status(ctx context.Context) (*pluginv1.HealthResponse, error) {
-	if r == nil || r.api == nil || r.client == nil || r.client.Exited() {
+func (r *pluginRuntime) status(ctx context.Context) (_ *pluginv1.HealthResponse, err error) {
+	defer func() {
+		if err != nil && runtimeCapability(r) == PluginCapabilityContentProcessor {
+			err = errors.New("内容插件状态查询失败")
+		}
+	}()
+	if r == nil || r.lifecycleAPI() == nil || r.client == nil || r.client.Exited() {
 		return nil, errors.New("插件进程已退出")
 	}
-	health, err := r.api.Health(ctx, &pluginv1.HealthRequest{})
+	health, err := r.lifecycleAPI().Health(ctx, &pluginv1.HealthRequest{})
 	if err != nil {
 		return nil, fmt.Errorf("插件状态查询失败: %w", err)
 	}
@@ -260,9 +328,17 @@ func (r *pluginRuntime) drain(timeout time.Duration) {
 	defer timer.Stop()
 	select {
 	case <-r.done:
+		r.kill()
 	case <-timer.C:
+		if runtimeCapability(r) != PluginCapabilityContentProcessor {
+			r.kill()
+			return
+		}
+		go func() {
+			<-r.done
+			r.kill()
+		}()
 	}
-	r.kill()
 }
 
 func (r *pluginRuntime) kill() {

@@ -16,6 +16,7 @@ import (
 
 const (
 	PluginCapabilityOpenAIOAuthOutbound = "openai.oauth.outbound_transport.v1"
+	PluginCapabilityContentProcessor    = "gateway.content_processor.v1"
 	PluginStateDisabled                 = "disabled"
 	PluginStateStarting                 = "starting"
 	PluginStateEnabled                  = "enabled"
@@ -49,7 +50,8 @@ type PluginRequirements struct {
 	RecommendedSub2APIVersion string   `json:"recommended_sub2api_version,omitempty"`
 	TestedSub2APIVersions     []string `json:"tested_sub2api_versions,omitempty"`
 	PluginProtocol            int      `json:"plugin_protocol"`
-	TransportAPI              int      `json:"transport_api"`
+	TransportAPI              int      `json:"transport_api,omitempty"`
+	ContentAPI                int      `json:"content_api,omitempty"`
 	UIBridge                  int      `json:"ui_bridge"`
 }
 
@@ -84,6 +86,7 @@ type PluginCompatibility struct {
 	RecommendedSub2API string `json:"recommended_sub2api_version"`
 	PluginProtocol     int    `json:"plugin_protocol"`
 	TransportAPI       int    `json:"transport_api"`
+	ContentAPI         int    `json:"content_api,omitempty"`
 	UIBridge           int    `json:"ui_bridge"`
 }
 
@@ -160,18 +163,11 @@ func (m PluginManifest) Validate() error {
 	if strings.TrimSpace(m.Requires.Sub2API) == "" {
 		return errors.New("插件必须声明 requires.sub2api")
 	}
-	if m.Requires.PluginProtocol != pluginv1.ProtocolVersion ||
-		m.Requires.TransportAPI != pluginv1.TransportAPIVersion ||
-		m.Requires.UIBridge != pluginv1.UIBridgeVersion {
-		return errors.New("插件协议、传输 API 或 UI Bridge 版本与当前宿主不兼容")
+	if err := m.validateCapability(); err != nil {
+		return err
 	}
-	if len(m.Capabilities) == 0 {
-		return errors.New("插件必须声明至少一个能力")
-	}
-	for _, capability := range m.Capabilities {
-		if capability.ID != PluginCapabilityOpenAIOAuthOutbound || capability.Platform != PlatformOpenAI || capability.AccountType != AccountTypeOAuth {
-			return fmt.Errorf("初期仅支持能力 %s", PluginCapabilityOpenAIOAuthOutbound)
-		}
+	if !m.protocolCompatible() {
+		return errors.New("插件协议、能力 API 或 UI Bridge 版本与当前宿主不兼容")
 	}
 	runtimeEntry, ok := m.Runtimes[m.RuntimeKey()]
 	if !ok || !safePluginRelativePath(runtimeEntry.Path) {
@@ -195,6 +191,42 @@ func (m PluginManifest) Validate() error {
 		return errors.New("UI 入口未包含在文件哈希声明中")
 	}
 	return nil
+}
+
+func (m PluginManifest) validateCapability() error {
+	if len(m.Capabilities) != 1 {
+		return errors.New("插件必须声明且只能声明一个能力")
+	}
+	capability := m.Capabilities[0]
+	switch capability.ID {
+	case PluginCapabilityOpenAIOAuthOutbound:
+		if capability.Platform == PlatformOpenAI && capability.AccountType == AccountTypeOAuth {
+			return nil
+		}
+	case PluginCapabilityContentProcessor:
+		if capability.Platform == "*" && capability.AccountType == "*" {
+			return nil
+		}
+	}
+	return errors.New("插件能力或能力范围不受支持")
+}
+
+func (m PluginManifest) capabilityID() string {
+	if len(m.Capabilities) == 1 {
+		return m.Capabilities[0].ID
+	}
+	return ""
+}
+
+func (m PluginManifest) protocolCompatible() bool {
+	if m.Requires.PluginProtocol != pluginv1.ProtocolVersion || m.Requires.UIBridge != pluginv1.UIBridgeVersion {
+		return false
+	}
+	if m.capabilityID() == PluginCapabilityContentProcessor {
+		return m.Requires.ContentAPI == pluginv1.ContentAPIVersion &&
+			(m.Requires.TransportAPI == 0 || m.Requires.TransportAPI == pluginv1.TransportAPIVersion)
+	}
+	return m.Requires.TransportAPI == pluginv1.TransportAPIVersion && m.Requires.ContentAPI == 0
 }
 
 func safePluginRelativePath(path string) bool {

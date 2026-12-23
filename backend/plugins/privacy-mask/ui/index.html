@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Privacy Mask</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main>
+    <header>
+      <h1>Privacy Mask</h1>
+      <p>Rule-based text masking before a request reaches the model provider.</p>
+    </header>
+    <aside class="notice"><strong>Coverage:</strong> selected text in supported JSON chat, messages, Responses, Gemini, and text requests. This does not inspect images, audio, files, media, or unsupported operations. Detection is heuristic; it is not a guarantee that every sensitive value is found. “Warn” records counts but does not redact. Sub2API and this plugin are trusted with request content.</aside>
+    <section aria-labelledby="policy-title">
+      <h2 id="policy-title">Detection policy</h2>
+      <label class="check"><input id="secrets" type="checkbox"> Detect common credentials and secret-like values</label>
+      <label class="check"><input id="personal" type="checkbox"> Detect common email, phone, SSN, and card patterns</label>
+      <label for="words">Literal words to protect (one per line)</label>
+      <textarea id="words" rows="4" maxlength="16384" spellcheck="false" placeholder="internal project name"></textarea>
+      <label class="check"><input id="words-any-case" type="checkbox"> Match custom words without case sensitivity</label>
+      <label for="rules">Custom rules (JSON array)</label>
+      <textarea id="rules" rows="5" spellcheck="false">[]</textarea>
+      <p class="help">Each rule has kind and exactly one of pattern or prefix. Patterns are bounded Go regular expressions and cannot match an empty string.</p>
+      <label for="allow">Whole values to exclude (one per line)</label>
+      <textarea id="allow" rows="3" spellcheck="false"></textarea>
+      <label for="action">Optional bulk action for all configured detector kinds</label>
+      <select id="action"><option value="preserve">Keep existing per-kind actions</option><option value="mask">Mask and restore in responses</option><option value="warn">Warn only (upstream sees the value)</option><option value="block">Block the request</option></select>
+    </section>
+    <section aria-labelledby="retention-title">
+      <h2 id="retention-title">Encrypted mapping retention</h2>
+      <label for="retention">Days to keep encrypted mappings (1–90)</label>
+      <input id="retention" type="number" min="1" max="90" step="1" value="1">
+      <p class="help">Mappings are AES-GCM encrypted in host key-value storage. Identity is isolated by user, API key, and group. The stable key is stored only in the host’s encrypted plugin configuration and is preserved automatically; it is never displayed here. Save this configuration before enabling the plugin.</p>
+    </section>
+    <section aria-labelledby="status-title">
+      <h2 id="status-title">Runtime status</h2>
+      <p id="status" role="status" aria-live="polite">Loading status…</p>
+      <p id="counts" class="help"></p>
+    </section>
+    <footer><span id="message" role="status" aria-live="polite"></span><button id="save" type="button">Save configuration</button></footer>
+  </main>
+  <script src="app.js"></script>
+</body>
+</html>

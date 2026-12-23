@@ -11,7 +11,8 @@ export interface PluginRequirements {
   recommended_sub2api_version?: string
   tested_sub2api_versions?: string[]
   plugin_protocol: number
-  transport_api: number
+  transport_api?: number
+  content_api?: number
   ui_bridge: number
 }
 
@@ -37,6 +38,7 @@ export interface PluginCompatibility {
   recommended_sub2api_version: string
   plugin_protocol: number
   transport_api: number
+  content_api?: number
   ui_bridge: number
 }
 

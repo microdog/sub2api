@@ -1,0 +1,328 @@
+package service
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+type contentProcessTestKV struct {
+	mu     sync.Mutex
+	values map[string][]byte
+	failed bool
+}
+
+func (s *contentProcessTestKV) Get(_ context.Context, plugin, namespace, key string) ([]byte, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.failed {
+		return nil, false, errors.New("store unavailable")
+	}
+	value, found := s.values[plugin+"/"+namespace+"/"+key]
+	return append([]byte(nil), value...), found, nil
+}
+
+func (s *contentProcessTestKV) Set(_ context.Context, plugin, namespace, key string, value []byte, _ time.Duration) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.failed {
+		return errors.New("store unavailable")
+	}
+	s.values[plugin+"/"+namespace+"/"+key] = append([]byte(nil), value...)
+	return nil
+}
+
+func (s *contentProcessTestKV) Delete(_ context.Context, plugin, namespace, key string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.failed {
+		return errors.New("store unavailable")
+	}
+	delete(s.values, plugin+"/"+namespace+"/"+key)
+	return nil
+}
+
+func (s *contentProcessTestKV) List(_ context.Context, plugin, namespace, prefix string, limit int) ([]string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.failed {
+		return nil, errors.New("store unavailable")
+	}
+	base := plugin + "/" + namespace + "/"
+	var keys []string
+	for key := range s.values {
+		if strings.HasPrefix(key, base+prefix) {
+			keys = append(keys, strings.TrimPrefix(key, base))
+		}
+	}
+	sort.Strings(keys)
+	if len(keys) > limit {
+		keys = keys[:limit]
+	}
+	return keys, nil
+}
+
+func TestContentPluginRealProcessIntegration(t *testing.T) {
+	binary := os.Getenv("SUB2API_TEST_MASK_PLUGIN_BINARY")
+	if binary == "" {
+		t.Skip("SUB2API_TEST_MASK_PLUGIN_BINARY is unset")
+	}
+	binary, err := filepath.Abs(binary)
+	require.NoError(t, err)
+	file, err := os.Open(binary)
+	require.NoError(t, err)
+	digest := sha256.New()
+	_, err = io.Copy(digest, file)
+	require.NoError(t, err)
+	require.NoError(t, file.Close())
+	installation := contentTestInstallation(71)
+	installation.PluginKey = "microdog.privacy-mask"
+	installation.Version = "0.1.0"
+	installation.Manifest.ID = installation.PluginKey
+	installation.Manifest.Version = installation.Version
+	installation.BinaryPath = binary
+	installation.BinarySHA256 = hex.EncodeToString(digest.Sum(nil))
+	installation.Manifest.Files["bin/plugin"] = installation.BinarySHA256
+	managedRoot, err := os.MkdirTemp("", "mask-host-")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = os.RemoveAll(managedRoot) })
+	installation.InstallPath = filepath.Join(managedRoot, "installed", "fixture")
+	managedBinary := filepath.Join(installation.InstallPath, "bin", "plugin")
+	require.NoError(t, os.MkdirAll(filepath.Dir(managedBinary), 0o700))
+	if err := os.Link(binary, managedBinary); err != nil {
+		source, openErr := os.Open(binary)
+		require.NoError(t, openErr)
+		defer source.Close()
+		target, createErr := os.OpenFile(managedBinary, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o700)
+		require.NoError(t, createErr)
+		_, copyErr := io.Copy(target, source)
+		require.NoError(t, target.Close())
+		require.NoError(t, copyErr)
+	}
+	installation.BinaryPath = managedBinary
+	installation.State = PluginStateEnabled
+	installation.Bindings[0].Enabled = true
+	store := &contentProcessTestKV{values: make(map[string][]byte)}
+	// Keep Unix socket paths short even when the test's generated name is long.
+	socketDir, err := os.MkdirTemp("", "mask-ipc-")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = os.RemoveAll(socketDir) })
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	configJSON, err := json.Marshal(map[string]any{
+		"mapping_key":         base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x42}, 32)),
+		"policy":              map[string]any{"secrets": true, "personal": false, "words": []string{"x", "integration-secret"}},
+		"mapping_ttl_seconds": 86400,
+	})
+	require.NoError(t, err)
+	var persisted []byte
+	start := func() (*PluginManager, *pluginRuntime) {
+		t.Helper()
+		host := newPluginHostServiceServer(installation.PluginKey, store, nil, newPluginAccountScope())
+		runtimeInstallation := *installation
+		runtime, err := startPluginRuntime(ctx, &runtimeInstallation, 5*time.Second, socketDir, host)
+		require.NoError(t, err)
+		t.Cleanup(runtime.kill)
+		if persisted == nil {
+			persisted, err = runtime.validateAndApplyNormalizedConfig(ctx, configJSON)
+		} else {
+			err = runtime.validateAndApplyConfig(ctx, persisted)
+		}
+		require.NoError(t, err)
+		installation.ConfigEncrypted = string(persisted)
+		runtime.installation.ConfigEncrypted = string(persisted)
+		repo := &contentManagerTestRepo{installations: []*PluginInstallation{installation}}
+		manager := NewPluginManager(repo, contentTestEncryptor{}, testPluginConfig(managedRoot, true), PluginHostInfo{Version: "0.1.179"}, store)
+		manager.runtimes[installation.ID] = runtime
+		manager.localInstallations[installation.ID] = installation
+		manager.contentRoute.Store(&pluginRoute{pluginID: installation.ID, runtime: runtime, rolloutPercent: 100, capability: PluginCapabilityContentProcessor})
+		return manager, runtime
+	}
+	manager, runtime := start()
+	info := contentTestInfo()
+	original := "integration-secret x"
+	body := []byte(`{"messages":[{"role":"user","content":"integration-secret x"}]}`)
+	session, masked, err := manager.StartContentProcessing(ctx, info, body)
+	require.NoError(t, err)
+	require.NotNil(t, session)
+	defer session.Close()
+	assert.NotContains(t, string(masked), "integration-secret")
+	var request struct {
+		Messages []struct {
+			Content string `json:"content"`
+		} `json:"messages"`
+	}
+	require.NoError(t, json.Unmarshal(masked, &request))
+	require.Len(t, request.Messages, 1)
+	maskedText := request.Messages[0].Content
+	assert.NotEqual(t, original, maskedText)
+	assert.Greater(t, len(maskedText), len(original))
+	assert.NotContains(t, strings.Fields(maskedText), "x")
+	require.NoError(t, session.StartResponse(200, http.Header{"Content-Type": {"application/json"}}))
+	toolArgs, err := json.Marshal(map[string]string{"value": maskedText})
+	require.NoError(t, err)
+	responseJSON, err := json.Marshal(map[string]any{"choices": []any{map[string]any{"message": map[string]any{
+		"content":    maskedText,
+		"tool_calls": []any{map[string]any{"id": "call_test", "type": "function", "function": map[string]any{"name": "lookup", "arguments": string(toolArgs)}}},
+	}}}})
+	require.NoError(t, err)
+	var restored bytes.Buffer
+	require.NoError(t, session.WriteResponse(responseJSON, &restored))
+	require.NoError(t, session.FinishResponse(&restored))
+	var response struct {
+		Choices []struct {
+			Message struct {
+				Content   string `json:"content"`
+				ToolCalls []struct {
+					Function struct {
+						Arguments string `json:"arguments"`
+					} `json:"function"`
+				} `json:"tool_calls"`
+			} `json:"message"`
+		} `json:"choices"`
+	}
+	require.NoError(t, json.Unmarshal(restored.Bytes(), &response))
+	require.Len(t, response.Choices, 1)
+	assert.Equal(t, original, response.Choices[0].Message.Content)
+	require.Len(t, response.Choices[0].Message.ToolCalls, 1)
+	var restoredArgs map[string]string
+	require.NoError(t, json.Unmarshal([]byte(response.Choices[0].Message.ToolCalls[0].Function.Arguments), &restoredArgs))
+	assert.Equal(t, original, restoredArgs["value"])
+	assert.Zero(t, runtime.inFlight.Load())
+	store.mu.Lock()
+	storedValues := make([][]byte, 0, len(store.values))
+	for _, value := range store.values {
+		storedValues = append(storedValues, append([]byte(nil), value...))
+	}
+	store.mu.Unlock()
+	require.NotEmpty(t, storedValues)
+	for _, value := range storedValues {
+		assert.NotContains(t, string(value), "integration-secret")
+	}
+	retained, _, err := manager.StartContentProcessing(ctx, info, body)
+	require.NoError(t, err)
+	defer retained.Close()
+	priorRoute := manager.contentRoute.Load()
+	repo := manager.repo.(*contentManagerTestRepo)
+	repo.configErr = errors.New("configuration database unavailable")
+	_, err = manager.SaveConfig(ctx, installation.ID, configJSON)
+	require.Error(t, err)
+	assert.Same(t, priorRoute, manager.contentRoute.Load())
+	assert.False(t, runtime.draining.Load())
+	repo.configErr = nil
+	var policyUpdate map[string]any
+	require.NoError(t, json.Unmarshal(persisted, &policyUpdate))
+	originalMappingKey := policyUpdate["mapping_key"]
+	require.NotEmpty(t, originalMappingKey)
+	delete(policyUpdate, "mapping_key")
+	policyUpdate["mapping_ttl_seconds"] = 43200
+	policyUpdateJSON, err := json.Marshal(policyUpdate)
+	require.NoError(t, err)
+	persisted, err = manager.SaveConfig(ctx, installation.ID, policyUpdateJSON)
+	require.NoError(t, err)
+	var updatedConfig map[string]any
+	require.NoError(t, json.Unmarshal(persisted, &updatedConfig))
+	assert.Equal(t, originalMappingKey, updatedConfig["mapping_key"])
+	assert.EqualValues(t, 43200, updatedConfig["mapping_ttl_seconds"])
+	assert.NotSame(t, priorRoute.runtime, manager.contentRoute.Load().runtime)
+	persistedRoute := manager.contentRoute.Load()
+	persistedEncrypted := installation.ConfigEncrypted
+	updatedConfig["mapping_key"] = base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x43}, 32))
+	replacementJSON, err := json.Marshal(updatedConfig)
+	require.NoError(t, err)
+	_, err = manager.SaveConfig(ctx, installation.ID, replacementJSON)
+	require.Error(t, err)
+	assert.Same(t, persistedRoute, manager.contentRoute.Load())
+	assert.Equal(t, persistedEncrypted, installation.ConfigEncrypted)
+	assert.True(t, runtime.draining.Load())
+	assert.False(t, runtime.client.Exited())
+	require.NoError(t, retained.StartResponse(200, http.Header{"Content-Type": {"application/json"}}))
+	restored.Reset()
+	require.NoError(t, retained.WriteResponse(responseJSON, &restored))
+	require.NoError(t, retained.FinishResponse(&restored))
+	assert.Contains(t, restored.String(), "integration-secret")
+	runtime = manager.contentRoute.Load().runtime
+	t.Cleanup(runtime.kill)
+	runtime.kill()
+	manager, restarted := start()
+	// The restarted process must load the prior request's mappings from host KV.
+	session, _, err = manager.StartContentProcessing(ctx, info, []byte(`{"messages":[{"role":"user","content":"hello"}]}`))
+	require.NoError(t, err)
+	defer session.Close()
+	require.NoError(t, session.StartResponse(200, http.Header{"Content-Type": {"text/event-stream"}}))
+	mid := len(maskedText) / 4
+	var upstreamSSE bytes.Buffer
+	for _, part := range []string{maskedText[:mid], maskedText[mid:]} {
+		event, err := json.Marshal(map[string]any{"choices": []any{map[string]any{"index": 0, "delta": map[string]any{"content": part}}}})
+		require.NoError(t, err)
+		upstreamSSE.WriteString("data: ")
+		upstreamSSE.Write(event)
+		upstreamSSE.WriteString("\n\n")
+	}
+	upstreamSSE.WriteString("data: [DONE]\n\n")
+	var restoredSSE bytes.Buffer
+	sseBytes := upstreamSSE.Bytes()
+	for len(sseBytes) > 0 {
+		chunkSize := min(23, len(sseBytes))
+		require.NoError(t, session.WriteResponse(sseBytes[:chunkSize], &restoredSSE))
+		require.NoError(t, session.FlushResponse(&restoredSSE))
+		sseBytes = sseBytes[chunkSize:]
+	}
+	require.NoError(t, session.FinishResponse(&restoredSSE))
+	var restoredText strings.Builder
+	for _, line := range strings.Split(restoredSSE.String(), "\n") {
+		data, found := strings.CutPrefix(line, "data: ")
+		if !found || data == "[DONE]" {
+			continue
+		}
+		var event struct {
+			Choices []struct {
+				Delta struct {
+					Content string `json:"content"`
+				} `json:"delta"`
+			} `json:"choices"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(data), &event))
+		for _, choice := range event.Choices {
+			restoredText.WriteString(choice.Delta.Content)
+		}
+	}
+	assert.Equal(t, original, restoredText.String())
+	assert.Zero(t, restarted.inFlight.Load())
+	other := info
+	other.Identity.UserID++
+	session, _, err = manager.StartContentProcessing(ctx, other, []byte(`{"messages":[{"role":"user","content":"hello"}]}`))
+	require.NoError(t, err)
+	defer session.Close()
+	require.NoError(t, session.StartResponse(200, http.Header{"Content-Type": {"application/json"}}))
+	responseJSON, err = json.Marshal(map[string]any{"choices": []any{map[string]any{"message": map[string]string{"content": maskedText}}}})
+	require.NoError(t, err)
+	restored.Reset()
+	require.NoError(t, session.WriteResponse(responseJSON, &restored))
+	require.NoError(t, session.FinishResponse(&restored))
+	assert.NotContains(t, restored.String(), "integration-secret")
+	store.mu.Lock()
+	store.failed = true
+	store.mu.Unlock()
+	session, allowedBody, err := manager.StartContentProcessing(ctx, info, body)
+	require.Error(t, err)
+	assert.Nil(t, session)
+	assert.Nil(t, allowedBody)
+	assert.Zero(t, restarted.inFlight.Load())
+}

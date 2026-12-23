@@ -2,7 +2,7 @@
 
 ## 稳定边界
 
-当前宿主只支持 `openai.oauth.outbound_transport.v1`。插件负责建立实际上游 HTTP/TLS 连接，Sub2API 负责账号选择、OAuth Token 生命周期、下游协议、响应解析、SSE、错误映射、用量统计和计费。
+宿主支持传输能力 `openai.oauth.outbound_transport.v1` 和内容能力 `gateway.content_processor.v1`。每个包声明一个能力，两种能力可同时运行。传输插件负责实际上游 HTTP/TLS 连接。内容插件在上游调用前完整处理请求体，并在下游输出前处理 JSON 或 SSE 响应。Sub2API 负责账号选择、OAuth Token 生命周期、协议处理、用量统计和计费。
 
 插件不应修改 API Key 路径，也不应自行刷新或持久化 OAuth Token。
 
@@ -20,7 +20,7 @@ plugin/
 └── README.md
 ```
 
-入口只调用 `pluginv1.Serve`。配置解析和传输实现放入独立包，以便不启动子进程就能单元测试。
+传输插件入口调用 `pluginv1.Serve`，内容插件入口调用 `pluginv1.ServeContent`。配置解析和能力实现放入独立包，以便独立进行单元测试。
 
 ## 运行时方法
 
@@ -37,6 +37,14 @@ plugin/
 
 `request_sent` 必须如实表示请求是否可能已经到达上游。值为 `true` 时宿主禁止自动切换账号重放；只有能确认尚未调用上游 Transport 时才能返回 `false`。
 
+## 内容流
+
+内容服务实现共用生命周期 RPC 和 `Process`，返回 `content_api_version=1` 及唯一的内容能力标识。宿主先核验 GetInfo 并初始化 HostService，再校验和应用已保存配置，最后以 Health 判定就绪。Health 应反映配置及宿主依赖的实际可用状态。清单声明 `content_api: 1`，范围使用 `*/*`。`transport_api: 1` 可保留，内容版本独立协商。
+
+请求顺序为 `start`、`body_chunk*`、`body_end`，插件完整转换后发送 `prepared_body_chunk*` 和 `decision`。每个块最大 64 KiB，转换结果受 `max_body_bytes` 限制。随后每次 `response_start`、`response_chunk`、`response_flush` 都以 `response_ack` 应答，响应结束时通过 `finished` 完成。详细帧及会话规则见 SDK README 的内容处理能力一节。
+
+将请求状态绑定 stream context。认证用户、API Key 和组共同构成映射隔离范围。命中摘要仅包含分类及次数。错误描述使用固定安全文本。
+
 ## 配置
 
 - JSON 字段统一使用 `snake_case`。
@@ -44,6 +52,7 @@ plugin/
 - 默认配置必须完整，空对象应规范化为所有默认字段。
 - 保存时由插件先验证和应用，再由宿主加密写入数据库。
 - 数据库写入失败时宿主会尝试恢复旧配置，插件必须允许重复应用。
+- 内容插件启用前必须保存配置。生成的映射密钥包含在规范化配置中，由宿主加密持久化。后续校验应保持已保存配置稳定，实例恢复时宿主校验规范化结果与持久化配置一致。
 
 ## 资源管理
 
