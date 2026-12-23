@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"maps"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -57,7 +58,13 @@ func (s *Server) GetInfo(context.Context, *pluginv1.GetInfoRequest) (*pluginv1.G
 }
 
 func (s *Server) status() string {
+	mode, state := "rules", "off"
+	var models []string
+	if cfg := s.config.Load(); cfg != nil && cfg.models != nil {
+		mode, state, models = cfg.config.Inference.Mode, *cfg.models.state.Load(), cfg.models.names
+	}
 	value, _ := json.Marshal(map[string]any{
+		"inference_mode": mode, "inference_state": state, "models": models,
 		"config_ready": s.config.Load() != nil,
 		"host_ready":   s.hostClient() != nil,
 		"active":       s.active.Load(), "completed": s.completed.Load(),
@@ -70,6 +77,14 @@ func (s *Server) status() string {
 func (s *Server) Health(context.Context, *pluginv1.HealthRequest) (*pluginv1.HealthResponse, error) {
 	ready := s.config.Load() != nil && s.hostClient() != nil
 	message := "Privacy masking is ready"
+	if cfg := s.config.Load(); cfg != nil && cfg.models != nil {
+		switch *cfg.models.state.Load() {
+		case "unavailable":
+			message = "Inference unavailable. Requests that require it are rejected."
+		case "untested", "loading":
+			message = "Privacy plugin running. Model readiness has not yet been confirmed."
+		}
+	}
 	if !ready {
 		message = "Save configuration and connect host mapping storage before enabling privacy masking"
 	}
@@ -97,6 +112,7 @@ func (s *Server) ApplyConfig(_ context.Context, request *pluginv1.ApplyConfigReq
 	if err != nil {
 		return &pluginv1.ApplyConfigResponse{Message: err.Error()}, nil
 	}
+	config.configureModels(s.config.Load())
 	s.config.Store(config)
 	return &pluginv1.ApplyConfigResponse{Applied: true}, nil
 }
@@ -135,6 +151,21 @@ func (s *Server) TestConfig(ctx context.Context, request *pluginv1.TestConfigReq
 		result.Message = err.Error()
 		return result, nil
 	}
+	if config.config.Inference != nil {
+		// The host validates and applies the saved candidate before this RPC.
+		active := s.config.Load()
+		target := config.config.Inference
+		if active == nil || active.models == nil || active.config.Inference.Mode != target.Mode ||
+			active.config.Inference.CPUThreads != target.CPUThreads || active.config.Inference.TimeoutMS != target.TimeoutMS ||
+			!maps.Equal(active.config.Inference.Models, target.Models) {
+			result.Message = "Apply the model configuration before testing it"
+			return result, nil
+		}
+		if _, err := active.detect(ctx, []string{"Please contact Jane Doe at jane@example.org.", "请联系张伟。"}); err != nil {
+			result.Message = "Inference failed. Check the selected models and deployment settings."
+			return result, nil
+		}
+	}
 	store, _, err := newMappingStore(ctx, s.hostClient(), config, &pluginv1.ContentRequestStart{})
 	if err != nil {
 		result.Message = "Host mapping storage is unavailable"
@@ -164,5 +195,8 @@ func (s *Server) TestConfig(ctx context.Context, request *pluginv1.TestConfigReq
 	}
 	result.Success = true
 	result.Message = "Policy validated and encrypted mapping storage round-trip passed"
+	if config.config.Inference != nil {
+		result.Message = "Model inference and encrypted mapping storage tests passed"
+	}
 	return result, nil
 }

@@ -13,7 +13,7 @@ import (
 
 const (
 	ID             = "microdog.privacy-mask"
-	Version        = "0.1.0"
+	Version        = "0.2.0"
 	capability     = "gateway.content_processor.v1"
 	defaultTTL     = int64(86400)
 	maxTTL         = int64(90 * 86400)
@@ -25,11 +25,13 @@ type Config struct {
 	MappingKey        string         `json:"mapping_key"`
 	Policy            masking.Policy `json:"policy"`
 	MappingTTLSeconds int64          `json:"mapping_ttl_seconds"`
+	Inference         *modelConfig   `json:"inference,omitempty"`
 }
 
 type settings struct {
 	config Config
 	key    []byte
+	models *modelSession
 }
 
 func parseConfig(raw []byte, current *settings, generate bool) (*settings, error) {
@@ -53,6 +55,9 @@ func parseConfig(raw []byte, current *settings, generate bool) (*settings, error
 	}
 	if err := masking.ValidatePolicy(config.Policy); err != nil {
 		return nil, errors.New("Policy is invalid or exceeds a detector, word, rule, or exclusion limit")
+	}
+	if err := config.Inference.normalize(config.Policy); err != nil {
+		return nil, err
 	}
 	if config.MappingKey == "" {
 		if !generate {

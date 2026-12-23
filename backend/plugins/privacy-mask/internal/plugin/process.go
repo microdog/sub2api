@@ -79,7 +79,16 @@ func (s *Server) prepareResponse(stream pluginv1.ContentPlugin_ProcessServer, st
 		return sendDenied(stream, 503, "privacy_unavailable", "Privacy engine is unavailable", nil)
 	}
 	engine.SetResolver(store.resolve)
+	if config.config.Inference != nil {
+		engine.SetDetector(func(texts []string) ([][]masking.Detection, error) {
+			return config.detect(stream.Context(), texts)
+		})
+	}
 	masked, err := engine.MaskJSON(body, start.Protocol, config.config.Policy)
+	if errors.Is(err, masking.ErrDetection) {
+		s.failed.Add(1)
+		return sendDenied(stream, 503, "privacy_unavailable", "Privacy model inference is unavailable", nil)
+	}
 	if err != nil {
 		return sendDenied(stream, 400, "privacy_unsupported_content", "Text privacy processing requires a supported bounded JSON request without unsupported attachments", nil)
 	}

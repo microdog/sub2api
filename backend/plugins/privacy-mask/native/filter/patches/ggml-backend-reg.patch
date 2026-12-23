@@ -1,0 +1,15 @@
+diff --git a/ggml/src/ggml-backend-reg.cpp b/ggml/src/ggml-backend-reg.cpp
+index 0000000..0000000 100644
+--- a/ggml/src/ggml-backend-reg.cpp
++++ b/ggml/src/ggml-backend-reg.cpp
+@@ -577,8 +577,10 @@ void ggml_backend_load_all_from_path(const char * dir_path) {
+     ggml_backend_load_best("openvino", silent, dir_path);
+     ggml_backend_load_best("cpu", silent, dir_path);
+     // check the environment variable GGML_BACKEND_PATH to load an out-of-tree backend
++#if 0 // privacy-mask: only explicitly trusted install paths may load native code.
+     const char * backend_path = std::getenv("GGML_BACKEND_PATH");
+     if (backend_path) {
+         ggml_backend_load(backend_path);
+     }
++#endif
+ }

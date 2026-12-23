@@ -1,6 +1,6 @@
 # Privacy Mask content plugin
 
-`microdog.privacy-mask` is a standalone `.s2plugin` that masks configured text patterns in supported JSON model requests before forwarding and restores only its own placeholders in JSON or server-sent-event responses. It uses `pkg/masking` and requires host content API v1. It does not make network requests, OCR images, inspect binary/media payloads, or provide model-based PII detection.
+`microdog.privacy-mask` is a standalone `.s2plugin` that masks configured text patterns in supported JSON model requests before forwarding and restores only its own placeholders in JSON or server-sent-event responses. It uses `pkg/masking` and requires host content API v1. It can use rules alone, run AstrLink Guard and OpenAI Privacy Filter on the plugin CPU, or call a dedicated Linux inference service. It does not inspect binary payloads or perform OCR.
 
 ## Coverage and trust
 
@@ -11,6 +11,71 @@ Policy and retention are shared across traffic. Mapping identity is isolated usi
 The policy is deployment-wide, while reversible mappings are scoped separately to each user/API-key/group tuple. For every non-discovery gateway request, the host checks the authoritative database policy and active binding; if that read fails or a replica has stale plugin state, it fails with a safe 503 instead of forwarding unmasked content. Discovery-only requests are not subject to this content policy. The host receives the original ingress request before masking, so existing ingress logging behavior is unchanged; this plugin does not redact host-side request logs. Streaming tool arguments may be buffered until complete JSON is available to preserve nested escaping, within the host and engine's bounded processing limits; requests that exceed those limits fail closed.
 
 Save a configuration once before enabling the plugin. The host encrypts its normalized config, including a generated stable 32-byte Base64 mapping key. The UI holds this key in memory only and retains it automatically; policy updates must not rotate it or prior mappings will no longer be restorable. Choose retention from 1 to 90 days. There is no partial rollout for content processing: enable at 100% only.
+
+## Model detection (Linux)
+
+The plugin defaults to **Rules only**. Saved rule-only policies keep their mapping key, actions and format. Choose **Internal** or **External** in the plugin settings, select AstrLink Guard, OpenAI Privacy Filter, or both, and set a minimum score for each. The initial scores are 0.8 and 0.5 respectively. They are not interchangeable calibrations. Enable **Detect personal data** for names, addresses, dates, email, phones, accounts, payment cards, IPs and URLs. **Detect credentials and secrets** controls model secret detections. Higher thresholds sacrifice recall. Neither model recognizes every category.
+
+Both modes run exactly the same request selection, policy, threshold, overlap, allowlist and restoration logic. Rules run first. A rule block or invalid structure prevents any model call. The plugin omits excluded whole fields and conceals rule-masked spans and existing placeholders with byte-length-preserving spaces. Warning-only values and allowed substrings inside a larger field can still appear in detector input. Models scan each remaining field separately. Results are combined before replacements; overlapping masks form a single reversible value. Per-kind actions use `person`, `address`, `date`, `email`, `phone`, `account`, `bank_card`, `ip_address`, `url` and `named_secret`. A model block rejects the request before upstream transmission. Model version, quantization, device arithmetic and threshold choice can change detections.
+
+The plugin keeps all tenant identifiers, mapping keys, original-to-placeholder mappings and policy decisions out of the inference protocol. **External mode sends potentially sensitive text to the operator’s service and its TLS terminator.** Trust and isolate both. Disable body, header, and diagnostic capture on that path, including at the reverse proxy. This is not a hosted inference API. Internal mode does not send text to a second process or download anything during inference.
+
+A model-enabled policy fails closed on load errors, saturation, timeout, invalid spans, missing model results, or a failed connection. Requests needing detection get a generic 503, never an automatic downgrade to rules only or another device. The configured timeout covers all model batches in one request (default 30 seconds, range 100–120000 ms). Cancellation releases the caller; a running native kernel may still finish before its worker becomes available. The plugin allows 16 active sessions including streaming responses, with at most 4 MiB of request JSON. Model-enabled requests may defer up to 16,384 fields and 16,384 rule matches. Each detector batch carries at most 128 separate texts, 4 MiB decoded, and 16,384 spans total; the same span limit applies across all batches of a request.
+
+### Provision the native runtime
+
+Run these commands from `backend/` on **Linux x86-64 with glibc**. Guard requires glibc 2.28 or newer and libstdc++ with `GLIBCXX_3.4.22`. Use an unprivileged build account, staging into an empty, private directory. Install only the selected models. The native runtime and weights are deliberately **outside** the signed `.s2plugin`. Deploy the staged tree as read-only files from a trusted administrator, not a location writable by the gateway or by customers. Use the same revision, backend and model set on every replica of a pool. Do not replace live shared objects in place; start a new generation with a freshly provisioned tree.
+
+```sh
+make -f plugins/privacy-mask/Makefile privacy-models \
+  DEVICE=cpu MODEL_ROOT="$PWD/build/privacy-runtime" MODELS='guard filter'
+```
+
+Installers use pinned, checksum-verified downloads. The Guard installer provisions [AstrLink Guard](https://huggingface.co/QuantumNous/astrlink-guard/tree/7216b6a3b897ef903d4b1ba367ae6fb95b0fa5e4) and the device runtime. The Filter installer builds [privacy-filter.cpp](https://github.com/localai-org/privacy-filter.cpp/tree/735a6c28607ee82afc3a670383f41b55266a3b9a) with ggml and uses [LocalAI's Q8 GGUF](https://huggingface.co/LocalAI-io/privacy-filter-GGUF/tree/935d86882f4b5dc6e0eef05aae48ae5ba0a82a7a) of [OpenAI Privacy Filter](https://huggingface.co/openai/privacy-filter) (1.64 GB of weights). Allow additional space for build files, native code and inference buffers. Keep upstream licenses and notices with any redistributed assets. The tokenizer and selected native adaptations derive from Magpie under MIT; see the license files in the corresponding directories.
+
+| `DEVICE` | AstrLink Guard | Privacy Filter | Deployment |
+| --- | --- | --- | --- |
+| `cpu` | ONNX Runtime INT8, optimized graph and runtime CPU kernels | ggml Q8, runtime-selected x86 CPU variant | Internal or external |
+| `nvidia` | ONNX Runtime CUDA, FP16 | ggml Vulkan, NVIDIA GPU | External only |
+| `intel` | OpenVINO GPU, FP16 | ggml Vulkan, Intel integrated GPU | External only |
+
+The native build needs Bash, curl, tar, SHA-256 utilities, unzip (Guard on Intel), Git, GCC/G++ 11 or newer, CMake 3.21 or newer and Ninja. Guard uses overlapping windows of 510 text tokens; Filter uses overlapping native windows of up to 4,096 tokens. Fields above 131,072 Guard tokens or 128,000 Filter tokens are rejected rather than truncated. GPU workers additionally need the vendor device and drivers accessible to the service account. For Guard on NVIDIA install the matching CUDA 13 libraries and cuDNN 9; on Intel install the Intel compute runtime (NEO OpenCL ICD) and grant access to the render node. An Intel NPU or the Vulkan driver alone is not an OpenCL iGPU runtime. For Filter on either GPU install the Vulkan loader, a working vendor ICD and the Vulkan development libraries. Provide a recent `glslc` on `PATH` at build time, and expose the GPU's PCI information and device nodes. Provision and warm each device before putting it in service. CPU threads are per model, 0 selects up to eight available logical CPUs. One native call at a time runs on each model instance.
+
+### Internal mode
+
+Deploy the CPU runtime tree at `/opt/sub2api/privacy-mask` on **every Sub2API host**. The tree contains `guard/` and/or `filter/`. Build the normal plugin package below. Internal inference runs in the plugin itself, not in the gateway binary and not through a helper executable. Each gateway replica loads its own selected models on first use. Budget for two process generations during configuration updates. The stock Alpine container uses musl; run the native plugin on a glibc host, or use the portable client and external inference instead.
+
+### External mode
+
+Provision the runtime on each inference worker, changing `DEVICE` above to the desired backend. Workers need no gateway database, Redis, plugin package or provider credentials. Build the independent service and launch it directly with HTTPS, for example:
+
+```sh
+make -f plugins/privacy-mask/Makefile privacy-inference
+build/privacy-inference -root /opt/sub2api/privacy-mask -device cpu \
+  -models astrlink-guard,privacy-filter -threads 0 -listen 0.0.0.0:8099 \
+  -token-file /run/secrets/privacy-token \
+  -tls-cert /run/secrets/inference.crt -tls-key /run/secrets/inference.key
+```
+
+`-device` is `cpu`, `nvidia` or `intel`; it must match the installed runtime. Use `-models astrlink-guard` or `-models privacy-filter` for a single-model worker. The server loads, validates and warms all selected models before listening. `GET /healthz` checks liveness; route traffic only to replicas returning 200 on `GET /readyz`, which lists the device and models. These probes are unauthenticated; keep them on a private network. SIGTERM stops new admission and drains existing work.
+
+For a cluster, use a single HTTPS endpoint balancing across identical workers. Any replica can handle any batch without session affinity. Preserve the `Authorization` header; do not cache, replay, or redirect requests. Keep upstream TLS across untrusted links. If TLS terminates at a trusted local proxy, omit both TLS flags and bind each worker to an explicit loopback or private IP such as `127.0.0.1:8099`. Allow at least 25 MiB of wire body for escaped JSON and a proxy timeout longer than the configured inference deadline. A replica admits four concurrent requests; overloaded replicas reject excess work. Scale gateway capacity separately from inference capacity.
+
+On **each gateway**, provision `/etc/sub2api/privacy-mask/` with files readable by the plugin process, not user-editable through the admin UI:
+
+| File | Contents |
+| --- | --- |
+| `endpoint` | HTTPS base URL, e.g. `https://privacy.example.net` or `https://proxy.example.net/mask`. The plugin appends `/v1/detect`; strip any prefix at the proxy. |
+| `token` | The same randomly generated 32–4096 visible ASCII character token as the worker's `-token-file`, with no `Bearer ` prefix. Restrict permissions. |
+| `ca.pem` | Optional private CA certificate bundle. When present it replaces system roots for this endpoint. Hostname and certificate verification are always required. |
+
+No network proxy environment, redirect, or browser-supplied endpoint is used. Restart the plugin generation after changing operator files. For Alpine, add `PLUGIN_TAGS=privacy_portable` to the package build: this omits native loading and supports rules and external inference. The portable plugin needs no model files or GPU access. Pass `MODEL_ROOT` or `REMOTE_ROOT` when building the plugin to pin other absolute runtime paths; the host clears the plugin environment.
+
+`POST /v1/detect` uses `Authorization: Bearer …` and `Content-Type: application/json`. For example, request `{"models":["astrlink-guard"],"texts":["Jane Doe"]}`. A possible response is `{"results":[{"model":"astrlink-guard","spans":[[{"start":0,"end":8,"label":"private_person","score":0.98}]]}]}`. Each requested model must return one ordered span list per text, including an empty list for no match. Offsets are half-open UTF-8 bytes into that text. The client rejects malformed, incomplete, out-of-order or unknown results and never treats an error as a clean scan.
+
+### Activation and recovery
+
+Save and test on a disabled installation first. Saving writes the policy **before** the active test, which performs synthetic inference and an encrypted storage round trip. The host limits a configuration test to 30 seconds, including cold start. Passive status does not send text or start inference. On activation, the first real request may wait for warm-up. If a test fails, fix provisioning and retest, or explicitly save the previous working policy. A failed test does not roll back the save. Keep the original mapping key across upgrades and mode switches.
 
 ## Build an executable
 

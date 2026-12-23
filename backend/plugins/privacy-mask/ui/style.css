@@ -6,6 +6,8 @@ p { margin: 6px 0 0; } .notice { margin: 16px 0; padding: 13px; border: 1px soli
 section { margin: 16px 0; padding: 18px; border: 1px solid #d7deea; border-radius: 6px; background: white; }
 label:not(.check) { display: block; margin: 13px 0 5px; font-weight: 600; }.check { display: flex; align-items: center; gap: 8px; margin: 11px 0; }
 textarea, input[type=number], select { width: 100%; border: 1px solid #aab6c7; border-radius: 4px; padding: 8px; background: white; color: inherit; font: inherit; }
+.detector { display: grid; grid-template-columns: 1fr minmax(100px, 130px); align-items: center; gap: 12px; }
+.detector input:disabled { opacity: .45; }
 textarea { resize: vertical; font-family: ui-monospace, monospace; font-size: 12px; }.help { color: #536174; font-size: 12px; }
 footer { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding-bottom: 20px; }#message { color: #455468; }
 button { border: 0; border-radius: 4px; padding: 9px 15px; background: #2563eb; color: white; font: inherit; cursor: pointer; }button:disabled { opacity: .6; cursor: wait; }

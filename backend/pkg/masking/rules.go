@@ -16,7 +16,8 @@ import (
 // exact field or matched values. Actions are keyed by detector kind and may
 // be mask (default), warn (unchanged), or block (reject the entire request).
 // Built-in kinds are api_key, private_key, jwt, password, named_secret,
-// email, phone, ssn, cn_id, bank_card, and word.
+// email, phone, ssn, cn_id, bank_card, and word. Models may also supply
+// person, address, date, account, ip_address and url.
 type Policy struct {
 	Secrets      bool              `json:"secrets"`
 	Personal     bool              `json:"personal"`
@@ -36,10 +37,11 @@ type Rule struct {
 }
 
 const (
-	maxRules     = 64
-	maxWords     = 256
-	maxMatches   = 16384
-	maxScanBytes = 256 << 20
+	maxRules          = 64
+	maxWords          = 256
+	maxMatches        = 16384
+	maxDeferredFields = 16384
+	maxScanBytes      = 256 << 20
 )
 
 var (
@@ -86,7 +88,7 @@ func ValidatePolicy(policy Policy) error { _, err := compilePolicy(policy); retu
 
 func compilePolicy(p Policy) (compiledPolicy, error) {
 	var c compiledPolicy
-	if len(p.Words) > maxWords || len(p.Rules) > maxRules || len(p.Actions) > maxRules+16 || len(p.Allow) > maxWords {
+	if len(p.Words) > maxWords || len(p.Rules) > maxRules || len(p.Actions) > maxRules+17 || len(p.Allow) > maxWords {
 		return c, errPolicy
 	}
 	c.Policy = p
@@ -313,6 +315,25 @@ func (r *requestMasker) maskText(text, forcedKind string) (string, error) {
 			}
 		}
 	}
+	if r.engine.detect != nil {
+		// Unlike rules-only processing, candidates for every field stay live
+		// until the whole request has passed validation and inference.
+		if len(r.fields) == maxDeferredFields || len(candidates) > maxMatches-r.deferredMatches {
+			return "", errBodyTooLarge
+		}
+		r.deferredMatches += len(candidates)
+		for _, candidate := range candidates {
+			if candidate.action == "block" {
+				r.blocked = true
+			}
+		}
+		r.fields = append(r.fields, &modelText{original: text, candidates: candidates, placeholders: placeholders})
+		return text, nil
+	}
+	return r.applyText(text, candidates, nil)
+}
+
+func (r *requestMasker) applyText(text string, candidates []span, placeholders [][]int) (string, error) {
 	if len(candidates) == 0 {
 		return text, nil
 	}
@@ -327,8 +348,11 @@ func (r *requestMasker) maskText(text, forcedKind string) (string, error) {
 		return a.kind < b.kind
 	})
 	masks := candidates[:0]
+	var previous span
 	for i, s := range candidates {
-		if i != 0 && s == candidates[i-1] {
+		duplicate := i != 0 && s == previous
+		previous = s
+		if duplicate {
 			continue
 		}
 		r.hits[Hit{Kind: s.kind, Action: s.action}]++
@@ -351,20 +375,47 @@ func (r *requestMasker) maskText(text, forcedKind string) (string, error) {
 			end = max(end, masks[i].end)
 			i++
 		}
-		placeholder, err := r.placeholder(text[start:end])
-		if err != nil {
-			return "", err
+		// Existing placeholders are opaque even when a detection crosses one.
+		for len(placeholders) != 0 && placeholders[0][1] <= start {
+			placeholders = placeholders[1:]
 		}
-		r.growth -= max(0, len(placeholder)-(end-start))
-		if r.growth < 0 {
-			return "", errBodyTooLarge
+		for len(placeholders) != 0 && placeholders[0][0] < end {
+			protected := placeholders[0]
+			if start < protected[0] {
+				if err := r.writeMask(&b, text, cursor, start, protected[0]); err != nil {
+					return "", err
+				}
+				cursor = protected[0]
+			}
+			start = max(start, protected[1])
+			if protected[1] > end {
+				break
+			}
+			placeholders = placeholders[1:]
 		}
-		b.WriteString(text[cursor:start])
-		b.WriteString(placeholder)
-		cursor = end
+		if start < end {
+			if err := r.writeMask(&b, text, cursor, start, end); err != nil {
+				return "", err
+			}
+			cursor = end
+		}
 	}
 	b.WriteString(text[cursor:])
 	return b.String(), nil
+}
+
+func (r *requestMasker) writeMask(b *strings.Builder, text string, cursor, start, end int) error {
+	placeholder, err := r.placeholder(text[start:end])
+	if err != nil {
+		return err
+	}
+	r.growth -= max(0, len(placeholder)-(end-start))
+	if r.growth < 0 {
+		return errBodyTooLarge
+	}
+	b.WriteString(text[cursor:start])
+	b.WriteString(placeholder)
+	return nil
 }
 
 func validJWT(token string) bool {

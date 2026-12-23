@@ -1,0 +1,22 @@
+diff --git a/src/pf.cpp b/src/pf.cpp
+index 0000000..0000000 100644
+--- a/src/pf.cpp
++++ b/src/pf.cpp
+@@ -42,12 +42,17 @@ void pf_set_window(pf_ctx * ctx, int32_t max_forward_tokens) {
+     if (ctx) ctx->max_forward_tokens = max_forward_tokens;
+ }
+ 
++static constexpr size_t PF_MAX_TEXT_BYTES = 4u << 20;
++static constexpr size_t PF_MAX_TOKENS = 128000;
++
+ int pf_classify(pf_ctx * ctx, const char * text, size_t len, float threshold,
+                 pf_entity ** out, size_t * n_out) {
+     if (out) *out = nullptr;
+     if (n_out) *n_out = 0;
+     if (!ctx || !text || !out || !n_out) return -1;
+     if (!ctx->error.empty()) return -1;
++    if (len > PF_MAX_TEXT_BYTES) { ctx->error = "input exceeds the 4 MiB field limit"; return -1; }
+ 
+     const std::vector<pf::token_span> toks = ctx->tok.encode(text, len);
++    if (toks.size() > PF_MAX_TOKENS) { ctx->error = "input exceeds the 128K token inference limit"; return -1; }
+     if (toks.empty()) return 0;

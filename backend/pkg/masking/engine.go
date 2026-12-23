@@ -1,6 +1,4 @@
-// Package masking implements request-owned, reversible text masking. Its
-// heuristic text rules are inspired by Magpie's redaction; it does not provide
-// exact detector parity, local models, OCR, or media support.
+// Package masking implements request-owned, reversible text masking.
 package masking
 
 import (
@@ -32,6 +30,9 @@ const (
 )
 
 var (
+	// ErrDetection identifies unavailable or invalid model inference.
+	ErrDetection = errors.New("masking: detection failed")
+
 	errInvalidJSON      = errors.New("masking: invalid JSON body")
 	errDuplicateJSON    = errors.New("masking: duplicate JSON member")
 	errUnsupportedInput = errors.New("masking: unsupported protocol or content type")
@@ -40,6 +41,17 @@ var (
 	errInvalidMapping   = errors.New("masking: invalid scope mapping")
 	placeholderRE       = regexp.MustCompile(marker + `[a-f0-9]{64}__`)
 )
+
+// Detection identifies a half-open UTF-8 byte range in one input field.
+// Kind is a normalized detector kind governed by the request policy.
+type Detection struct {
+	Start, End int
+	Kind       string
+}
+
+// Detector returns exactly one span slice per input field, in input order.
+// Inputs conceal rule-masked values and existing placeholders with spaces.
+type Detector func([]string) ([][]Detection, error)
 
 // Hit is a count-only detector summary; it never contains matched values.
 type Hit struct {
@@ -62,6 +74,7 @@ type Engine struct {
 	mappings     map[string]string
 	mappingBytes int
 	resolve      func(string) (string, error)
+	detect       Detector
 	missing      map[string]struct{}
 }
 
@@ -88,6 +101,10 @@ func NewEngine(scopeKey []byte, mappings map[string]string) (*Engine, error) {
 // Returning empty with no error leaves the placeholder unchanged. Other
 // lookup errors fail restoration. Values are cached for this request.
 func (e *Engine) SetResolver(resolve func(string) (string, error)) { e.resolve = resolve }
+
+// SetDetector enables per-request model detection. A nil detector selects
+// rules-only masking. Detector failures reject the request with ErrDetection.
+func (e *Engine) SetDetector(d Detector) { e.detect = d }
 
 // Mappings returns a snapshot from placeholder to original text. Values are
 // sensitive and should only be persisted encrypted in the same scope.
@@ -309,6 +326,13 @@ func (e *Engine) MaskJSON(body []byte, protocol string, policy Policy) (Result, 
 	if err != nil {
 		return Result{}, err
 	}
+	if e.detect != nil {
+		value, err = request.detect(value)
+		if err != nil {
+			return Result{}, err
+		}
+		changed = request.changed
+	}
 	result := Result{Body: body, Blocked: request.blocked}
 	for hit, count := range request.hits {
 		hit.Count = count
@@ -343,6 +367,9 @@ type requestMasker struct {
 	added                           map[string]string
 	mappingBytes, growth, scanBytes int
 	blocked                         bool
+	fields                          []*modelText
+	deferredMatches                 int
+	changed                         bool
 }
 
 func (r *requestMasker) placeholder(value string) (string, error) {
@@ -418,20 +445,12 @@ func (r *requestMasker) walk(value any, deep, schema bool, depth int) (any, bool
 				continue
 			}
 			if s, ok := child.(string); ok {
-				var result string
-				var err error
-				switch {
-				case kind != "":
-					result, err = r.maskText(s, kind)
-				case key == "arguments" || key == "args" || key == "partial_json" || (deep && looksNested(s)):
-					result, err = r.maskArgument(s, depth+1)
-				default:
-					result, err = r.maskText(s, "")
-				}
+				argument := kind == "" && (key == "arguments" || key == "args" || key == "partial_json" || (deep && looksNested(s)))
+				result, edited, err := r.maskString(s, kind, argument, depth+1)
 				if err != nil {
 					return nil, false, err
 				}
-				if result != s {
+				if edited {
 					v[key] = result
 					changed = true
 				}
@@ -461,14 +480,7 @@ func (r *requestMasker) walk(value any, deep, schema bool, depth int) (any, bool
 		if schema {
 			return value, false, nil
 		}
-		var result string
-		var err error
-		if deep && looksNested(v) {
-			result, err = r.maskArgument(v, depth+1)
-		} else {
-			result, err = r.maskText(v, "")
-		}
-		return result, result != v, err
+		return r.maskString(v, "", deep && looksNested(v), depth+1)
 	}
 	return value, changed, nil
 }
@@ -478,32 +490,50 @@ func looksNested(s string) bool {
 	return len(s) > 0 && (s[0] == '{' || s[0] == '[')
 }
 
-func (r *requestMasker) maskArgument(s string, depth int) (string, error) {
+func (r *requestMasker) maskString(s, kind string, argument bool, depth int) (any, bool, error) {
+	if argument {
+		return r.maskArgument(s, depth)
+	}
+	before := len(r.fields)
+	result, err := r.maskText(s, kind)
+	if err != nil {
+		return nil, false, err
+	}
+	if len(r.fields) != before {
+		return r.fields[before], true, nil
+	}
+	return result, result != s, nil
+}
+
+func (r *requestMasker) maskArgument(s string, depth int) (any, bool, error) {
 	if _, ok := r.policy.allow[s]; ok {
-		return s, nil
+		return s, false, nil
 	}
 	if looksNested(s) {
 		var v any
 		decodeErr := jsonDecode([]byte(s), &v)
 		if errors.Is(decodeErr, errDuplicateJSON) || errors.Is(decodeErr, errBodyTooLarge) {
-			return "", decodeErr
+			return nil, false, decodeErr
 		}
 		if decodeErr == nil {
 			result, changed, err := r.walk(v, true, false, depth)
 			if err != nil {
-				return "", err
+				return nil, false, err
 			}
 			if !changed {
-				return s, nil
+				return s, false, nil
+			}
+			if r.engine.detect != nil {
+				return &modelArgument{original: s, value: result}, true, nil
 			}
 			encoded, err := json.Marshal(result)
 			if err != nil {
-				return "", errInvalidJSON
+				return nil, false, errInvalidJSON
 			}
-			return string(encoded), nil
+			return string(encoded), true, nil
 		}
 	}
-	return r.maskText(s, "")
+	return r.maskString(s, "", false, depth)
 }
 
 func jsonDecode(body []byte, value *any) error {

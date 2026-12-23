@@ -1,0 +1,168 @@
+package remote
+
+import (
+	"context"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/json"
+	"net/http"
+	"sync/atomic"
+	"time"
+
+	"github.com/Wei-Shaw/sub2api/plugins/privacy-mask/internal/inference"
+)
+
+// Handler serves a warmed scanner. Its owner drains HTTP requests before
+// closing the scanner. It retains no text or detector results between calls.
+type Handler struct {
+	scanner   inference.Scanner
+	auth      [sha256.Size]byte
+	device    string
+	models    []string
+	admission chan struct{}
+	draining  atomic.Bool
+}
+
+// NewHandler accepts a scanner whose selected models have already been loaded
+// and warmed. Native provider validation belongs to detectors.Open at startup.
+func NewHandler(scanner inference.Scanner, token, device string, models []string) (*Handler, error) {
+	if scanner == nil || !validToken(token) || (device != "cpu" && device != "nvidia" && device != "intel") || inference.ValidateModels(models) != nil {
+		return nil, errSettings
+	}
+	return &Handler{
+		scanner:   scanner,
+		auth:      authorizationHash(token),
+		device:    device,
+		models:    append([]string(nil), models...),
+		admission: make(chan struct{}, maxConcurrent),
+	}, nil
+}
+
+// Drain removes readiness and prevents new inference admission.
+func (h *Handler) Drain() {
+	h.draining.Store(true)
+}
+
+func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	switch r.URL.Path {
+	case "/healthz":
+		if r.Method != http.MethodGet {
+			writeFailure(w, http.StatusMethodNotAllowed)
+			return
+		}
+		writeJSON(w, http.StatusOK, struct {
+			Status string `json:"status"`
+		}{"ok"})
+	case "/readyz":
+		if r.Method != http.MethodGet {
+			writeFailure(w, http.StatusMethodNotAllowed)
+			return
+		}
+		ready := !h.draining.Load()
+		status := http.StatusOK
+		if !ready {
+			status = http.StatusServiceUnavailable
+		}
+		writeJSON(w, status, struct {
+			Ready  bool     `json:"ready"`
+			Device string   `json:"device"`
+			Models []string `json:"models"`
+		}{ready, h.device, h.models})
+	case "/v1/detect":
+		h.detect(w, r)
+	default:
+		writeFailure(w, http.StatusNotFound)
+	}
+}
+
+func (h *Handler) detect(w http.ResponseWriter, r *http.Request) {
+	// Authentication precedes admission and all body reads. Hashing both
+	// credentials fixes comparison length without disclosing token length.
+	authorizations := r.Header.Values("Authorization")
+	var provided string
+	if len(authorizations) == 1 {
+		provided = authorizations[0]
+	}
+	digest := sha256.Sum256([]byte(provided))
+	if subtle.ConstantTimeCompare(digest[:], h.auth[:]) != 1 {
+		w.Header().Set("WWW-Authenticate", "Bearer")
+		writeFailure(w, http.StatusUnauthorized)
+		return
+	}
+	if r.Method != http.MethodPost {
+		writeFailure(w, http.StatusMethodNotAllowed)
+		return
+	}
+	if !jsonContentType(r.Header.Get("Content-Type")) || r.Header.Get("Content-Encoding") != "" {
+		writeFailure(w, http.StatusUnsupportedMediaType)
+		return
+	}
+	if r.ContentLength > maxRequestBytes {
+		writeFailure(w, http.StatusRequestEntityTooLarge)
+		return
+	}
+	if h.draining.Load() {
+		writeFailure(w, http.StatusServiceUnavailable)
+		return
+	}
+	select {
+	case h.admission <- struct{}{}:
+		defer func() { <-h.admission }()
+	default:
+		writeFailure(w, http.StatusServiceUnavailable)
+		return
+	}
+	if h.draining.Load() {
+		writeFailure(w, http.StatusServiceUnavailable)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), requestTimeout)
+	defer cancel()
+	// Bound body reception as well as inference, including when embedded in
+	// an http.Server with different global timeout settings.
+	controller := http.NewResponseController(w)
+	_ = controller.SetReadDeadline(time.Now().Add(requestTimeout))
+	_ = controller.SetWriteDeadline(time.Now().Add(requestTimeout + 5*time.Second))
+	defer controller.SetReadDeadline(time.Time{})
+	defer controller.SetWriteDeadline(time.Time{})
+	var req inference.Request
+	if decodeJSON(r.Body, maxRequestBytes, &req) != nil || inference.ValidateRequest(req) != nil {
+		writeFailure(w, http.StatusBadRequest)
+		return
+	}
+	for _, requested := range req.Models {
+		loaded := false
+		for _, model := range h.models {
+			loaded = loaded || requested == model
+		}
+		if !loaded {
+			writeFailure(w, http.StatusBadRequest)
+			return
+		}
+	}
+	results, err := h.scanner.Scan(ctx, req)
+	if err != nil || ctx.Err() != nil || inference.ValidateResults(req, results) != nil {
+		writeFailure(w, http.StatusServiceUnavailable)
+		return
+	}
+	writeJSON(w, http.StatusOK, response{Results: results})
+}
+
+func writeJSON(w http.ResponseWriter, status int, value any) {
+	payload, err := json.Marshal(value)
+	if err != nil || len(payload) > maxResponseBytes {
+		writeFailure(w, http.StatusServiceUnavailable)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_, _ = w.Write(payload)
+}
+
+func writeFailure(w http.ResponseWriter, status int) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_, _ = w.Write([]byte("{\"error\":\"inference unavailable\"}\n"))
+}

@@ -1,0 +1,184 @@
+// Package remote implements the stateless privacy detector transport.
+package remote
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/json"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"strings"
+	"sync/atomic"
+	"time"
+	"unicode/utf8"
+
+	"github.com/Wei-Shaw/sub2api/plugins/privacy-mask/internal/inference"
+)
+
+const (
+	maxRequestBytes     = 6*inference.MaxBytes + 16<<10
+	maxResponseBytes    = 4 << 20
+	maxConcurrent       = 4
+	maxClientConcurrent = 16
+	requestTimeout      = 2 * time.Minute
+)
+
+var (
+	errSettings    = errors.New("invalid privacy inference settings")
+	errUnavailable = errors.New("privacy inference unavailable")
+)
+
+type response struct {
+	Results []inference.Result `json:"results"`
+}
+
+// Client sends text only to its configured, certificate-verified HTTPS service.
+// Close releases idle connections and prevents new scans.
+type Client struct {
+	endpoint      string
+	authorization string
+	http          *http.Client
+	transport     *http.Transport
+	admission     chan struct{}
+	closed        atomic.Bool
+}
+
+var _ inference.Scanner = (*Client)(nil)
+
+// New accepts a base URL, including an optional reverse-proxy path prefix.
+// A nil roots pool uses system trust. A supplied pool exclusively trusts the
+// operator's deployment CAs. Proxy environment variables and redirects are
+// never used.
+func New(endpoint, token string, roots *x509.CertPool) (*Client, error) {
+	base, err := url.Parse(endpoint)
+	if err != nil || base.Scheme != "https" || base.Host == "" || base.Hostname() == "" || base.User != nil || base.RawQuery != "" || base.ForceQuery || base.Fragment != "" || base.Opaque != "" || !validToken(token) {
+		return nil, errSettings
+	}
+	base.RawPath = strings.TrimRight(base.EscapedPath(), "/") + "/v1/detect"
+	base.Path, _ = url.PathUnescape(base.RawPath)
+	if roots != nil {
+		roots = roots.Clone()
+	}
+	tlsConfig := &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots}
+	transport := &http.Transport{
+		Proxy:                  nil,
+		DialContext:            (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+		TLSClientConfig:        tlsConfig,
+		TLSHandshakeTimeout:    10 * time.Second,
+		ResponseHeaderTimeout:  requestTimeout + 5*time.Second,
+		IdleConnTimeout:        90 * time.Second,
+		MaxConnsPerHost:        maxClientConcurrent,
+		MaxIdleConns:           maxClientConcurrent,
+		MaxIdleConnsPerHost:    maxClientConcurrent,
+		MaxResponseHeaderBytes: 16 << 10,
+		DisableCompression:     true,
+	}
+	return &Client{
+		endpoint:      base.String(),
+		authorization: "Bearer " + token,
+		transport:     transport,
+		http: &http.Client{
+			Transport:     transport,
+			Timeout:       requestTimeout + 5*time.Second,
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		},
+		admission: make(chan struct{}, maxClientConcurrent),
+	}, nil
+}
+
+func (c *Client) Scan(ctx context.Context, req inference.Request) ([]inference.Result, error) {
+	if err := inference.ValidateRequest(req); err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if c.closed.Load() {
+		return nil, errUnavailable
+	}
+	select {
+	case c.admission <- struct{}{}:
+		defer func() { <-c.admission }()
+	default:
+		return nil, errUnavailable
+	}
+	payload, err := json.Marshal(req)
+	if err != nil || len(payload) > maxRequestBytes {
+		return nil, errUnavailable
+	}
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpoint, bytes.NewReader(payload))
+	if err != nil {
+		return nil, errUnavailable
+	}
+	httpReq.Header.Set("Authorization", c.authorization)
+	httpReq.Header.Set("Content-Type", "application/json")
+	httpReq.Header.Set("Accept", "application/json")
+	reply, err := c.http.Do(httpReq)
+	if err != nil {
+		return nil, contextError(ctx)
+	}
+	defer reply.Body.Close()
+	if reply.StatusCode != http.StatusOK || !jsonContentType(reply.Header.Get("Content-Type")) || reply.ContentLength > maxResponseBytes || reply.Header.Get("Content-Encoding") != "" {
+		return nil, errUnavailable
+	}
+	var decoded response
+	if decodeJSON(reply.Body, maxResponseBytes, &decoded) != nil || inference.ValidateResults(req, decoded.Results) != nil {
+		return nil, contextError(ctx)
+	}
+	return decoded.Results, nil
+}
+
+func (c *Client) Close() {
+	c.closed.Store(true)
+	c.transport.CloseIdleConnections()
+}
+
+func validToken(token string) bool {
+	if len(token) < 32 || len(token) > 4096 {
+		return false
+	}
+	for i := range len(token) {
+		if token[i] < '!' || token[i] > '~' {
+			return false
+		}
+	}
+	return true
+}
+
+func authorizationHash(token string) [sha256.Size]byte {
+	return sha256.Sum256([]byte("Bearer " + token))
+}
+
+func contextError(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return errUnavailable
+}
+
+func decodeJSON(body io.Reader, limit int64, target any) error {
+	data, err := io.ReadAll(io.LimitReader(body, limit+1))
+	if err != nil || int64(len(data)) > limit || !utf8.Valid(data) {
+		return errUnavailable
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if decoder.Decode(target) != nil {
+		return errUnavailable
+	}
+	if decoder.Decode(new(any)) != io.EOF {
+		return errUnavailable
+	}
+	return nil
+}
+
+func jsonContentType(value string) bool {
+	media, _, _ := strings.Cut(value, ";")
+	return strings.EqualFold(strings.TrimSpace(media), "application/json")
+}

@@ -1,0 +1,17 @@
+diff --git a/src/backend.h b/src/backend.h
+index 0000000..0000000 100644
+--- a/src/backend.h
++++ b/src/backend.h
+@@ -14,4 +14,6 @@ struct engine_backend {
+     ggml_backend_t  be     = nullptr;
+     ggml_gallocr_t  galloc = nullptr;
+     std::string     device;   // resolved name
++    std::string     vendor;   // PCI vendor verified against sysfs
++    std::string     device_id; // PCI device id verified against sysfs
+     std::string     error;
+@@ -28,4 +30,5 @@ struct engine_backend {
+     bool is_cpu() const;
+ };
+ 
++bool set_native_lib_dir(const std::string & dir);
+ } // namespace pf

@@ -18,7 +18,7 @@ function request(type, values = {}) {
     const timer = setTimeout(() => {
       pending.delete(requestId)
       reject(new Error('The host did not respond in time.'))
-    }, 20000)
+    }, type === 'config.test' ? 35000 : 20000)
     pending.set(requestId, { resolve, reject, timer, type })
     parent.postMessage({ source: 'sub2api-plugin-ui', bridge_token: token, type, request_id: requestId, ...values }, '*')
   })
@@ -50,10 +50,57 @@ function normalizeActions(actions) {
   return normalized
 }
 
+const detectors = [
+  { name: 'astrlink-guard', field: 'guard-score', initial: 0.8 },
+  { name: 'privacy-filter', field: 'filter-score', initial: 0.5 },
+]
+
+function updateModelOptions() {
+  const mode = byId('mode').value
+  byId('model-options').hidden = mode === 'rules'
+  byId('internal-options').hidden = mode !== 'internal'
+  byId('external-warning').hidden = mode !== 'external'
+  for (const { name, field } of detectors) byId(field).disabled = !byId(name).checked
+}
+
+function displayModels(options) {
+  byId('mode').value = options?.mode ?? 'rules'
+  byId('timeout').value = String(options?.timeout_ms ?? 30000)
+  byId('threads').value = String(options?.cpu_threads ?? 0)
+  for (const { name, field, initial } of detectors) {
+    byId(name).checked = options ? Object.hasOwn(options.models, name) : name === 'astrlink-guard'
+    byId(field).value = String(options?.models?.[name] ?? initial)
+  }
+  updateModelOptions()
+}
+
+function modelOptions() {
+  const mode = byId('mode').value
+  if (mode === 'rules') return undefined
+  if (!byId('secrets').checked && !byId('personal').checked) throw new Error('Enable secret or personal data detection to use a model.')
+  const models = {}
+  for (const { name, field } of detectors) {
+    if (!byId(name).checked) continue
+    const score = byId(field).valueAsNumber
+    if (!(score > 0 && score <= 1)) throw new Error('Minimum scores must be greater than zero and at most one.')
+    models[name] = score
+  }
+  if (!Object.keys(models).length) throw new Error('Select at least one model.')
+  const timeout = byId('timeout').valueAsNumber
+  if (!Number.isInteger(timeout) || timeout < 100 || timeout > 120000) throw new Error('Inference timeout must be 100–120000 milliseconds.')
+  const threads = mode === 'internal' ? byId('threads').valueAsNumber : 0
+  if (!Number.isInteger(threads) || threads < 0 || threads > 256) throw new Error('CPU threads must be an integer from 0 to 256.')
+  return { mode, models, timeout_ms: timeout, ...(threads ? { cpu_threads: threads } : {}) }
+}
+
+byId('mode').addEventListener('change', updateModelOptions)
+for (const { name } of detectors) byId(name).addEventListener('change', updateModelOptions)
+
 function display(value) {
   config = structuredClone(value && typeof value === 'object' ? value : defaults)
   config = { ...structuredClone(defaults), ...config, policy: { ...structuredClone(defaults.policy), ...(config.policy || {}) } }
   mappingKey = typeof config.mapping_key === 'string' ? config.mapping_key : ''
+  displayModels(config.inference)
   const policy = config.policy
   byId('secrets').checked = policy.secrets === true
   byId('personal').checked = policy.personal === true
@@ -77,13 +124,14 @@ function currentConfig() {
   if (!Number.isInteger(days) || days < 1 || days > 90) throw new Error('Retention must be an integer from 1 to 90 days.')
   const actions = normalizeActions(loadedActions)
   if (byId('action').value !== 'preserve') {
-    const kinds = new Set(['api_key', 'private_key', 'jwt', 'password', 'named_secret', 'email', 'phone', 'ssn', 'cn_id', 'bank_card', 'word'])
+    const kinds = new Set(['api_key', 'private_key', 'jwt', 'password', 'named_secret', 'email', 'phone', 'ssn', 'cn_id', 'bank_card', 'word', 'person', 'address', 'date', 'account', 'ip_address', 'url'])
     for (const rule of rules) if (typeof rule?.kind === 'string') kinds.add(rule.kind.toLowerCase())
     for (const kind of Object.keys(actions)) kinds.add(kind.toLowerCase())
     for (const kind of kinds) actions[kind.toLowerCase()] = byId('action').value
   }
   return {
     mapping_key: mappingKey,
+    inference: modelOptions(),
     mapping_ttl_seconds: days * 86400,
     policy: {
       secrets: byId('secrets').checked,
@@ -102,6 +150,7 @@ function showStatus(result) {
   byId('status').textContent = status.healthy ? (status.message || 'Ready') : (status.message || 'Unavailable')
   try {
     const snapshot = JSON.parse(status.status_json || '{}')
+    byId('model-status').textContent = snapshot.models?.length ? `${snapshot.inference_mode} · ${snapshot.models.join(' + ')} · ${snapshot.inference_state}` : ''
     const names = [['active', 'active'], ['completed', 'completed'], ['blocked', 'blocked'], ['failed', 'failed'], ['hits', 'detections'], ['unresolved', 'unresolved placeholders']]
     byId('counts').textContent = names.map(([key, label]) => `${label}: ${Number(snapshot[key] || 0)}`).join(' · ')
   } catch { byId('counts').textContent = '' }
@@ -120,6 +169,7 @@ async function load() {
     const response = await request('config.load')
     if (!response.ok) throw new Error(response.error || 'Unable to load configuration.')
     display(response.config)
+    byId('save').disabled = false
   } catch (error) {
     byId('message').textContent = error.message
   }
@@ -129,18 +179,20 @@ async function load() {
 byId('save').addEventListener('click', async () => {
   const button = byId('save')
   button.disabled = true
+  let saved = false
   byId('message').textContent = 'Saving…'
   try {
     const response = await request('config.save', { config: currentConfig() })
     if (!response.ok) throw new Error(response.error || 'Configuration was not saved.')
+    saved = true
     display(response.config)
-    byId('message').textContent = 'Saved. Testing encrypted mapping storage…'
+    byId('message').textContent = 'Saved. Testing detection and encrypted storage…'
     const test = await request('config.test')
     if (!test.ok || !test.result?.success) throw new Error(test.result?.message || test.error || 'Configuration test failed.')
     byId('message').textContent = test.result.message || 'Configuration and encrypted storage test passed.'
-    showStatus({ healthy: true, message: 'Configuration saved and mapping storage tested.', status_json: test.result.status_json })
+    showStatus({ healthy: true, message: 'Configuration saved and tested.', status_json: test.result.status_json })
   } catch (error) {
-    byId('message').textContent = error.message
+    byId('message').textContent = saved ? `Saved, but the test failed: ${error.message}` : error.message
   } finally { button.disabled = false }
 })
 

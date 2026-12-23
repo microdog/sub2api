@@ -167,7 +167,7 @@ func packageTo(destination io.Writer, config options) error {
 	}
 	value := manifest{
 		SchemaVersion: 1, ID: plugin.ID, Name: "Privacy Mask", Version: plugin.Version,
-		Description:  "Reversible rule-based text masking with encrypted scoped mappings",
+		Description:  "Reversible text masking with rules, optional local or remote privacy models, and encrypted scoped mappings",
 		Author:       "microdog",
 		Requires:     requirements{Sub2API: ">=0.2.32", PluginProtocol: 1, ContentAPI: 1, UIBridge: 1},
 		Capabilities: []packageCapability{{ID: "gateway.content_processor.v1", Platform: "*", AccountType: "*"}},

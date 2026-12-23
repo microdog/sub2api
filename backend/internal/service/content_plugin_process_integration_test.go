@@ -93,7 +93,7 @@ func TestContentPluginRealProcessIntegration(t *testing.T) {
 	require.NoError(t, file.Close())
 	installation := contentTestInstallation(71)
 	installation.PluginKey = "microdog.privacy-mask"
-	installation.Version = "0.1.0"
+	installation.Version = "0.2.0"
 	installation.Manifest.ID = installation.PluginKey
 	installation.Manifest.Version = installation.Version
 	installation.BinaryPath = binary
@@ -125,11 +125,19 @@ func TestContentPluginRealProcessIntegration(t *testing.T) {
 	t.Cleanup(func() { _ = os.RemoveAll(socketDir) })
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	configJSON, err := json.Marshal(map[string]any{
+	mode := os.Getenv("SUB2API_TEST_MASK_INFERENCE")
+	initial := map[string]any{
 		"mapping_key":         base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x42}, 32)),
 		"policy":              map[string]any{"secrets": true, "personal": false, "words": []string{"x", "integration-secret"}},
 		"mapping_ttl_seconds": 86400,
-	})
+	}
+	if mode != "" {
+		initial["policy"].(map[string]any)["personal"] = true
+		initial["inference"] = map[string]any{
+			"mode": mode, "models": map[string]float64{"astrlink-guard": 0.8, "privacy-filter": 0.5},
+		}
+	}
+	configJSON, err := json.Marshal(initial)
 	require.NoError(t, err)
 	var persisted []byte
 	start := func() (*PluginManager, *pluginRuntime) {
@@ -156,6 +164,20 @@ func TestContentPluginRealProcessIntegration(t *testing.T) {
 	}
 	manager, runtime := start()
 	info := contentTestInfo()
+	if mode != "" {
+		// The host strips the process environment. Exercise native loading or
+		// verified remote trust through the signed plugin's deployment paths.
+		probe, prepared, err := manager.StartContentProcessing(ctx, info, []byte(`{"messages":[{"role":"user","content":"My name is Jane Doe."}]}`))
+		require.NoError(t, err)
+		defer probe.Close()
+		require.NotContains(t, string(prepared), "Jane Doe")
+		require.Contains(t, string(prepared), "__S2API_MASK_")
+		require.NoError(t, probe.StartResponse(200, http.Header{"Content-Type": {"application/json"}}))
+		var echo bytes.Buffer
+		require.NoError(t, probe.WriteResponse(prepared, &echo))
+		require.NoError(t, probe.FinishResponse(&echo))
+		require.Contains(t, echo.String(), "My name is Jane Doe.")
+	}
 	original := "integration-secret x"
 	body := []byte(`{"messages":[{"role":"user","content":"integration-secret x"}]}`)
 	session, masked, err := manager.StartContentProcessing(ctx, info, body)

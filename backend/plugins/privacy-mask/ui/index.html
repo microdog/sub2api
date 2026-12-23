@@ -10,13 +10,41 @@
   <main>
     <header>
       <h1>Privacy Mask</h1>
-      <p>Rule-based text masking before a request reaches the model provider.</p>
+      <p>Protect text with rules and optional privacy models before forwarding it to the model provider.</p>
     </header>
     <aside class="notice"><strong>Coverage:</strong> selected text in supported JSON chat, messages, Responses, Gemini, and text requests. This does not inspect images, audio, files, media, or unsupported operations. Detection is heuristic; it is not a guarantee that every sensitive value is found. “Warn” records counts but does not redact. Sub2API and this plugin are trusted with request content.</aside>
+    <section aria-labelledby="models-title">
+      <h2 id="models-title">Model detection</h2>
+      <label for="mode">Where to run the detectors</label>
+      <select id="mode">
+        <option value="rules">Rules only</option>
+        <option value="internal">Internal · plugin CPU</option>
+        <option value="external">External · trusted inference service</option>
+      </select>
+      <div id="model-options" hidden>
+        <p class="help">Models supplement the secret and personal data switches below. Enable personal data to find names and addresses. Select one or both detectors; a higher minimum score masks fewer matches.</p>
+        <p id="external-warning" class="notice" hidden>Selected text is sent to your operator’s HTTPS service and may contain personal data and secrets. Rules conceal already masked values first. If a detector is unavailable, requests are held back.</p>
+        <div class="detector">
+          <label class="check"><input id="astrlink-guard" type="checkbox" checked> AstrLink Guard</label>
+          <label>Minimum score<input id="guard-score" aria-label="AstrLink Guard minimum score" type="number" min="0" max="1" step="any" value="0.8"></label>
+        </div>
+        <div class="detector">
+          <label class="check"><input id="privacy-filter" type="checkbox"> OpenAI Privacy Filter</label>
+          <label>Minimum score<input id="filter-score" aria-label="Privacy Filter minimum score" type="number" min="0" max="1" step="any" value="0.5"></label>
+        </div>
+        <div id="internal-options">
+          <label for="threads">CPU threads per model (0 = automatic)</label>
+          <input id="threads" type="number" min="0" max="256" value="0">
+          <p class="help">Install the selected weights and native libraries on every plugin host. No text is sent to a separate service. If a detector is unavailable, requests are held back.</p>
+        </div>
+        <label for="timeout">Inference timeout per request (milliseconds)</label>
+        <input id="timeout" type="number" min="100" max="120000" value="30000">
+      </div>
+    </section>
     <section aria-labelledby="policy-title">
       <h2 id="policy-title">Detection policy</h2>
-      <label class="check"><input id="secrets" type="checkbox"> Detect common credentials and secret-like values</label>
-      <label class="check"><input id="personal" type="checkbox"> Detect common email, phone, SSN, and card patterns</label>
+      <label class="check"><input id="secrets" type="checkbox"> Detect credentials and secrets</label>
+      <label class="check"><input id="personal" type="checkbox"> Detect personal data (email, phone, ID and card patterns, plus selected model categories)</label>
       <label for="words">Literal words to protect (one per line)</label>
       <textarea id="words" rows="4" maxlength="16384" spellcheck="false" placeholder="internal project name"></textarea>
       <label class="check"><input id="words-any-case" type="checkbox"> Match custom words without case sensitivity</label>
@@ -37,9 +65,10 @@
     <section aria-labelledby="status-title">
       <h2 id="status-title">Runtime status</h2>
       <p id="status" role="status" aria-live="polite">Loading status…</p>
+      <p id="model-status" class="help"></p>
       <p id="counts" class="help"></p>
     </section>
-    <footer><span id="message" role="status" aria-live="polite"></span><button id="save" type="button">Save configuration</button></footer>
+    <footer><span id="message" role="status" aria-live="polite"></span><button id="save" type="button" disabled>Save configuration</button></footer>
   </main>
   <script src="app.js"></script>
 </body>

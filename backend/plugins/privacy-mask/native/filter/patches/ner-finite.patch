@@ -1,0 +1,13 @@
+diff --git a/src/ner.cpp b/src/ner.cpp
+index 0000000..0000000 100644
+--- a/src/ner.cpp
++++ b/src/ner.cpp
+@@ -253,5 +253,8 @@ bool emit_logprobs(model & m, const int32_t * ids, int n_tok, int W,
+         }
+         for (int li = w.lo; li < w.hi; li++) {
+             const float * row = logits.data() + (size_t) li * n_cls;
++            for (int c = 0; c < n_cls; c++) {
++                if (!std::isfinite(row[c])) { error = "model produced non-finite logits"; return false; }
++            }
+             // log_softmax (fp32 in, f64 accumulate, max-subtraction stable)
+             float maxv = row[0];

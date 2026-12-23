@@ -1,0 +1,21 @@
+diff --git a/src/pf.cpp b/src/pf.cpp
+index 0000000..0000000 100644
+--- a/src/pf.cpp
++++ b/src/pf.cpp
+@@ -39,4 +39,16 @@ const char * pf_last_error(const pf_ctx * ctx) {
+     return ctx->error.empty() ? nullptr : ctx->error.c_str();
+ }
+ 
++extern "C" const char * pf_raw_device_vendor(const pf_ctx * ctx) {
++    return ctx ? ctx->m.be.vendor.c_str() : nullptr;
++}
++
++extern "C" const char * pf_raw_device_id(const pf_ctx * ctx) {
++    return ctx ? ctx->m.be.device_id.c_str() : nullptr;
++}
++
++extern "C" void pf_raw_clear_error(pf_ctx * ctx) {
++    if (ctx) ctx->error.clear();
++}
++
+ void pf_set_window(pf_ctx * ctx, int32_t max_forward_tokens) {
