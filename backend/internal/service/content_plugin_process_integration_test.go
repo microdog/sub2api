@@ -108,6 +108,7 @@ func TestContentPluginRealProcessIntegration(t *testing.T) {
 		"mapping_ttl_seconds": 86400,
 	}
 	if mode != "" {
+		initial["cache_mode"] = "shared"
 		policy["personal"] = true
 		initial["inference"] = map[string]any{
 			"mode": mode, "models": map[string]float64{"astrlink-guard": 0.8, "privacy-filter": 0.5},
@@ -140,7 +141,8 @@ func TestContentPluginRealProcessIntegration(t *testing.T) {
 	}
 	manager, runtime := start()
 	info := contentTestInfo()
-	if mode != "" {
+	probeDetector := func() {
+		t.Helper()
 		// The host strips the process environment. Exercise native loading or
 		// verified remote trust through the signed plugin's deployment paths.
 		probe, prepared, err := manager.StartContentProcessing(ctx, info, []byte(`{"messages":[{"role":"user","content":"My name is Jane Doe."}]}`))
@@ -153,6 +155,9 @@ func TestContentPluginRealProcessIntegration(t *testing.T) {
 		require.NoError(t, probe.WriteResponse(prepared, &echo))
 		require.NoError(t, probe.FinishResponse(&echo))
 		require.Contains(t, echo.String(), "My name is Jane Doe.")
+	}
+	if mode != "" {
+		probeDetector()
 	}
 	original := "integration-secret x"
 	body := []byte(`{"messages":[{"role":"user","content":"integration-secret x"}]}`)
@@ -218,6 +223,7 @@ func TestContentPluginRealProcessIntegration(t *testing.T) {
 	require.NotEmpty(t, storedValues)
 	for _, value := range storedValues {
 		assert.NotContains(t, string(value), "integration-secret")
+		assert.NotContains(t, string(value), "Jane Doe")
 	}
 	retained, _, err := manager.StartContentProcessing(ctx, info, body)
 	require.NoError(t, err)
@@ -266,6 +272,16 @@ func TestContentPluginRealProcessIntegration(t *testing.T) {
 	t.Cleanup(runtime.kill)
 	runtime.kill()
 	manager, restarted := start()
+	if mode != "" {
+		probeDetector()
+		health, err := restarted.status(ctx)
+		require.NoError(t, err)
+		var counters struct {
+			Shared int `json:"cache_shared"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(health.GetStatusJson()), &counters))
+		require.Positive(t, counters.Shared, "a fresh plugin must recover the model result through broker KV")
+	}
 	// The restarted process must load the prior request's mappings from host KV.
 	session, _, err = manager.StartContentProcessing(ctx, info, []byte(`{"messages":[{"role":"user","content":"hello"}]}`))
 	require.NoError(t, err)

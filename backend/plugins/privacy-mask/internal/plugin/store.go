@@ -28,13 +28,15 @@ var placeholderPattern = regexp.MustCompile(`^__[A-Za-z0-9_-]{1,32}_[a-f0-9]{64}
 var errStore = errors.New("mapping storage is unavailable or invalid")
 
 type mappingStore struct {
-	ctx     context.Context
-	client  pluginv1.HostServiceClient
-	scope   string
-	aead    cipher.AEAD
-	ttl     int64
-	lookups int
-	missing map[string]struct{}
+	ctx       context.Context
+	client    pluginv1.HostServiceClient
+	scope     string
+	cacheKey  []byte
+	partition string
+	aead      cipher.AEAD
+	ttl       int64
+	lookups   int
+	missing   map[string]struct{}
 }
 
 func deriveKey(key []byte, domain string, identity *pluginv1.ContentRequestStart) []byte {
@@ -65,6 +67,10 @@ func newMappingStore(ctx context.Context, client pluginv1.HostServiceClient, con
 		scope:   hex.EncodeToString(deriveKey(config.key, "storage", identity)),
 		ttl:     config.config.MappingTTLSeconds,
 		missing: make(map[string]struct{}),
+	}
+	if config.config.Inference != nil && config.config.CacheMode != "off" {
+		store.cacheKey = deriveKey(config.key, "detector-cache", identity)
+		store.partition = hex.EncodeToString(deriveKey(config.key, "window-partition", identity))
 	}
 	return store, deriveKey(config.key, "placeholder", identity), nil
 }

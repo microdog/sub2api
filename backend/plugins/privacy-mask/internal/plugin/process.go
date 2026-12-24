@@ -84,9 +84,12 @@ func (s *Server) prepareResponse(stream pluginv1.ContentPlugin_ProcessServer, st
 		}
 	}
 	engine.SetResolver(store.resolve)
+	if config.config.CacheMode != "off" {
+		engine.SetRuleCache(s.rules)
+	}
 	if config.config.Inference != nil {
 		engine.SetDetector(func(texts []string) ([][]masking.Detection, error) {
-			return config.detect(stream.Context(), texts)
+			return config.detect(stream.Context(), texts, store)
 		})
 	}
 	masked, err := engine.MaskJSON(body, start.Protocol, config.config.Policy)

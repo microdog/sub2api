@@ -10,10 +10,13 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/pkg/masking"
 	pluginv1 "github.com/Wei-Shaw/sub2api/pkg/pluginapi/v1"
 	hcplugin "github.com/hashicorp/go-plugin"
 	"google.golang.org/grpc"
 )
+
+const maxSessions = 16
 
 // Server implements the standalone content capability. Every Process call owns
 // its engine and mapping cache. Configuration snapshots are immutable.
@@ -32,10 +35,11 @@ type Server struct {
 	failed     atomic.Int64
 	hits       atomic.Int64
 	unresolved atomic.Int64
+	rules      *masking.RuleCache
 }
 
 func New() *Server {
-	return &Server{sessions: make(chan struct{}, 16)}
+	return &Server{sessions: make(chan struct{}, maxSessions), rules: masking.NewRuleCache()}
 }
 
 func (s *Server) SetHostBroker(broker *hcplugin.GRPCBroker) {
@@ -60,10 +64,13 @@ func (s *Server) GetInfo(context.Context, *pluginv1.GetInfoRequest) (*pluginv1.G
 func (s *Server) status() string {
 	mode, state := "rules", "off"
 	var models []string
+	var hits, misses, joined, shared uint64
 	if cfg := s.config.Load(); cfg != nil && cfg.models != nil {
 		mode, state, models = cfg.config.Inference.Mode, *cfg.models.state.Load(), cfg.models.names
+		hits, misses, joined, shared = cfg.models.cacheStats()
 	}
 	value, _ := json.Marshal(map[string]any{
+		"cache_hits": hits, "cache_misses": misses, "cache_joined": joined, "cache_shared": shared,
 		"inference_mode": mode, "inference_state": state, "models": models,
 		"config_ready": s.config.Load() != nil,
 		"host_ready":   s.hostClient() != nil,
@@ -157,11 +164,12 @@ func (s *Server) TestConfig(ctx context.Context, request *pluginv1.TestConfigReq
 		target := config.config.Inference
 		if active == nil || active.models == nil || active.config.Inference.Mode != target.Mode ||
 			active.config.Inference.CPUThreads != target.CPUThreads || active.config.Inference.TimeoutMS != target.TimeoutMS ||
+			active.config.Inference.Batching != target.Batching || active.config.CacheMode != config.config.CacheMode ||
 			!maps.Equal(active.config.Inference.Models, target.Models) {
 			result.Message = "Apply the model configuration before testing it"
 			return result, nil
 		}
-		if _, err := active.detect(ctx, []string{"Please contact Jane Doe at jane@example.org.", "请联系张伟。"}); err != nil {
+		if _, err := active.detect(ctx, []string{"Please contact Jane Doe at jane@example.org.", "请联系张伟。"}, nil); err != nil {
 			result.Message = "Inference failed. Check the selected models and deployment settings."
 			return result, nil
 		}
