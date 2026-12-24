@@ -25,6 +25,7 @@ LICENSES = {
     "LICENSE": ROOT / "LICENSE",
     "COPYING": ROOT / "COPYING",
     "LICENSE.magpie": ROOT / "backend/pkg/masking/LICENSE.magpie",
+    "LICENSE.bip39": ROOT / "backend/pkg/masking/LICENSE.bip39",
 }
 
 
@@ -106,6 +107,33 @@ def check_binary(binary, variant, arch):
     require(interpreters == expected, "Runtime ELF interpreter does not match its variant.")
 
 
+def check_build_metadata(script, variant):
+    native = "true" if variant == "native" else "false"
+    prefix = f"globalThis.privacyMaskNative = {native};\nglobalThis.privacyMaskCategories = ".encode()
+    require(script.startswith(prefix) and script.endswith(b";\n"),
+            "Package UI build metadata does not match its variant.")
+    # Only JSON may follow the second assignment, never executable code.
+    catalog = script[len(prefix):-2]
+    categories = json.loads(catalog.decode("utf-8"))
+    require(isinstance(categories, list) and categories, "Package UI category catalog is missing.")
+    kinds = set()
+    for entry in categories:
+        require(isinstance(entry, dict) and set(entry) == {"kind", "group", "label", "enabled", "rule", "models"},
+                "Unexpected category metadata fields.")
+        kind, models = entry["kind"], entry["models"]
+        require(
+            isinstance(kind, str) and re.fullmatch(r"[a-z][a-z0-9_]{0,31}", kind) and kind not in kinds
+            and entry["group"] in ("secrets", "personal", "infrastructure", "custom")
+            and isinstance(entry["label"], str) and entry["label"].strip()
+            and isinstance(entry["enabled"], bool) and isinstance(entry["rule"], bool)
+            and (models is None or isinstance(models, list)
+                 and all(model in ("astrlink-guard", "privacy-filter") for model in models)),
+            "Invalid or duplicate category in package UI.",
+        )
+        kinds.add(kind)
+    return catalog
+
+
 def check_package(path, spec, public, work):
     variant, target = spec.split("-", 1)
     arch = target.removeprefix("linux-")
@@ -165,13 +193,11 @@ def check_package(path, spec, public, work):
                 else:
                     digest.update(source.read())
             require(digest.hexdigest() == hashes[name], "Package payload SHA-256 verification failed.")
-        native = "true" if variant == "native" else "false"
-        require(archive.read("ui/build.js") == f"globalThis.privacyMaskNative = {native};\n".encode(),
-                "Package UI native flag does not match its variant.")
+        catalog = check_build_metadata(archive.read("ui/build.js"), variant)
         for name, source in LICENSES.items():
             require(archive.read(name) == source.read_bytes(), "Packaged license differs from its repository source.")
         check_binary(binary, variant, arch)
-        return manifest["version"]
+        return manifest["version"], catalog
 
 
 def main():
@@ -193,8 +219,8 @@ def main():
         work = Path(temporary)
         public_file = work / "publisher.der"
         public_file.write_bytes(public)
-        versions = {check_package(directory / f"privacy-mask-{spec}.s2plugin", spec, public_file, work) for spec in SPECS}
-        require(len(versions) == 1, "Release packages have inconsistent plugin versions.")
+        builds = {check_package(directory / f"privacy-mask-{spec}.s2plugin", spec, public_file, work) for spec in SPECS}
+        require(len(builds) == 1, "Release packages have inconsistent plugin versions or category catalogs.")
 
 
 if __name__ == "__main__":

@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 set -euo pipefail
 out=$RUNNER_TEMP/release
-cp deploy/privacy-mask-publisher.pub LICENSE COPYING backend/pkg/masking/LICENSE.magpie "$out/"
+cp deploy/privacy-mask-publisher.pub LICENSE COPYING backend/pkg/masking/LICENSE.{magpie,bip39} "$out/"
 cd "$out"
 for name in sub2api sub2api-privacy-inference{,-nvidia,-intel}; do
   ref=$(<"$RUNNER_TEMP/digests/$name.digest")
   [[ $ref =~ ^ghcr.io/microdog/$name@sha256:[0-9a-f]{64}$ ]] || exit 1
   echo "$ref"
 done > images.txt
-sha256sum ./*.s2plugin images.txt privacy-mask-publisher.pub LICENSE COPYING LICENSE.magpie > checksums.txt
+sha256sum ./*.s2plugin images.txt privacy-mask-publisher.pub LICENSE COPYING LICENSE.magpie LICENSE.bip39 > checksums.txt
 source_url=https://github.com/$GITHUB_REPOSITORY/tree/$RELEASE_SHA
 cat > "$RUNNER_TEMP/notes.md" <<EOF
 Independent microdog build based on [Sub2API v${VERSION%-r*}](https://github.com/Wei-Shaw/sub2api/releases/tag/v${VERSION%-r*}). [Corresponding source, changes and build instructions]($source_url).

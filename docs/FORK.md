@@ -1,6 +1,6 @@
 # microdog Sub2API distribution
 
-This is an independent distribution, not an upstream release. It adds the content processing API and [Privacy Mask](../backend/plugins/privacy-mask/README.md). Fork releases are built from `fork` in [microdog/sub2api](https://github.com/microdog/sub2api). Source, changes and corresponding build scripts are available at every release tag under the upstream [LGPL](../LICENSE), with the [GPL](../COPYING) and [Magpie attribution](../backend/pkg/masking/LICENSE.magpie).
+This is an independent distribution, not an upstream release. It adds the content processing API and [Privacy Mask](../backend/plugins/privacy-mask/README.md). Fork releases are built from `fork` in [microdog/sub2api](https://github.com/microdog/sub2api). Source, changes and corresponding build scripts are available at every release tag under the upstream [LGPL](../LICENSE), with the [GPL](../COPYING), [Magpie attribution](../backend/pkg/masking/LICENSE.magpie) and [English recovery wordlist license](../backend/pkg/masking/LICENSE.bip39).
 
 ## Deploy and roll back
 
@@ -20,6 +20,8 @@ Back up the database and persistent volumes first. Run `docker compose pull sub2
 | `sub2api-privacy-inference-intel` | amd64 | Intel iGPU worker |
 
 Inference is optional. Workers require separately provisioned weights and a private bearer token. Follow the [worker deployment instructions](../backend/plugins/privacy-mask/README.md) for device, TLS and mount requirements. In External mode, give the gateway the endpoint, matching token and any private CA certificate, not the model directory or the worker's TLS private key. Rules-only deployments need neither weights nor worker credentials. For Privacy Mask 0.4.0, [upgrade inference workers and proxy rules first](../backend/plugins/privacy-mask/README.md#external-mode). Internal mode also needs the matching native Filter runtime if that detector is enabled.
+
+Privacy Mask 0.5.0 keeps existing policies in effect and leaves the new detectors off until selected. Upgrade the gateway and reload the admin page to preview unsaved policies. Older hosts can run the plugin but cannot preview drafts. An external preview sends eligible sample text to your inference service only after you confirm.
 
 ### Verify and install the plugin
 
