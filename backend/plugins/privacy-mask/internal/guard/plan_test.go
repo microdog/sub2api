@@ -103,10 +103,10 @@ func TestGuardPlanWindowCacheReusesAppendEditAndOffsets(t *testing.T) {
 		t.Fatalf("wrong original seam span: %+v", want)
 	}
 	for name, got := range map[string][]inference.Span{
-		"append":        scan(base+"<b>", "tenant-a", 1),
-		"interior edit": scan(base[:300]+"<b>"+base[303:], "tenant-a", 1),
+		"append":         scan(base+"<b>", "tenant-a", 1),
+		"interior edit":  scan(base[:300]+"<b>"+base[303:], "tenant-a", 1),
 		"another tenant": scan(base, "tenant-b", 3),
-		"no partition":  scan(base, "", 3),
+		"no partition":   scan(base, "", 3),
 	} {
 		if !slices.Equal(got, want) {
 			t.Fatalf("%s changed seam span: got %+v, want %+v", name, got, want)

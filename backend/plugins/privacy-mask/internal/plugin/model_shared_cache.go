@@ -36,15 +36,15 @@ type storedPrediction struct {
 // failures disable further host work for that request. Its one inference
 // worker performs these calls sequentially, with no per-field goroutines.
 type sharedPredictions struct {
-	client pluginv1.HostServiceClient
-	aead   cipher.AEAD
-	mu     sync.Mutex
-	reads  int
-	writes int
-	readBy time.Time
+	client  pluginv1.HostServiceClient
+	aead    cipher.AEAD
+	mu      sync.Mutex
+	reads   int
+	writes  int
+	readBy  time.Time
 	writeBy time.Time
-	failed bool
-	now    func() time.Time
+	failed  bool
+	now     func() time.Time
 }
 
 func newSharedPredictions(store *mappingStore) *sharedPredictions {
@@ -52,7 +52,7 @@ func newSharedPredictions(store *mappingStore) *sharedPredictions {
 		return nil
 	}
 	mac := hmac.New(sha256.New, store.cacheKey)
-	mac.Write([]byte("sub2api/privacy-mask/prediction-encryption/v1"))
+	_, _ = mac.Write([]byte("sub2api/privacy-mask/prediction-encryption/v1"))
 	block, err := aes.NewCipher(mac.Sum(nil))
 	if err != nil {
 		return nil
@@ -152,7 +152,8 @@ func (s *sharedPredictions) decode(req inference.Request, unit predictionUnit, c
 func (s *sharedPredictions) put(parent context.Context, unit predictionUnit, value *predictionSet) {
 	plaintext, err := json.Marshal(storedPrediction{Expires: s.now().Add(sharedPredictionTTL).UnixNano(), Value: value})
 	prefix := 1 + s.aead.NonceSize()
-	if err != nil || len(plaintext)+prefix+s.aead.Overhead() > maxSharedPrediction {
+	size := prefix + len(plaintext) + s.aead.Overhead()
+	if err != nil || size > maxSharedPrediction {
 		return
 	}
 	ctx, cancel, ok := s.callContext(parent, true)
@@ -160,12 +161,13 @@ func (s *sharedPredictions) put(parent context.Context, unit predictionUnit, val
 		return
 	}
 	defer cancel()
-	ciphertext := make([]byte, prefix, prefix+len(plaintext)+s.aead.Overhead())
-	ciphertext[0] = 1
-	nonce := ciphertext[1:prefix]
+	nonce := make([]byte, s.aead.NonceSize())
 	if _, err := rand.Read(nonce); err != nil {
 		return
 	}
+	ciphertext := make([]byte, 1, size)
+	ciphertext[0] = 1
+	ciphertext = append(ciphertext, nonce...)
 	ciphertext = s.aead.Seal(ciphertext, nonce, plaintext, unit.key[:])
 	_, err = s.client.KVSet(ctx, &pluginv1.KVSetRequest{Namespace: predictionNamespace, Key: sharedPredictionSlot(unit.key), Value: ciphertext, TtlSeconds: int64(sharedPredictionTTL / time.Second)})
 	if err != nil {

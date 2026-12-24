@@ -201,7 +201,11 @@ func TestNativeModel(t *testing.T) {
 
 	seamEmail := "bob.smith@example.com"
 	seamPrefix := strings.Repeat(" hello", 3068) + " Please contact "
-	if nativeTokenCount(t, m.(*model), seamPrefix) >= 3072 || nativeTokenCount(t, m.(*model), seamPrefix+seamEmail) <= 3072 {
+	native, ok := m.(*model)
+	if !ok {
+		t.Fatalf("expected native filter, got %T", m)
+	}
+	if nativeTokenCount(t, native, seamPrefix) >= 3072 || nativeTokenCount(t, native, seamPrefix+seamEmail) <= 3072 {
 		t.Fatal("seam fixture no longer crosses the 3072-token ownership boundary")
 	}
 	seamText := seamPrefix + seamEmail + " at end." + strings.Repeat(" hello", 1400)

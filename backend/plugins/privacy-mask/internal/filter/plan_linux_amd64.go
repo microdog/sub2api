@@ -23,9 +23,7 @@ const (
 type nativeWindow struct {
 	ids    *int32
 	length int32
-	start  int32
-	lo     int32
-	hi     int32
+	_      [3]int32 // pf_window.start, lo, hi
 }
 
 type nativeWindowInput struct {

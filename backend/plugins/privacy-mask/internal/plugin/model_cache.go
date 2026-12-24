@@ -55,10 +55,10 @@ type predictionRef struct {
 func writeDigestString(h hash.Hash, value string) {
 	var size [8]byte
 	binary.BigEndian.PutUint64(size[:], uint64(len(value)))
-	h.Write(size[:])
+	_, _ = h.Write(size[:])
 	// Hash implementations consume their input synchronously. This view
 	// avoids copying potentially multi-megabyte fields solely for hashing.
-	h.Write(unsafe.Slice(unsafe.StringData(value), len(value)))
+	_, _ = h.Write(unsafe.Slice(unsafe.StringData(value), len(value)))
 }
 
 func predictionKey(req inference.Request, texts []string, key []byte, grouped bool) [32]byte {
@@ -76,10 +76,10 @@ func predictionKey(req inference.Request, texts []string, key []byte, grouped bo
 	if grouped {
 		flags |= 2
 	}
-	h.Write([]byte{flags, byte(len(req.Models))})
+	_, _ = h.Write([]byte{flags, byte(len(req.Models))})
 	var count [8]byte
 	binary.BigEndian.PutUint64(count[:], uint64(len(texts)))
-	h.Write(count[:])
+	_, _ = h.Write(count[:])
 	for _, text := range texts {
 		writeDigestString(h, text)
 	}
