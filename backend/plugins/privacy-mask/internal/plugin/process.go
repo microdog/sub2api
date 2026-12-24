@@ -14,7 +14,9 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-const maxRequestBytes = 4 << 20
+// maxRequestBytes matches the masking engine's own request limit, so a body is
+// rejected for one reason at one size rather than failing later in MaskJSON.
+const maxRequestBytes = 8 << 20
 
 var errFrame = status.Error(codes.InvalidArgument, "Invalid privacy masking frame sequence")
 var errResponse = status.Error(codes.Unavailable, "Privacy response processing failed")
@@ -204,6 +206,9 @@ func (s *Server) processResponse(stream pluginv1.ContentPlugin_ProcessServer, en
 				return errResponse
 			}
 			s.unresolved.Add(int64(writer.Unresolved()))
+			if parts := writer.Degraded(); parts > 0 {
+				s.logger.Warn("privacy_response_degraded", "parts", parts)
+			}
 			s.completed.Add(1)
 			return stream.Send(&pluginv1.ContentProcessResponse{Frame: &pluginv1.ContentProcessResponse_Finished{Finished: true}})
 		default:

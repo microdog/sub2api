@@ -65,5 +65,6 @@ events.
 
 The mock upstream also accepts markers in the last user message for local
 fault injection: `[[mock:plain]]` returns a 502 `text/html` response,
-`[[mock:large-sse]]` returns one SSE event over the 256 KiB event limit, and
+`[[mock:large-sse]]` returns one SSE event above the 1 MiB parse guard, which
+the plugin forwards as it came and logs as `privacy_response_degraded`, and
 `[[mock:slow]]` delays the response by two seconds for concurrency tests.

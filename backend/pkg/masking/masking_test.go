@@ -444,7 +444,7 @@ func TestLegacyCompletionTextRestoresByChoiceIndex(t *testing.T) {
 	}
 }
 
-func TestQueuedExpansionAndUnfinishedArgumentsFailClosed(t *testing.T) {
+func TestQueuedExpansionAndUnfinishedArgumentsRelay(t *testing.T) {
 	e := engineFor(t, 1, nil)
 	large := strings.Repeat("x", 192<<10)
 	prepared := requestFor(t, e, "text", map[string]string{"password": large}, Policy{Secrets: true})
@@ -460,23 +460,39 @@ func TestQueuedExpansionAndUnfinishedArgumentsFailClosed(t *testing.T) {
 		t.Fatal(err)
 	}
 	largeFrame := streamEvent(map[string]any{"type": "response.output_text.delta", "content_index": 0, "delta": mapping["password"]})
-	var queueErr error
-	for range maxPendingBytes/len(large) + 2 {
-		if _, queueErr = io.WriteString(w, largeFrame); queueErr != nil {
-			break
+	frames := 0
+	for w.Degraded() == 0 && frames <= maxPendingBytes/len(large)+2 {
+		if _, err := io.WriteString(w, largeFrame); err != nil {
+			t.Fatalf("queue budget failed the response: %v", err)
 		}
+		frames++
 	}
-	if !errors.Is(queueErr, errBodyTooLarge) || !errors.Is(w.Finish(), queueErr) || dst.Body.Len() != 0 {
-		t.Fatalf("transformed queue budget did not fail closed: %v", queueErr)
+	if w.Degraded() == 0 {
+		t.Fatal("queue budget never degraded")
 	}
+	if err := w.Finish(); err != nil {
+		t.Fatalf("queued expansion failed the response: %v", err)
+	}
+	body := dst.Body.String()
+	if !strings.Contains(body, "incomplete") {
+		t.Fatal("unfinished argument was dropped instead of relayed")
+	}
+	// Nothing was lost: every frame written reached the client exactly once.
+	if got := strings.Count(body, "response.output_text.delta"); got != frames {
+		t.Fatalf("relayed %d of %d frames", got, frames)
+	}
+
 	dst = httptest.NewRecorder()
 	dst.Header().Set("Content-Type", "text/event-stream")
 	w = e.NewResponseWriter(dst)
 	if _, err := io.WriteString(w, pending); err != nil {
 		t.Fatal(err)
 	}
-	if !errors.Is(w.Finish(), errInvalidJSON) || dst.Body.Len() != 0 {
-		t.Fatal("unfinished argument was passed through")
+	if err := w.Finish(); err != nil {
+		t.Fatalf("unfinished argument failed the response: %v", err)
+	}
+	if dst.Body.String() != pending || w.Degraded() != 1 {
+		t.Fatalf("unfinished argument was not relayed as written: %q", dst.Body.String())
 	}
 }
 
@@ -523,6 +539,126 @@ func TestLiteralIncompleteSuffixAtEnd(t *testing.T) {
 	}
 }
 
+func TestLargeEventAndArgumentRestore(t *testing.T) {
+	e := engineFor(t, 1, nil)
+	original := `huge "secret" value`
+	key := placeholderFor(t, e, original)
+
+	// One event above the previous 256 KiB guard.
+	text := strings.Repeat("x", 300<<10) + key
+	out, w := reply(t, e, "text/event-stream", streamEvent(map[string]any{"type": "response.output_text.delta", "content_index": 0, "delta": text}))
+	if w.Degraded() != 0 {
+		t.Fatalf("large event was relayed: degraded=%d", w.Degraded())
+	}
+	var delta struct{ Delta string }
+	for _, line := range strings.Split(out.Body.String(), "\r\n") {
+		body, ok := strings.CutPrefix(line, "data: ")
+		if !ok {
+			continue
+		}
+		if err := json.Unmarshal([]byte(body), &delta); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if want := strings.Repeat("x", 300<<10) + original; delta.Delta != want {
+		t.Fatal("large event was not restored")
+	}
+
+	// One tool argument above the previous ~1 MiB buffering cap.
+	argument := `{"prompt":"` + strings.Repeat("d", 1200<<10) + key + `"}`
+	var stream strings.Builder
+	for off := 0; off < len(argument); off += 400 << 10 {
+		end := min(off+(400<<10), len(argument))
+		stream.WriteString(streamEvent(map[string]any{"type": "response.function_call_arguments.delta", "output_index": 0, "delta": argument[off:end]}))
+	}
+	out, w = reply(t, e, "text/event-stream", stream.String())
+	if w.Degraded() != 0 {
+		t.Fatalf("large argument was relayed: degraded=%d", w.Degraded())
+	}
+	var restored strings.Builder
+	for _, line := range strings.Split(out.Body.String(), "\r\n") {
+		body, ok := strings.CutPrefix(line, "data: ")
+		if !ok {
+			continue
+		}
+		var event struct{ Delta string }
+		if err := json.Unmarshal([]byte(body), &event); err != nil {
+			t.Fatal(err)
+		}
+		restored.WriteString(event.Delta)
+	}
+	want, err := json.Marshal(map[string]string{"prompt": strings.Repeat("d", 1200<<10) + original})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if restored.String() != string(want) {
+		t.Fatal("large argument deltas did not match the restored argument")
+	}
+}
+
+func TestPendingSlotOverflowKeepsHeldTails(t *testing.T) {
+	e := engineFor(t, 1, nil)
+	key := placeholderFor(t, e, "slot overflow secret")
+	head := key[:len(key)/2]
+	delta := func(index int, text string) string {
+		return streamEvent(map[string]any{"type": "response.output_text.delta", "content_index": index, "delta": text})
+	}
+	var stream strings.Builder
+	for index := range maxPendingStreams {
+		stream.WriteString(delta(index, "p"+head))
+	}
+	stream.WriteString(delta(maxPendingStreams, key+"end"))
+	out, w := reply(t, e, "text/event-stream", stream.String())
+	if w.Degraded() == 0 {
+		t.Fatal("slot overflow did not degrade")
+	}
+	texts := make(map[int]string)
+	for _, line := range strings.Split(out.Body.String(), "\r\n") {
+		body, ok := strings.CutPrefix(line, "data: ")
+		if !ok {
+			continue
+		}
+		var event struct {
+			ContentIndex int `json:"content_index"`
+			Delta        string
+		}
+		if err := json.Unmarshal([]byte(body), &event); err != nil {
+			continue
+		}
+		texts[event.ContentIndex] += event.Delta
+	}
+	for index := range maxPendingStreams {
+		if want := "p" + head; texts[index] != want {
+			t.Fatalf("held tail of path %d was lost: %q", index, texts[index])
+		}
+	}
+}
+
+func TestOversizedEventRelaysAndParsingResumes(t *testing.T) {
+	e := engineFor(t, 1, nil)
+	original := "resume secret"
+	key := placeholderFor(t, e, original)
+	big := streamEvent(map[string]any{"type": "response.output_text.delta", "content_index": 0, "delta": strings.Repeat("y", maxEventBytes)})
+	small := streamEvent(map[string]any{"type": "response.output_text.delta", "content_index": 1, "delta": key})
+	out, w := reply(t, e, "text/event-stream", big+small)
+	if w.Degraded() != 1 {
+		t.Fatalf("oversized event degraded %d parts, want 1", w.Degraded())
+	}
+	if !strings.HasPrefix(out.Body.String(), big) {
+		t.Fatal("oversized event was not relayed as it came")
+	}
+	if !strings.Contains(out.Body.String(), original) {
+		t.Fatal("parsing did not resume after the oversized event")
+	}
+
+	// The same after an event whose blank line is CR-only, which SSE allows.
+	crBig := strings.ReplaceAll(big, "\r\n\r\n", "\r\r")
+	out, w = reply(t, e, "text/event-stream", crBig+small)
+	if w.Degraded() != 1 || !strings.Contains(out.Body.String(), original) {
+		t.Fatal("CR-only event boundary did not resume parsing")
+	}
+}
+
 func checkArg(t *testing.T, args, want string) {
 	t.Helper()
 	var value struct{ V string }
@@ -558,16 +694,24 @@ func TestInputLimitsAndWriterErrors(t *testing.T) {
 	dst := httptest.NewRecorder()
 	dst.Header().Set("Content-Type", "text/event-stream")
 	w := e.NewResponseWriter(dst)
-	if _, err := io.WriteString(w, ": "+strings.Repeat("x", maxEventBytes)); err == nil || w.Finish() == nil {
-		t.Fatal("oversized frame accepted")
+	frame := ": " + strings.Repeat("x", maxEventBytes) + "\r\n\r\n"
+	if _, err := io.WriteString(w, frame); err != nil || w.Finish() != nil {
+		t.Fatalf("oversized frame failed the response: %v", err)
+	}
+	if dst.Body.String() != frame || w.Degraded() != 1 {
+		t.Fatal("oversized frame was not relayed as it came")
 	}
 	if _, err := e.MaskJSON([]byte(`{"password":"`+strings.Repeat("a", maxMappingValueBytes+1)+`"}`), "text", Policy{Secrets: true}); err == nil {
 		t.Fatal("oversized mapping accepted")
 	}
+	body := strings.Repeat("a", maxResponseBytes+1)
 	dst = httptest.NewRecorder()
 	w = e.NewResponseWriter(dst)
-	if _, err := io.WriteString(w, strings.Repeat("a", maxResponseBytes+1)); err == nil || w.Finish() == nil {
-		t.Fatal("oversized body accepted")
+	if _, err := io.WriteString(w, body); err != nil || w.Finish() != nil {
+		t.Fatalf("oversized body failed the response: %v", err)
+	}
+	if dst.Body.String() != body || w.Degraded() != 1 {
+		t.Fatal("oversized body was not relayed as it came")
 	}
 	oops := errors.New("sink failed")
 	w = e.NewResponseWriter(failingSink{httptest.NewRecorder(), oops})

@@ -104,7 +104,7 @@ func (w *Writer) acceptArgument(path, text string, set func(string)) error {
 }
 
 func (a *argumentDelta) add(text string, set func(string)) error {
-	if len(a.pieces) >= maxPendingFrames || a.size+len(text) > maxPendingBytes/2 {
+	if len(a.pieces) >= maxPendingFrames || a.size+len(text) > maxArgumentBytes {
 		return errBodyTooLarge
 	}
 	a.size += len(text)
