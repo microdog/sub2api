@@ -20,6 +20,7 @@ import (
 )
 
 type systemHandlerUpdateServiceStub struct {
+	externallyManaged     bool
 	performErr            error
 	updateInfo            *service.UpdateInfo
 	checkErr              error
@@ -36,6 +37,10 @@ type systemHandlerUpdateServiceStub struct {
 	rollbackVersions      []service.RollbackVersion
 	rollbackVersionsErr   error
 	rollbackVersionsCall  int
+}
+
+func (s *systemHandlerUpdateServiceStub) IsExternallyManaged() bool {
+	return s.externallyManaged
 }
 
 func (s *systemHandlerUpdateServiceStub) CheckUpdate(_ context.Context, force bool) (*service.UpdateInfo, error) {
@@ -83,9 +88,10 @@ type systemUpdateResponseEnvelope struct {
 type systemUpdateErrorEnvelope struct {
 	Code    int    `json:"code"`
 	Message string `json:"message"`
+	Reason  string `json:"reason"`
 }
 
-func newSystemHandlerTestRouter(t *testing.T, updateSvc *systemHandlerUpdateServiceStub, repo *memoryIdempotencyRepoStub) *gin.Engine {
+func newSystemHandlerTestRouter(t *testing.T, updateSvc systemUpdateService, repo *memoryIdempotencyRepoStub) *gin.Engine {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 	service.SetDefaultIdempotencyCoordinator(nil)
@@ -100,6 +106,8 @@ func newSystemHandlerTestRouter(t *testing.T, updateSvc *systemHandlerUpdateServ
 	handler := NewSystemHandler(updateSvc, lockSvc)
 
 	router := gin.New()
+	router.GET("/api/v1/admin/system/version", handler.GetVersion)
+	router.GET("/api/v1/admin/system/check-updates", handler.CheckUpdates)
 	router.POST("/api/v1/admin/system/update", handler.PerformUpdate)
 	router.POST("/api/v1/admin/system/rollback", handler.Rollback)
 	router.GET("/api/v1/admin/system/rollback-versions", handler.GetRollbackVersions)
@@ -118,6 +126,119 @@ func requireSystemLockStatus(t *testing.T, repo *memoryIdempotencyRepoStub, want
 		}
 	}
 	t.Fatalf("system lock status %q not found in records: %#v", wantStatus, repo.data)
+}
+
+func TestSystemHandlerExternallyManagedBuildReadEndpoints(t *testing.T) {
+	updateSvc := service.NewUpdateService(nil, nil, "0.2.32", "microdog-r17")
+	repo := newMemoryIdempotencyRepoStub()
+	router := newSystemHandlerTestRouter(t, updateSvc, repo)
+	for _, tc := range []struct {
+		path string
+		body string
+	}{
+		{"/api/v1/admin/system/version", `{"code":0,"message":"success","data":{"version":"0.2.32"}}`},
+		{"/api/v1/admin/system/check-updates", `{"code":0,"message":"success","data":{"current_version":"0.2.32","latest_version":"0.2.32","has_update":false,"cached":false,"build_type":"microdog-r17"}}`},
+		{"/api/v1/admin/system/check-updates?force=true", `{"code":0,"message":"success","data":{"current_version":"0.2.32","latest_version":"0.2.32","has_update":false,"cached":false,"build_type":"microdog-r17"}}`},
+		{"/api/v1/admin/system/rollback-versions", `{"code":0,"message":"success","data":{"versions":[]}}`},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, tc.path, nil))
+			require.Equal(t, http.StatusOK, rec.Code)
+			require.JSONEq(t, tc.body, rec.Body.String())
+		})
+	}
+	require.Empty(t, repo.data)
+}
+
+func TestSystemHandlerExternallyManagedBuildMutationsRejectAllInputs(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		path string
+		body string
+	}{
+		{"update", "/api/v1/admin/system/update", ""},
+		{"local backup", "/api/v1/admin/system/rollback", ""},
+		{"empty object", "/api/v1/admin/system/rollback", `{}`},
+		{"older upstream version", "/api/v1/admin/system/rollback", `{"version":"0.2.31"}`},
+		{"fork version", "/api/v1/admin/system/rollback", `{"version":"fork/v0.2.32-r1"}`},
+		{"invalid version type", "/api/v1/admin/system/rollback", `{"version":1}`},
+		{"malformed JSON", "/api/v1/admin/system/rollback", "{"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			updateSvc := service.NewUpdateService(nil, nil, "0.2.32", "microdog-r1")
+			repo := newMemoryIdempotencyRepoStub()
+			router := newSystemHandlerTestRouter(t, updateSvc, repo)
+			service.SetDefaultIdempotencyCoordinator(service.NewIdempotencyCoordinator(repo, service.DefaultIdempotencyConfig()))
+
+			for attempt := 0; attempt < 2; attempt++ {
+				rec := httptest.NewRecorder()
+				req := httptest.NewRequest(http.MethodPost, tc.path, strings.NewReader(tc.body))
+				req.Header.Set("Content-Type", "application/json")
+				req.Header.Set("Idempotency-Key", "managed-retry")
+				router.ServeHTTP(rec, req)
+
+				require.Equal(t, http.StatusConflict, rec.Code)
+				var body systemUpdateErrorEnvelope
+				require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+				require.Equal(t, http.StatusConflict, body.Code)
+				require.Equal(t, "EXTERNALLY_MANAGED_BUILD", body.Reason)
+				require.Contains(t, body.Message, "container images")
+				require.Contains(t, body.Message, "ghcr.io/microdog/sub2api")
+				require.Empty(t, rec.Header().Get("X-Idempotency-Replayed"))
+			}
+			require.Empty(t, repo.data, "managed requests must stop before idempotency and system locks")
+		})
+	}
+}
+
+func TestSystemHandlerExternallyManagedBuildRejectsPriorSuccessfulReplay(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		path string
+		body string
+	}{
+		{"update", "/api/v1/admin/system/update", ""},
+		{"local backup", "/api/v1/admin/system/rollback", ""},
+		{"versioned rollback", "/api/v1/admin/system/rollback", `{"version":"0.2.31"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			updateSvc := &systemHandlerUpdateServiceStub{}
+			repo := newMemoryIdempotencyRepoStub()
+			router := newSystemHandlerTestRouter(t, updateSvc, repo)
+			service.SetDefaultIdempotencyCoordinator(service.NewIdempotencyCoordinator(repo, service.DefaultIdempotencyConfig()))
+			request := func() *httptest.ResponseRecorder {
+				rec := httptest.NewRecorder()
+				req := httptest.NewRequest(http.MethodPost, tc.path, strings.NewReader(tc.body))
+				req.Header.Set("Content-Type", "application/json")
+				req.Header.Set("Idempotency-Key", "before-container-switch")
+				router.ServeHTTP(rec, req)
+				return rec
+			}
+
+			first := request()
+			require.Equal(t, http.StatusOK, first.Code)
+			require.Equal(t, 1, updateSvc.performCall+updateSvc.rollbackCall+updateSvc.rollbackToCall)
+			updateSvc.externallyManaged = true
+
+			for attempt := 0; attempt < 2; attempt++ {
+				rec := request()
+				require.Equal(t, http.StatusConflict, rec.Code)
+				var body systemUpdateErrorEnvelope
+				require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+				require.Equal(t, "EXTERNALLY_MANAGED_BUILD", body.Reason)
+				require.Empty(t, rec.Header().Get("X-Idempotency-Replayed"))
+				require.Equal(t, 1, updateSvc.performCall+updateSvc.rollbackCall+updateSvc.rollbackToCall)
+			}
+
+			updateSvc.externallyManaged = false
+			replayed := request()
+			require.Equal(t, http.StatusOK, replayed.Code)
+			require.Equal(t, "true", replayed.Header().Get("X-Idempotency-Replayed"))
+			require.JSONEq(t, first.Body.String(), replayed.Body.String())
+			require.Equal(t, 1, updateSvc.performCall+updateSvc.rollbackCall+updateSvc.rollbackToCall)
+		})
+	}
 }
 
 func TestSystemHandlerPerformUpdateAlreadyUpToDateReturnsOK(t *testing.T) {

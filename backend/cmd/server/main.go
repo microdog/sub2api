@@ -37,7 +37,7 @@ var (
 	Version   = ""
 	Commit    = "unknown"
 	Date      = "unknown"
-	BuildType = "source" // "source" for manual builds, "release" for CI builds (set by ldflags)
+	BuildType = "source" // source, release, or microdog-rN (set by ldflags)
 )
 
 func init() {
@@ -70,7 +70,11 @@ func main() {
 	defer logger.Sync()
 
 	if *showVersion {
-		log.Printf("Sub2API %s (commit: %s, built: %s)\n", Version, Commit, Date)
+		label := Version
+		if revision, ok := strings.CutPrefix(BuildType, "microdog-"); ok {
+			label += " · microdog " + revision
+		}
+		log.Printf("Sub2API %s (commit: %s, built: %s)\n", label, Commit, Date)
 		return
 	}
 

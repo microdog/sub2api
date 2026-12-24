@@ -44,6 +44,7 @@ func systemUpdateContext(ctx context.Context) (context.Context, context.CancelFu
 }
 
 type systemUpdateService interface {
+	IsExternallyManaged() bool
 	CheckUpdate(ctx context.Context, force bool) (*service.UpdateInfo, error)
 	PerformUpdate(ctx context.Context) error
 	Rollback() error
@@ -83,6 +84,12 @@ func (h *SystemHandler) CheckUpdates(c *gin.Context) {
 // PerformUpdate downloads and applies the update
 // POST /api/v1/admin/system/update
 func (h *SystemHandler) PerformUpdate(c *gin.Context) {
+	// Check before idempotency lookup so an earlier deployment cannot replay update success.
+	if h.updateSvc.IsExternallyManaged() {
+		response.ErrorFrom(c, service.ErrExternallyManagedBuild)
+		return
+	}
+
 	operationID := buildSystemOperationID(c, "update")
 	payload := gin.H{"operation_id": operationID}
 	executeAdminIdempotentJSON(c, "admin.system.update", payload, service.DefaultSystemOperationIdempotencyTTL(), func(ctx context.Context) (any, error) {
@@ -147,6 +154,12 @@ func (h *SystemHandler) GetRollbackVersions(c *gin.Context) {
 // installs that specific release (must be one of the recent rollback versions).
 // POST /api/v1/admin/system/rollback
 func (h *SystemHandler) Rollback(c *gin.Context) {
+	// Check before parsing or replaying any rollback request, including local backups.
+	if h.updateSvc.IsExternallyManaged() {
+		response.ErrorFrom(c, service.ErrExternallyManagedBuild)
+		return
+	}
+
 	var req struct {
 		Version string `json:"version"`
 	}

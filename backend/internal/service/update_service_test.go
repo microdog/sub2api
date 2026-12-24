@@ -12,20 +12,25 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
 	"testing"
 	"time"
 
+	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 	"github.com/stretchr/testify/require"
 )
 
 type updateServiceCacheStub struct {
-	data string
+	data   string
+	reads  int
+	writes int
 }
 
 func (s *updateServiceCacheStub) GetUpdateInfo(context.Context) (string, error) {
+	s.reads++
 	if s.data == "" {
 		return "", errors.New("cache miss")
 	}
@@ -33,6 +38,7 @@ func (s *updateServiceCacheStub) GetUpdateInfo(context.Context) (string, error) 
 }
 
 func (s *updateServiceCacheStub) SetUpdateInfo(_ context.Context, data string, _ time.Duration) error {
+	s.writes++
 	s.data = data
 	return nil
 }
@@ -41,13 +47,17 @@ type updateServiceGitHubClientStub struct {
 	release        *GitHubRelease
 	recentReleases []*GitHubRelease
 	recentErr      error
+	latestCalls    int
+	recentCalls    int
 }
 
 func (s *updateServiceGitHubClientStub) FetchLatestRelease(context.Context, string) (*GitHubRelease, error) {
+	s.latestCalls++
 	return s.release, nil
 }
 
 func (s *updateServiceGitHubClientStub) FetchRecentReleases(context.Context, string, int) ([]*GitHubRelease, error) {
+	s.recentCalls++
 	return s.recentReleases, s.recentErr
 }
 
@@ -57,6 +67,131 @@ func (s *updateServiceGitHubClientStub) DownloadFile(context.Context, string, st
 
 func (s *updateServiceGitHubClientStub) FetchChecksumFile(context.Context, string) ([]byte, error) {
 	panic("FetchChecksumFile should not be called when no update is available")
+}
+
+func TestUpdateServiceExternallyManagedCheckUpdateSkipsUpstreamAndCache(t *testing.T) {
+	for _, buildType := range []string{"microdog-r1", "microdog-r17", "microdog-", "microdog-custom-debug"} {
+		t.Run(buildType, func(t *testing.T) {
+			cached := fmt.Sprintf(`{"latest":"9.9.9","release_info":{"html_url":"https://github.com/Wei-Shaw/sub2api/releases"},"timestamp":%d}`, time.Now().Unix())
+			cache := &updateServiceCacheStub{data: cached}
+			github := &updateServiceGitHubClientStub{
+				release:        &GitHubRelease{TagName: "v9.9.9"},
+				recentReleases: []*GitHubRelease{{TagName: "v0.2.31"}},
+			}
+			svc := NewUpdateService(cache, github, "0.2.32", buildType)
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+
+			for _, force := range []bool{false, true, false, true} {
+				info, err := svc.CheckUpdate(ctx, force)
+				require.NoError(t, err)
+				require.Equal(t, &UpdateInfo{
+					CurrentVersion: "0.2.32",
+					LatestVersion:  "0.2.32",
+					BuildType:      buildType,
+				}, info)
+				versions, err := svc.ListRollbackVersions(ctx)
+				require.NoError(t, err)
+				require.NotNil(t, versions, "the API must return an empty array")
+				require.Empty(t, versions)
+			}
+
+			require.Zero(t, cache.reads)
+			require.Zero(t, cache.writes)
+			require.Equal(t, cached, cache.data)
+			require.Zero(t, github.latestCalls)
+			require.Zero(t, github.recentCalls)
+		})
+	}
+}
+
+func TestUpdateServiceExternallyManagedMutationsLeaveBinaryAndBackupUntouched(t *testing.T) {
+	for _, hasBackup := range []bool{false, true} {
+		t.Run(fmt.Sprintf("backup=%t", hasBackup), func(t *testing.T) {
+			dir := t.TempDir()
+			exePath := filepath.Join(dir, "sub2api")
+			files := map[string][]byte{
+				"sub2api":              []byte("current fork binary"),
+				"sub2api.rollback-old": []byte("previous rollback staging binary"),
+			}
+			if hasBackup {
+				files["sub2api.backup"] = []byte("upstream backup binary")
+			}
+			for name, data := range files {
+				require.NoError(t, os.WriteFile(filepath.Join(dir, name), data, 0o755))
+			}
+			cache := &updateServiceCacheStub{}
+			github := &updateServiceGitHubClientStub{
+				release:        &GitHubRelease{TagName: "v9.9.9"},
+				recentReleases: []*GitHubRelease{{TagName: "v0.2.31"}},
+			}
+			svc := NewUpdateService(cache, github, "0.2.32", "microdog-r1")
+			executableLookups := 0
+			svc.executablePathFn = func() (string, error) {
+				executableLookups++
+				return exePath, nil
+			}
+			svc.verifyBinaryFn = func(context.Context, string) error {
+				t.Fatal("managed builds must not verify a replacement binary")
+				return nil
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+
+			for attempt := 0; attempt < 2; attempt++ {
+				errs := []error{svc.PerformUpdate(ctx), svc.Rollback()}
+				for _, target := range []string{"", " ", "0.2.31", " v0.2.31 ", "0.2.32", "9.9.9", "fork/v0.2.32-r1", "../../sub2api.backup"} {
+					errs = append(errs, svc.RollbackToVersion(ctx, target))
+				}
+				for _, err := range errs {
+					require.ErrorIs(t, err, ErrExternallyManagedBuild)
+					require.Equal(t, http.StatusConflict, infraerrors.Code(err))
+					require.Contains(t, err.Error(), "container images")
+					require.Contains(t, err.Error(), "ghcr.io/microdog/sub2api")
+				}
+			}
+
+			require.Zero(t, executableLookups)
+			require.Zero(t, cache.reads)
+			require.Zero(t, cache.writes)
+			require.Zero(t, github.latestCalls)
+			require.Zero(t, github.recentCalls)
+			entries, err := os.ReadDir(dir)
+			require.NoError(t, err)
+			require.Len(t, entries, len(files))
+			for name, want := range files {
+				got, err := os.ReadFile(filepath.Join(dir, name))
+				require.NoError(t, err)
+				require.Equal(t, want, got)
+			}
+		})
+	}
+}
+
+func TestUpdateServiceCheckUpdatePreservesOtherBuildTypes(t *testing.T) {
+	for _, buildType := range []string{"source", "release", "", "microdog", "microdogger-r1", "Microdog-r1", "custom"} {
+		t.Run(buildType, func(t *testing.T) {
+			cache := &updateServiceCacheStub{}
+			github := &updateServiceGitHubClientStub{release: &GitHubRelease{TagName: "v0.2.33"}}
+			svc := NewUpdateService(cache, github, "0.2.32", buildType)
+
+			info, err := svc.CheckUpdate(context.Background(), true)
+			require.NoError(t, err)
+			require.True(t, info.HasUpdate)
+			require.Equal(t, "0.2.33", info.LatestVersion)
+			require.Equal(t, buildType, info.BuildType)
+			require.False(t, info.Cached)
+			info, err = svc.CheckUpdate(context.Background(), false)
+			require.NoError(t, err)
+			require.True(t, info.HasUpdate)
+			require.True(t, info.Cached)
+			require.Equal(t, "0.2.33", info.LatestVersion)
+			require.Equal(t, buildType, info.BuildType)
+			require.Equal(t, 1, github.latestCalls)
+			require.Equal(t, 1, cache.reads)
+			require.Equal(t, 1, cache.writes)
+		})
+	}
 }
 
 func TestUpdateServicePerformUpdateNoUpdateReturnsSentinel(t *testing.T) {

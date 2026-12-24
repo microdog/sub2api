@@ -1,7 +1,11 @@
 <template>
   <div class="relative">
+    <span v-if="isAdmin && isForkBuild" class="text-xs font-medium text-gray-500 dark:text-dark-400">
+      {{ currentVersion ? `v${currentVersion} · ` : '' }}{{ forkBuildLabel }}
+    </span>
+
     <!-- Admin: Full version badge with dropdown -->
-    <template v-if="isAdmin">
+    <template v-else-if="canManageVersions">
       <button
         @click="toggleDropdown"
         class="flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs transition-colors"
@@ -630,8 +634,13 @@
       </transition>
     </template>
 
+    <!-- Keep the badge static until admin build metadata is available. -->
+    <span v-else-if="isAdmin && currentVersion" class="text-xs text-gray-500 dark:text-dark-400">
+      v{{ currentVersion }}
+    </span>
+
     <!-- Non-admin: Simple static version text -->
-    <span v-else-if="version" class="text-xs text-gray-500 dark:text-dark-400">
+    <span v-else-if="!isAdmin && version" class="text-xs text-gray-500 dark:text-dark-400">
       v{{ version }}
     </span>
   </div>
@@ -677,6 +686,11 @@ const latestVersion = computed(() => appStore.latestVersion)
 const hasUpdate = computed(() => appStore.hasUpdate)
 const releaseInfo = computed(() => appStore.releaseInfo)
 const buildType = computed(() => appStore.buildType)
+const isForkBuild = computed(() => buildType.value.startsWith('microdog-'))
+const forkBuildLabel = computed(() => buildType.value.replace(/^microdog-/, 'microdog '))
+const canManageVersions = computed(() =>
+  isAdmin.value && !isForkBuild.value && (appStore.versionLoaded || !!appStore.currentVersion)
+)
 
 // Update process states (local to this component)
 const updating = ref(false)
@@ -733,6 +747,7 @@ const activeManualCommand = computed(() =>
 const isReleaseBuild = computed(() => buildType.value === 'release')
 
 function toggleDropdown() {
+  if (!canManageVersions.value) return
   dropdownOpen.value = !dropdownOpen.value
 }
 
@@ -741,7 +756,7 @@ function closeDropdown() {
 }
 
 async function refreshVersion(force = true) {
-  if (!isAdmin.value) return
+  if (!canManageVersions.value) return
 
   // Reset update states when refreshing
   updateError.value = ''
@@ -753,7 +768,7 @@ async function refreshVersion(force = true) {
 }
 
 async function handleUpdate() {
-  if (updating.value) return
+  if (!canManageVersions.value || updating.value) return
 
   updating.value = true
   updateError.value = ''
@@ -784,7 +799,7 @@ function resetRollbackState() {
 }
 
 async function toggleRollbackPanel() {
-  if (!isAdmin.value) return
+  if (!canManageVersions.value) return
   rollbackPanelOpen.value = !rollbackPanelOpen.value
   // Source builds only show a hint, no version list to fetch
   if (
@@ -798,7 +813,7 @@ async function toggleRollbackPanel() {
 }
 
 async function loadRollbackVersions() {
-  if (!isAdmin.value) return
+  if (!canManageVersions.value) return
   rollbackVersionsLoading.value = true
   rollbackVersionsError.value = ''
   try {
@@ -827,7 +842,7 @@ function formatPublishedAt(publishedAt: string): string {
 }
 
 async function handleRollback() {
-  if (!isAdmin.value) return
+  if (!canManageVersions.value) return
   if (rollingBack.value || !selectedRollbackVersion.value) return
 
   rollingBack.value = true
@@ -852,7 +867,7 @@ async function handleRollback() {
 let stopRestartPolling: (() => void) | undefined
 
 async function handleRestart() {
-  if (restarting.value) return
+  if (!canManageVersions.value || restarting.value) return
 
   restarting.value = true
   restartCountdown.value = 8
