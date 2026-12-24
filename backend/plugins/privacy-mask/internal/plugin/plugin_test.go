@@ -115,6 +115,9 @@ func TestConfigCreatesStableKeyAndPreservesIt(t *testing.T) {
 	if normalized.MappingKey != created.config.MappingKey {
 		t.Fatal("policy update rotated the stable mapping key")
 	}
+	if response, _ := server.ValidateConfig(t.Context(), &pluginv1.ValidateConfigRequest{ConfigJson: []byte(`{"cache_mode":"public","policy":{"secrets":true},"mapping_ttl_seconds":86400}`)}); response.Valid {
+		t.Fatal("accepted an unknown detection cache scope")
+	}
 	badKey := `{"mapping_key":"` + base64.StdEncoding.EncodeToString(make([]byte, 32)) + `","mapping_ttl_seconds":86400}`
 	if response, _ := server.ValidateConfig(context.Background(), &pluginv1.ValidateConfigRequest{ConfigJson: []byte(badKey)}); response.Valid {
 		t.Fatal("key replacement was accepted")

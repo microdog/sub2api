@@ -12,6 +12,7 @@ WORKDIR /src/backend
 COPY backend/go.mod backend/go.sum ./
 # Only inference code enters this stage. Operator model and credential trees stay outside it.
 COPY backend/plugins/privacy-mask/cmd/privacy-inference/ ./plugins/privacy-mask/cmd/privacy-inference/
+COPY backend/internal/pkg/detectioncache/ ./internal/pkg/detectioncache/
 COPY backend/plugins/privacy-mask/internal/detectors/ ./plugins/privacy-mask/internal/detectors/
 COPY backend/plugins/privacy-mask/internal/inference/ ./plugins/privacy-mask/internal/inference/
 COPY backend/plugins/privacy-mask/internal/remote/ ./plugins/privacy-mask/internal/remote/

@@ -7,6 +7,7 @@ let config = null
 let loadedActions = {}
 const defaults = {
   mapping_key: '',
+  cache_mode: 'memory',
   mapping_ttl_seconds: 86400,
   policy: { secrets: true, personal: false, words: [], words_any_case: false, rules: [], allow: [], actions: {} },
 }
@@ -107,6 +108,7 @@ function displayModels(options) {
   updateBuildCompatibility(options)
   byId('mode').value = options?.mode ?? 'rules'
   byId('timeout').value = String(options?.timeout_ms ?? 30000)
+  byId('batching').checked = options?.batching === true
   byId('threads').value = String(options?.cpu_threads ?? 0)
   for (const { name, field, initial } of detectors) {
     byId(name).checked = options ? Object.hasOwn(options.models, name) : name === 'astrlink-guard'
@@ -132,7 +134,7 @@ function modelOptions() {
   if (!Number.isInteger(timeout) || timeout < 100 || timeout > 120000) throw new Error('Inference timeout must be 100–120000 milliseconds.')
   const threads = mode === 'internal' ? byId('threads').valueAsNumber : 0
   if (!Number.isInteger(threads) || threads < 0 || threads > 256) throw new Error('CPU threads must be an integer from 0 to 256.')
-  return { mode, models, timeout_ms: timeout, ...(threads ? { cpu_threads: threads } : {}) }
+  return { mode, models, timeout_ms: timeout, batching: byId('batching').checked, ...(threads ? { cpu_threads: threads } : {}) }
 }
 
 byId('mode').addEventListener('change', updateModelOptions)
@@ -149,6 +151,7 @@ function display(value) {
   noteField.value = useDefaultNote ? defaultPlaceholderNote() : config.placeholder_note
   updatePlaceholderOptions()
   displayModels(config.inference)
+  byId('cache-mode').value = config.cache_mode || 'memory'
   const policy = config.policy
   byId('secrets').checked = policy.secrets === true
   byId('personal').checked = policy.personal === true
@@ -186,6 +189,7 @@ function currentConfig() {
   }
   return {
     mapping_key: mappingKey,
+    cache_mode: byId('cache-mode').value,
     inference: modelOptions(),
     mapping_ttl_seconds: days * 86400,
     placeholder_tag: placeholderTag,
@@ -211,7 +215,12 @@ function showStatus(result) {
     byId('model-status').textContent = snapshot.models?.length ? `${snapshot.inference_mode} · ${snapshot.models.join(' + ')} · ${snapshot.inference_state}` : ''
     const names = [['active', 'active'], ['completed', 'completed'], ['blocked', 'blocked'], ['failed', 'failed'], ['hits', 'detections'], ['unresolved', 'unresolved placeholders']]
     byId('counts').textContent = names.map(([key, label]) => `${label}: ${Number(snapshot[key] || 0)}`).join(' · ')
-  } catch { byId('counts').textContent = '' }
+    const counters = [['cache_hits', 'memory hits'], ['cache_shared', 'shared hits'], ['cache_misses', 'misses'], ['cache_joined', 'joined scans']]
+    byId('cache-counts').textContent = snapshot.models?.length ? counters.map(([key, label]) => `${label}: ${Number(snapshot[key] || 0)}`).join(' · ') : ''
+  } catch {
+    byId('counts').textContent = ''
+    byId('cache-counts').textContent = ''
+  }
 }
 
 async function refreshStatus() {

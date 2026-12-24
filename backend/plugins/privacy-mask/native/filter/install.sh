@@ -108,7 +108,7 @@ if [[ ! -f $src/.sub2api-patched ]] || [[ $(cat "$src/.sub2api-patched") != "$so
   tar -xzf "$ggml_tar" -C "$work"
   rm -rf "$src/ggml"
   mv "$work/ggml-$GGML_COMMIT" "$src/ggml"
-  for patch in "$here"/patches/weights-once.patch "$here"/patches/weights-paged.patch "$here"/patches/ner-cstdint.patch "$here"/patches/ggml-backend-reg.patch "$here"/patches/backend-vendor.patch "$here"/patches/pf-device-vendor.patch "$here"/patches/ner-finite.patch "$here"/patches/pf-input-limit.patch "$here"/patches/vulkan-bounded-jobs.patch; do
+  for patch in "$here"/patches/weights-once.patch "$here"/patches/weights-paged.patch "$here"/patches/ner-cstdint.patch "$here"/patches/ggml-backend-reg.patch "$here"/patches/backend-vendor.patch "$here"/patches/pf-device-vendor.patch "$here"/patches/ner-finite.patch "$here"/patches/pf-input-limit.patch "$here"/patches/independent-batch.patch "$here"/patches/vulkan-bounded-jobs.patch; do
     git -C "$src" apply "$patch"
   done
   printf '%s\n' "$source_stamp" > "$src/.sub2api-patched"

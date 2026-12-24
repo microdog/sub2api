@@ -50,6 +50,8 @@ A placeholder like __S2API_MASK_ab12cd34…__ (shortened here) stands for a real
           <input id="threads" type="number" min="0" max="256" value="0">
           <p class="help">The native build requires Linux amd64 with system glibc. Install the selected weights and native libraries on every plugin host. No text is sent to a separate service. If a detector is unavailable, requests are held back.</p>
         </div>
+        <label class="check"><input id="batching" type="checkbox"> Pack short fields and batch model windows</label>
+        <p class="help">Each field keeps its own context. Batching can use more device memory and change scores near a threshold. Compare with your workload before enabling it in production.</p>
         <label for="timeout">Inference timeout per request (milliseconds)</label>
         <input id="timeout" type="number" min="100" max="120000" value="30000">
       </div>
@@ -69,6 +71,16 @@ A placeholder like __S2API_MASK_ab12cd34…__ (shortened here) stands for a real
       <label for="action">Optional bulk action for all configured detector kinds</label>
       <select id="action"><option value="preserve">Keep existing per-kind actions</option><option value="mask">Mask and restore in responses</option><option value="warn">Warn only (upstream sees the value)</option><option value="block">Block the request</option></select>
     </section>
+    <section aria-labelledby="cache-title">
+      <h2 id="cache-title">Detection cache</h2>
+      <label for="cache-mode">Reuse detections for the same user, API key and group</label>
+      <select id="cache-mode">
+        <option value="off">Off · no cross-request reuse</option>
+        <option value="memory" selected>Memory · 10 minutes</option>
+        <option value="shared">Memory + shared encrypted storage · 1 hour</option>
+      </select>
+      <p class="help">Memory can reuse rule matches and model predictions. Shared storage additionally keeps encrypted model detections in the host’s Redis across replicas and restarts. Neither stores the input text. Missing or invalid entries require a fresh scan.</p>
+    </section>
     <section aria-labelledby="retention-title">
       <h2 id="retention-title">Encrypted mapping retention</h2>
       <label for="retention">Days to keep encrypted mappings (1–90)</label>
@@ -80,6 +92,7 @@ A placeholder like __S2API_MASK_ab12cd34…__ (shortened here) stands for a real
       <p id="status" role="status" aria-live="polite">Loading status…</p>
       <p id="model-status" class="help"></p>
       <p id="counts" class="help"></p>
+      <p id="cache-counts" class="help"></p>
     </section>
     <footer><span id="message" role="status" aria-live="polite"></span><button id="save" type="button" disabled>Save configuration</button></footer>
   </main>

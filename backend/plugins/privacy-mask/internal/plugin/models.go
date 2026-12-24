@@ -8,7 +8,9 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/detectioncache"
 	"github.com/Wei-Shaw/sub2api/pkg/masking"
 	"github.com/Wei-Shaw/sub2api/plugins/privacy-mask/internal/detectors"
 	"github.com/Wei-Shaw/sub2api/plugins/privacy-mask/internal/inference"
@@ -19,6 +21,7 @@ type modelConfig struct {
 	Models     map[string]float64 `json:"models"`
 	TimeoutMS  int                `json:"timeout_ms"`
 	CPUThreads int                `json:"cpu_threads,omitempty"`
+	Batching   bool               `json:"batching,omitempty"`
 }
 
 func (m *modelConfig) normalize(policy masking.Policy) error {
@@ -56,6 +59,7 @@ func (m *modelConfig) normalize(policy masking.Policy) error {
 
 type backend interface {
 	inference.Scanner
+	Generation(context.Context, []string) (string, error)
 	Close()
 }
 
@@ -71,13 +75,30 @@ type modelSession struct {
 	cancel  context.CancelFunc
 	scanner backend
 	state   atomic.Pointer[string]
+
+	cache   *detectioncache.Cache[*predictionSet]
+	cacheMu sync.Mutex
+	flights map[[32]byte]*predictionFlight
+	slots   chan struct{}
+	hits    atomic.Uint64
+	misses  atomic.Uint64
+	joined  atomic.Uint64
+	shared  atomic.Uint64
 }
 
 func newSession(m *modelConfig) *modelSession {
 	ctx, cancel := context.WithCancel(context.Background())
-	s := &modelSession{names: slices.Sorted(maps.Keys(m.Models)), ready: make(chan struct{}), ctx: ctx, cancel: cancel}
+	s := &modelSession{
+		names: slices.Sorted(maps.Keys(m.Models)), ready: make(chan struct{}), ctx: ctx, cancel: cancel,
+		cache: detectioncache.New[*predictionSet](32<<20, 10*time.Minute),
+		flights: make(map[[32]byte]*predictionFlight), slots: make(chan struct{}, maxPredictionWorkers),
+	}
 	s.setState("untested")
 	return s
+}
+
+func (s *modelSession) cacheStats() (hits, misses, joined, shared uint64) {
+	return s.hits.Load(), s.misses.Load(), s.joined.Load(), s.shared.Load()
 }
 
 func (s *modelSession) setState(state string) {
@@ -111,13 +132,13 @@ func (s *modelSession) load(m *modelConfig) {
 	scanner.Close()
 }
 
-// Re-applying the saved configuration for a health test must not load another
-// copy of the weights. Failed initialization can be retried by that test.
+// Thresholds and request options do not change the loaded weights. Reusing
+// this session also preserves its bounded cache when only policy changes.
 func (c *settings) configureModels(previous *settings) {
 	m := c.config.Inference
 	if previous != nil && previous.models != nil {
 		old := previous.config.Inference
-		if m != nil && old.Mode == m.Mode && old.CPUThreads == m.CPUThreads && maps.Equal(old.Models, m.Models) && !previous.models.failedLoad() {
+		if m != nil && old.Mode == m.Mode && old.CPUThreads == m.CPUThreads && slices.Equal(previous.models.names, slices.Sorted(maps.Keys(m.Models))) && !previous.models.failedLoad() {
 			c.models = previous.models
 			return
 		}
@@ -128,7 +149,7 @@ func (c *settings) configureModels(previous *settings) {
 	}
 }
 
-func (c *settings) detect(parent context.Context, texts []string) ([][]masking.Detection, error) {
+func (c *settings) detect(parent context.Context, texts []string, store *mappingStore) ([][]masking.Detection, error) {
 	m, session := c.config.Inference, c.models
 	if session == nil || session.ctx.Err() != nil {
 		return nil, masking.ErrDetection
@@ -146,48 +167,54 @@ func (c *settings) detect(parent context.Context, texts []string) ([][]masking.D
 	if session.scanner == nil {
 		return nil, masking.ErrDetection
 	}
+	generation, err := session.scanner.Generation(ctx, session.names)
+	if err != nil || !inference.ValidDigest(generation) {
+		if parent.Err() == nil {
+			session.setState("unavailable")
+		}
+		return nil, masking.ErrDetection
+	}
+	for _, text := range texts {
+		if len(text) == 0 || len(text) > inference.MaxBytes || !utf8.ValidString(text) {
+			return nil, masking.ErrDetection
+		}
+	}
+	caching := store != nil && c.config.CacheMode != "off" && len(store.cacheKey) == 32 && inference.ValidDigest(store.partition)
+	var key []byte
+	req := inference.Request{Models: session.names, Generation: generation, Options: inference.Options{Batching: m.Batching}}
+	if caching {
+		key = store.cacheKey
+		req.Partition = store.partition
+	}
+	var shared *sharedPredictions
+	if caching && c.config.CacheMode == "shared" {
+		shared = newSharedPredictions(store)
+	}
+	// CPU Guard's dynamic quantization can depend on its batch peers. Such a
+	// batch is a single reuse unit, including its ordered deduplicated fields.
+	grouped := m.Batching && slices.Contains(session.names, inference.Guard) && generation != intelBatchGeneration && generation != nvidiaBatchGeneration
+	predictions, err := session.predict(ctx, req, texts, key, shared, grouped)
+	if err != nil {
+		if parent.Err() == nil && ctx.Err() == nil {
+			session.setState("unavailable")
+		}
+		return nil, err
+	}
 	detections := make([][]masking.Detection, len(texts))
-	remaining := inference.MaxSpans
-	for start := 0; start < len(texts); {
-		end := start
-		bytesLeft := inference.MaxBytes
-		for end < len(texts) && end-start < inference.MaxTexts && len(texts[end]) <= bytesLeft {
-			bytesLeft -= len(texts[end])
-			end++
-		}
-		if end == start {
-			return nil, masking.ErrDetection
-		}
-		req := inference.Request{Models: session.names, Texts: texts[start:end]}
-		results, err := session.scanner.Scan(ctx, req)
-		if err != nil {
-			if parent.Err() == nil {
-				session.setState("unavailable")
-			}
-			return nil, masking.ErrDetection
-		}
-		// Both scanners validate the complete batch, including rejected or
-		// low-confidence detections, before we apply policy to the results.
-		for _, result := range results {
-			minScore := m.Models[result.Model]
-			for i, spans := range result.Spans {
-				remaining -= len(spans)
-				if remaining < 0 {
-					return nil, masking.ErrDetection
+	for i, spans := range predictions {
+		for model, modelSpans := range spans {
+			name := session.names[model]
+			for _, span := range modelSpans {
+				if span.Score < m.Models[name] {
+					continue
 				}
-				for _, span := range spans {
-					if span.Score < minScore {
-						continue
-					}
-					kind := inference.Kind(result.Model, span.Label)
-					if kind == "named_secret" && !c.config.Policy.Secrets || kind != "named_secret" && !c.config.Policy.Personal {
-						continue
-					}
-					detections[start+i] = append(detections[start+i], masking.Detection{Start: span.Start, End: span.End, Kind: kind})
+				kind := inference.Kind(name, span.Label)
+				if kind == "named_secret" && !c.config.Policy.Secrets || kind != "named_secret" && !c.config.Policy.Personal {
+					continue
 				}
+				detections[i] = append(detections[i], masking.Detection{Start: span.Start, End: span.End, Kind: kind})
 			}
 		}
-		start = end
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err

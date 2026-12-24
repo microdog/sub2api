@@ -19,8 +19,40 @@ type Span struct {
 	Score float64 `json:"score"`
 }
 
-// Model is a loaded native detector. Callers serialize use, including Close.
+// A Plan owns the per-request decoding state. Step runs at most one native
+// forward (possibly batched), yielding the model between calls. Results are
+// complete only when Step returns true, nil. Close also releases partial work.
+type Plan interface {
+	Step(context.Context) (bool, error)
+	Results() [][]Span
+	Close()
+}
+
+// Model is a loaded detector. Plan, Step and Close on a model or any of its
+// plans are serialized. Plans must not retain mutable native output buffers.
 type Model interface {
+	Plan(context.Context, []string, Options) (Plan, error)
 	Detect(context.Context, string) ([]Span, error)
 	Close()
+}
+
+// DetectOne uses the very same decoder as scheduled inference.
+func DetectOne(ctx context.Context, m Model, text string) ([]Span, error) {
+	p, err := m.Plan(ctx, []string{text}, Options{})
+	if err != nil {
+		return nil, err
+	}
+	defer p.Close()
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		done, err := p.Step(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if done {
+			return p.Results()[0], nil
+		}
+	}
 }

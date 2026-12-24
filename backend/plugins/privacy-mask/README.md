@@ -31,9 +31,27 @@ The plugin defaults to **Rules only**. Saved rule-only policies keep their mappi
 
 Both modes run exactly the same request selection, policy, threshold, overlap, allowlist and restoration logic. Rules run first. A rule block or invalid structure prevents any model call. The plugin omits excluded whole fields and conceals rule-masked spans and existing placeholders with byte-length-preserving spaces. Warning-only values and allowed substrings inside a larger field can still appear in detector input. Models scan each remaining field separately. Results are combined before replacements; overlapping masks form a single reversible value. Per-kind actions use `person`, `address`, `date`, `email`, `phone`, `account`, `bank_card`, `ip_address`, `url` and `named_secret`. A model block rejects the request before upstream transmission. Model version, quantization, device arithmetic and threshold choice can change detections.
 
-The plugin keeps all tenant identifiers, mapping keys, original-to-placeholder mappings and policy decisions out of the inference protocol. **External mode sends potentially sensitive text to the operator’s service and its TLS terminator.** Trust and isolate both. Disable body, header, and diagnostic capture on that path, including at the reverse proxy. This is not a hosted inference API. Internal mode does not send text to a second process or download anything during inference.
+The plugin keeps raw tenant IDs, mapping keys, original-to-placeholder mappings and policy decisions out of the inference protocol. With caching enabled it includes a stable, opaque partition fingerprint. A worker can correlate requests from that partition, but receives no user, API-key or group ID. **External mode sends potentially sensitive text to the operator’s service and its TLS terminator.** Trust and isolate both. Disable body, header, and diagnostic capture on that path, including at the reverse proxy. This is not a hosted inference API. Internal mode does not send text to a second process or download anything during inference.
 
 A model-enabled policy fails closed on load errors, saturation, timeout, invalid spans, missing model results, or a failed connection. Requests needing detection get a generic 503, never an automatic downgrade to rules only or another device. The configured timeout covers all model batches in one request (default 30 seconds, range 100–120000 ms). Cancellation releases the caller; a running native kernel may still finish before its worker becomes available. The plugin allows 16 active sessions including streaming responses, with at most 4 MiB of request JSON. Model-enabled requests may defer up to 16,384 fields and 16,384 rule matches. Each detector batch carries at most 128 separate texts, 4 MiB decoded, and 16,384 spans total; the same span limit applies across all batches of a request.
+
+### Reuse and batching
+
+Equal detector inputs are scanned once per request, after rule matches and old placeholders have been concealed. Every occurrence still counts against the limits and gets its own masking, warning or blocking decision. **Detection cache** (`cache_mode`) controls reuse between requests; it is separate from encrypted placeholder retention.
+
+| Setting | What can be reused |
+| --- | --- |
+| `off` | No cross-request lookups or writes. Use for an uncached comparison. |
+| `memory` (default, including existing policies) | Up to 10 minutes of scoped rule matches for fields of at least 256 bytes, detector results including clean scans, and exact model windows. Concurrent requests for the same detector inputs share work. |
+| `shared` | Memory plus encrypted detector results in host KV, usable for up to one hour across plugin restarts and gateway replicas sharing the same Redis database, plugin ID and mapping key. Rule matches and window predictions stay local. |
+
+Reuse is scoped to the authenticated user, API key and group. Keys are keyed digests. Caches do not store field text, token IDs, mappings or masking decisions. Results are validated before reuse; current thresholds, actions and allowlists still apply. Changes to detectors, device, model generation or batching invalidate incompatible predictions. Invalid, missing, expired or unavailable cache entries require real detection, never a clean verdict. Turning reuse off does not delete previously written entries. Memory limits are eviction budgets; expired entries stop serving hits even if not yet evicted.
+
+Allow 16 MiB for rules and 32 MiB for whole-field results per plugin process, plus 32 MiB for Guard and 64 MiB for Filter window results where the models run. These are additional to weights, live requests, native buffers and allocator overhead. The opt-in shared cache uses a separate namespace with 65,536 slots and at most 4 KiB of AES-GCM ciphertext per slot (256 MiB before Redis overhead). Large entries are not shared. A collision evicts an older result, never authorizes a different input. KV work is time- and operation-limited; the host may persist expired ciphertext in snapshots or backups. Size and protect Redis accordingly.
+
+An unchanged history can avoid model calls entirely. For edits, each worker retokenizes the changed field, reuses only identical window inputs, and decodes it again with the current offsets. Inserting text can shift later windows and reduce reuse. Workers rotate between pending scans at window boundaries. Cancellation of one caller does not abandon work another caller needs. Neither a timeout nor an incomplete result allows unscanned text upstream.
+
+**Pack short fields and batch model windows** (`inference.batching`, default `false`) runs multiple independent sequences in one forward pass. No messages are joined with separators. On CPU, Guard's INT8 quantization can depend on other rows: cache reuse in this mode requires the same ordered batch. On all devices, batching can change scores near a threshold, increase peak memory, or cost more than single-row inference. Compare detection quality and latency for your policy and device before enabling it. The passive status counters distinguish memory hits, shared hits, misses and requests joining in-flight work; they contain no text or tenant labels.
 
 ### Provision the native runtime
 
@@ -71,6 +89,8 @@ build/privacy-inference -root /opt/sub2api/privacy-mask -device cpu \
 ```
 
 `-device` is `cpu`, `nvidia` or `intel`; it must match the installed runtime. Use `-models astrlink-guard` or `-models privacy-filter` for a single-model worker. The server loads, validates and warms all selected models before listening. `GET /healthz` checks liveness; route traffic only to replicas returning 200 on `GET /readyz`, which lists the device and models. These probes are unauthenticated; keep them on a private network. SIGTERM stops new admission and drains existing work.
+
+**Upgrade workers before upgrading to plugin 0.4.0.** Rebuild the native Filter runtime with the matching installer, including for internal CPU deployments. Existing pinned weights can be reused. Allow authenticated `HEAD` and `POST /v1/detect` through the proxy. Forward `X-Privacy-Models` on HEAD and return `X-Privacy-Generation` on both methods. HEAD checks that the selected models are available and identifies the deployment, even on a memory or shared cache hit; it sends no text. A miss uses that generation in the POST body. An old worker, stripped header or generation mismatch fails closed. New workers still serve the older POST format. For rollback, restore a compatible saved configuration and plugin before downgrading workers.
 
 For a cluster, use a single HTTPS endpoint balancing across identical workers. Any replica can handle any batch without session affinity. Preserve the `Authorization` header; do not cache, replay, or redirect requests. Keep upstream TLS across untrusted links. If TLS terminates at a trusted local proxy, omit both TLS flags and bind each worker to an explicit loopback or private IP such as `127.0.0.1:8099`. Allow at least 25 MiB of wire body for escaped JSON and a proxy timeout longer than the configured inference deadline. A replica admits four concurrent requests; overloaded replicas reject excess work. Scale gateway capacity separately from inference capacity.
 
@@ -193,6 +213,18 @@ Root `LICENSE`, GPLv3 `COPYING`, and `backend/pkg/masking/LICENSE.magpie` are in
 ### Activation and recovery
 
 Save and test on a disabled installation first. Saving writes the policy **before** the active test, which performs synthetic inference and an encrypted storage round trip. The host limits a configuration test to 30 seconds, including cold start. Passive status does not send text or start inference. On activation, the first real request may wait for warm-up. If a test fails, fix provisioning and retest, or explicitly save the previous working policy. A failed test does not roll back the save. Keep the original mapping key across upgrades and mode switches.
+
+### Measure a deployment
+
+From `backend/`, use a private model root and the desired device. The opt-in test exercises real plugin streams and native models, checks restored output and compares cached masking with uncached results. It uses an in-memory host KV fixture, not production Redis. GPUs run through a local authenticated HTTPS service. Set `PRIVACY_HISTORY_EXTERNAL=1` to exercise that path on CPU too.
+
+```sh
+PRIVACY_TEST_ROOT="$PWD/build/privacy-runtime" PRIVACY_TEST_DEVICE=cpu \
+  PRIVACY_HISTORY_MODEL=astrlink-guard PRIVACY_HISTORY_RUNS=3 \
+  go test -count=1 -v -run '^TestNativeHistoryWorkloads$' ./plugins/privacy-mask/internal/plugin
+```
+
+Choose `astrlink-guard` or `privacy-filter`. The small default workload covers cold, replay, a fresh plugin instance, append, a line edit, eight simultaneous callers and short messages with batching off/on. `PRIVACY_HISTORY_FULL=1` uses approximately 500K tokens of distinct generated history, a 2K-word append and 256 short fields. Token counts depend on the tokenizer; a cold scan must still fit the configured deadline. Allow sufficient test timeout and memory for two plugin instances. Measurements include request latency, actual dispatches and text tokens including repeated overlap, unique input bytes reused at the plugin, aggregate model queue time and process peak RSS (not device memory). Increase the run count for meaningful percentiles.
 
 ## Build the packages
 

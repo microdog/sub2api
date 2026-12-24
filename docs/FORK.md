@@ -19,7 +19,7 @@ Back up the database and persistent volumes first. Run `docker compose pull sub2
 | `sub2api-privacy-inference-nvidia` | amd64 | NVIDIA worker |
 | `sub2api-privacy-inference-intel` | amd64 | Intel iGPU worker |
 
-Inference is optional. Workers require separately provisioned weights and a private bearer token. Follow the [worker deployment instructions](../backend/plugins/privacy-mask/README.md) for device, TLS and mount requirements. In External mode, give the gateway the endpoint, matching token and any private CA certificate, not the model directory or the worker's TLS private key. Rules-only deployments need neither weights nor worker credentials.
+Inference is optional. Workers require separately provisioned weights and a private bearer token. Follow the [worker deployment instructions](../backend/plugins/privacy-mask/README.md) for device, TLS and mount requirements. In External mode, give the gateway the endpoint, matching token and any private CA certificate, not the model directory or the worker's TLS private key. Rules-only deployments need neither weights nor worker credentials. For Privacy Mask 0.4.0, [upgrade inference workers and proxy rules first](../backend/plugins/privacy-mask/README.md#external-mode). Internal mode also needs the matching native Filter runtime if that detector is enabled.
 
 ### Verify and install the plugin
 

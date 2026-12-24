@@ -14,7 +14,7 @@ import (
 
 const (
 	ID             = "microdog.privacy-mask"
-	Version        = "0.3.0"
+	Version        = "0.4.0"
 	capability     = "gateway.content_processor.v1"
 	defaultTTL     = int64(86400)
 	maxTTL         = int64(90 * 86400)
@@ -27,6 +27,7 @@ type Config struct {
 	Policy                masking.Policy `json:"policy"`
 	MappingTTLSeconds     int64          `json:"mapping_ttl_seconds"`
 	Inference             *modelConfig   `json:"inference,omitempty"`
+	CacheMode             string         `json:"cache_mode,omitempty"`
 	PlaceholderTag        string         `json:"placeholder_tag,omitempty"`
 	InjectPlaceholderNote *bool          `json:"inject_placeholder_note,omitempty"`
 	PlaceholderNote       *string        `json:"placeholder_note,omitempty"`
@@ -77,6 +78,13 @@ func parseConfig(raw []byte, current *settings, generate bool) (*settings, error
 	decoder.DisallowUnknownFields()
 	if decoder.Decode(&config) != nil || decoder.Decode(new(any)) != io.EOF {
 		return nil, errors.New("configuration must contain one valid JSON object with supported fields")
+	}
+	switch config.CacheMode {
+	case "memory":
+		config.CacheMode = "" // Preserve the canonical JSON of existing policies.
+	case "", "off", "shared":
+	default:
+		return nil, errors.New("choose off, memory or shared detection caching")
 	}
 	if config.MappingTTLSeconds < 1 || config.MappingTTLSeconds > maxTTL {
 		return nil, errors.New("mapping retention must be between 1 and 7776000 seconds")

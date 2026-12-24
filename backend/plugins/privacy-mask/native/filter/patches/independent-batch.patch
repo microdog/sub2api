@@ -1,0 +1,273 @@
+--- a/src/model.cpp
++++ b/src/model.cpp
+@@ -9,10 +9,10 @@
+ 
+ namespace pf {
+ 
+-void fill_swa_mask(float * dst, int64_t n, int64_t radius) {
++void fill_swa_mask(float * dst, int64_t n, int64_t radius, const int32_t * segments) {
+     for (int64_t p1 = 0; p1 < n; p1++) {
+         for (int64_t p0 = 0; p0 < n; p0++) {
+-            dst[p1 * n + p0] = swa_visible(p0, p1, radius) ? 0.0f : -INFINITY;
++            dst[p1 * n + p0] = (!segments || segments[p0] == segments[p1]) && swa_visible(p0, p1, radius) ? 0.0f : -INFINITY;
+         }
+     }
+ }
+@@ -204,7 +204,7 @@
+     return true;
+ }
+ 
+-bool model::forward(const int32_t * ids, int64_t n, std::vector<float> & logits, tap_map * taps) {
++bool model::forward(const int32_t * ids, int64_t n, std::vector<float> & logits, tap_map * taps, const int32_t * segments) {
+     const hparams & h = file.hp;
+     const int64_t n_embd = h.n_embd, n_head = h.n_head, n_head_kv = h.n_head_kv, n_rot = h.n_rot;
+ 
+@@ -472,7 +472,15 @@
+     ggml_backend_tensor_set(inp_tokens, ids, 0, n * sizeof(int32_t));
+     {
+         std::vector<int32_t> pos(n);
+-        for (int64_t i = 0; i < n; i++) pos[i] = (int32_t) i;
++        int32_t previous_segment = segments ? segments[0] : 0;
++        int32_t segment_position = 0;
++        for (int64_t i = 0; i < n; i++) {
++            if (segments && segments[i] != previous_segment) {
++                previous_segment = segments[i];
++                segment_position = 0;
++            }
++            pos[i] = segment_position++;
++        }
+         if (inp_pos->buffer) ggml_backend_tensor_set(inp_pos, pos.data(), 0, n * sizeof(int32_t));
+ 
+         if (use_banded) {
+@@ -485,13 +493,14 @@
+                     for (int p = 0; p < 3 * Bsz; p++) {
+                         const int64_t qpos = (int64_t) bi * Bsz + j;
+                         const int64_t kpos = (int64_t) bi * Bsz - Bsz + p;
+-                        const bool vis = std::llabs(qpos - kpos) <= r && kpos >= 0 && kpos < n;
++                        const bool same_sequence = !segments || (qpos >= 0 && qpos < n && kpos >= 0 && kpos < n && segments[qpos] == segments[kpos]);
++                        const bool vis = same_sequence && std::llabs(qpos - kpos) <= r && kpos >= 0 && kpos < n;
+                         bm[((size_t) bi * Bsz + j) * (3 * Bsz) + p] = vis ? 0.0f : -INFINITY;
+                     }
+             if (band_mask->buffer) ggml_backend_tensor_set(band_mask, bm.data(), 0, bm.size() * sizeof(float));
+         } else {
+             std::vector<float> mask((size_t) n * n);
+-            fill_swa_mask(mask.data(), n, h.swa_radius);
++            fill_swa_mask(mask.data(), n, h.swa_radius, segments);
+             if (kq_mask->buffer) ggml_backend_tensor_set(kq_mask, mask.data(), 0, mask.size() * sizeof(float));
+         }
+         if (ff->buffer)      ggml_backend_tensor_set(ff, freq_factors.data(), 0, freq_factors.size() * sizeof(float));
+--- a/src/model.h
++++ b/src/model.h
+@@ -66,7 +66,7 @@
+     // If taps != nullptr, capture every named tap (slower: marks them as
+     // graph outputs so the allocator cannot reuse their buffers).
+     bool forward(const int32_t * ids, int64_t n, std::vector<float> & logits,
+-                 tap_map * taps = nullptr);
++                 tap_map * taps = nullptr, const int32_t * segments = nullptr);
+ 
+   private:
+     bool realize_weights(const std::string & gguf_path);
+@@ -83,6 +83,6 @@
+ // dst is [n, n] row-major: row p1 (query) x col p0 (key), 0 = visible,
+ // -INF = masked. Matches HF create_bidirectional_sliding_window_mask
+ // (|q - kv| <= config.sliding_window).
+-void fill_swa_mask(float * dst, int64_t n, int64_t radius);
++void fill_swa_mask(float * dst, int64_t n, int64_t radius, const int32_t * segments = nullptr);
+ 
+ } // namespace pf
+--- a/src/pf.cpp
++++ b/src/pf.cpp
+@@ -5,6 +5,8 @@
+ #include "tokenizer.h"
+ 
+ #include <algorithm>
++#include <cmath>
++#include <memory>
+ #include <cstdlib>
+ #include <cstring>
+ #include <string>
+@@ -155,3 +157,142 @@
+ }
+ 
+ void pf_buf_free(void * buf) { free(buf); }
++
++struct pf_field {
++    std::vector<pf::token_span> tokens;
++    std::vector<int32_t> ids;
++    std::vector<pf::ner::window> windows;
++    std::vector<float> emit;
++    size_t accepted = 0;
++};
++
++pf_field * pf_field_prepare(pf_ctx * ctx, const char * text, size_t len) {
++    if (!ctx || !text || !ctx->error.empty()) return nullptr;
++    if (len > PF_MAX_TEXT_BYTES) { ctx->error = "input exceeds the 4 MiB field limit"; return nullptr; }
++    auto field = std::make_unique<pf_field>();
++    field->tokens = ctx->tok.encode(text, len);
++    if (field->tokens.size() > PF_MAX_TOKENS) {
++        ctx->error = "input exceeds the 128K token inference limit";
++        return nullptr;
++    }
++    field->ids.reserve(field->tokens.size());
++    for (const auto & token : field->tokens) field->ids.push_back(token.id);
++    if (!field->ids.empty()) {
++        field->windows = pf::ner::make_windows((int) field->ids.size(), ctx->max_forward_tokens,
++                                               ctx->m.hp().n_layer * ctx->m.hp().swa_radius);
++    }
++    return field.release();
++}
++
++void pf_field_free(pf_field * field) { delete field; }
++
++int pf_field_window_count(const pf_field * field) {
++    return field ? (int) field->windows.size() : -1;
++}
++
++int pf_field_window(const pf_field * field, int32_t index, pf_window * out) {
++    if (!field || !out || index < 0 || (size_t) index >= field->windows.size()) return -1;
++    const auto & w = field->windows[index];
++    *out = { field->ids.data() + w.start, w.wlen, w.start, w.lo, w.hi };
++    return 0;
++}
++
++int pf_label_count(const pf_ctx * ctx) { return ctx ? ctx->m.hp().n_cls : 0; }
++
++int pf_forward_windows(pf_ctx * ctx, const pf_window_input * rows, size_t count,
++                       float ** out, size_t * size) {
++    if (out) *out = nullptr;
++    if (size) *size = 0;
++    if (!ctx || !rows || !out || !size || count == 0 || count > 8 || !ctx->error.empty()) return -1;
++    size_t total = 0;
++    for (size_t i = 0; i < count; i++) {
++        pf_window w;
++        if (pf_field_window(rows[i].field, rows[i].index, &w) != 0) return -1;
++        total += (size_t) w.length;
++    }
++    if (total == 0 || total > 8192) { ctx->error = "native forward batch exceeds token limit"; return -1; }
++    std::vector<float> logits;
++    if (count == 1) {
++        pf_window w;
++        pf_field_window(rows[0].field, rows[0].index, &w);
++        if (!ctx->m.forward(w.ids, w.length, logits)) {
++            ctx->error = ctx->m.error;
++            return -1;
++        }
++    } else {
++        std::vector<int32_t> ids;
++        std::vector<int32_t> segments;
++        ids.reserve(total);
++        segments.reserve(total);
++        for (size_t i = 0; i < count; i++) {
++            pf_window w;
++            pf_field_window(rows[i].field, rows[i].index, &w);
++            ids.insert(ids.end(), w.ids, w.ids + w.length);
++            segments.insert(segments.end(), w.length, (int32_t) i);
++        }
++        if (!ctx->m.forward(ids.data(), (int64_t) total, logits, nullptr, segments.data())) {
++            ctx->error = ctx->m.error;
++            return -1;
++        }
++    }
++    for (float value : logits) {
++        if (!std::isfinite(value)) { ctx->error = "model produced non-finite logits"; return -1; }
++    }
++    *out = (float *) malloc(logits.size() * sizeof(float));
++    if (!*out) { ctx->error = "native logits allocation failed"; return -1; }
++    std::memcpy(*out, logits.data(), logits.size() * sizeof(float));
++    *size = logits.size();
++    return 0;
++}
++
++int pf_field_accept(pf_ctx * ctx, pf_field * field, int32_t index, const float * logits, size_t size) {
++    pf_window w;
++    if (!ctx || !field || !logits || (size_t) index != field->accepted ||
++        pf_field_window(field, index, &w) != 0 || !ctx->error.empty()) return -1;
++    const int classes = ctx->m.hp().n_cls;
++    if (size != (size_t) w.length * classes) return -1;
++    for (size_t i = 0; i < size; i++) {
++        if (!std::isfinite(logits[i])) { ctx->error = "model produced non-finite logits"; return -1; }
++    }
++    if (field->emit.empty()) field->emit.resize(field->ids.size() * classes);
++    for (int token = w.lo; token < w.hi; token++) {
++        const float * row = logits + (size_t) token * classes;
++        float max_value = row[0];
++        for (int c = 1; c < classes; c++) max_value = std::max(max_value, row[c]);
++        double sum = 0.0;
++        for (int c = 0; c < classes; c++) sum += std::exp((double) (row[c] - max_value));
++        const double logsum = std::log(sum);
++        float * destination = field->emit.data() + (size_t) (w.start + token) * classes;
++        for (int c = 0; c < classes; c++) destination[c] = (float) ((double) (row[c] - max_value) - logsum);
++    }
++    field->accepted++;
++    return 0;
++}
++
++int pf_field_decode(pf_ctx * ctx, pf_field * field, const char * text, size_t len,
++                    pf_entity ** out, size_t * count) {
++    if (out) *out = nullptr;
++    if (count) *count = 0;
++    if (!ctx || !field || !text || !out || !count || !ctx->error.empty() ||
++        field->accepted != field->windows.size()) return -1;
++    if (field->ids.empty()) return 0;
++    const int classes = ctx->m.hp().n_cls;
++    const auto path = pf::ner::bioes_viterbi(ctx->lt, field->emit, (int) field->ids.size(), classes);
++    const auto spans = pf::ner::assemble_spans(ctx->lt, path, field->emit, classes);
++    std::vector<pf_entity> entities;
++    entities.reserve(spans.size());
++    for (const auto & span : spans) {
++        int32_t start = field->tokens[span.tok_begin].start;
++        int32_t end = field->tokens[span.tok_end].end;
++        if (start < 0 || end > (int32_t) len || start >= end) continue;
++        while (start < end && (unsigned char) text[start] <= ' ') start++;
++        while (end > start && (unsigned char) text[end - 1] <= ' ') end--;
++        if (start < end) entities.push_back({ start, end, span.score, ctx->lt.category_name(span.cat).c_str() });
++    }
++    if (entities.size() > 16384) { ctx->error = "native entity limit exceeded"; return -1; }
++    *out = (pf_entity *) malloc(std::max<size_t>(entities.size(), 1) * sizeof(pf_entity));
++    if (!*out) { ctx->error = "native entity allocation failed"; return -1; }
++    std::memcpy(*out, entities.data(), entities.size() * sizeof(pf_entity));
++    *count = entities.size();
++    return 0;
++}
+--- a/include/pf.h
++++ b/include/pf.h
+@@ -14,7 +14,7 @@
+ extern "C" {
+ #endif
+ 
+-#define PF_ABI_VERSION 1
++#define PF_ABI_VERSION 2
+ 
+ typedef struct pf_ctx pf_ctx;
+ 
+@@ -54,6 +54,30 @@
+ int  pf_logits(pf_ctx * ctx, const int32_t * ids, size_t n, float ** logits);
+ void pf_buf_free(void * buf);
+ 
++// Native plans retain independent tokenization and stitched field emissions.
++// A window forward returns complete logits for every supplied row, in order.
++typedef struct pf_field pf_field;
++typedef struct {
++    const int32_t * ids;
++    int32_t length;
++    int32_t start;
++    int32_t lo;
++    int32_t hi;
++} pf_window;
++typedef struct {
++    pf_field * field;
++    int32_t index;
++    int32_t reserved;
++} pf_window_input;
++pf_field * pf_field_prepare(pf_ctx *, const char *, size_t);
++void pf_field_free(pf_field *);
++int pf_field_window_count(const pf_field *);
++int pf_field_window(const pf_field *, int32_t, pf_window *);
++int pf_forward_windows(pf_ctx *, const pf_window_input *, size_t, float **, size_t *);
++int pf_field_accept(pf_ctx *, pf_field *, int32_t, const float *, size_t);
++int pf_field_decode(pf_ctx *, pf_field *, const char *, size_t, pf_entity **, size_t *);
++int pf_label_count(const pf_ctx *);
++
+ #ifdef __cplusplus
+ }
+ #endif

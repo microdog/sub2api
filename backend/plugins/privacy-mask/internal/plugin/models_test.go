@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -20,6 +21,23 @@ import (
 )
 
 const fixtureToken = "test-inference-service-credential-0123456789"
+
+func useFixtureEndpoint(t *testing.T, fixture http.Handler) {
+	t.Helper()
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/detect" || r.Header.Get("Authorization") != "Bearer "+fixtureToken {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("X-Privacy-Generation", inference.Generation("cpu"))
+		if r.Method == http.MethodHead {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		fixture.ServeHTTP(w, r)
+	})
+	useInferenceEndpoint(t, handler)
+}
 
 func useInferenceEndpoint(t *testing.T, handler http.Handler) {
 	t.Helper()
@@ -130,7 +148,7 @@ func processText(t *testing.T, server *Server, text string) *echoStream {
 
 func TestServiceThresholdsAndActionsRemainLocal(t *testing.T) {
 	const original = "Jane Doe, Aiko, hidden-word, 2024-01-01"
-	useInferenceEndpoint(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	useFixtureEndpoint(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req inference.Request
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || len(req.Texts) != 1 || req.Texts[0] != strings.ReplaceAll(original, "hidden-word", strings.Repeat(" ", len("hidden-word"))) {
 			t.Error("detectors received an unexpected or unprotected field")
@@ -164,7 +182,7 @@ func TestServiceThresholdsAndActionsRemainLocal(t *testing.T) {
 }
 
 func TestUnavailableModelHoldsBackRequestAndPolicyCanBeRepaired(t *testing.T) {
-	useInferenceEndpoint(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	useFixtureEndpoint(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"results":[{"model":"astrlink-guard","spans":[[]]}]}`)) // second model missing
 	}))
@@ -229,7 +247,7 @@ func TestPortableBuildRejectsInternalConfigWithoutReplacingSavedConfig(t *testin
 
 func TestIncompleteLaterBatchRejectsAllDetections(t *testing.T) {
 	sizes := make(chan int, 2)
-	useInferenceEndpoint(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	useFixtureEndpoint(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req inference.Request
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			t.Error(err)
@@ -251,9 +269,9 @@ func TestIncompleteLaterBatchRejectsAllDetections(t *testing.T) {
 	s := modelServer(t, "external", `{"personal":true}`, inference.Guard)
 	texts := make([]string, inference.MaxTexts+1)
 	for i := range texts {
-		texts[i] = "Jane"
+		texts[i] = "Jane " + strconv.Itoa(i)
 	}
-	detections, err := s.config.Load().detect(t.Context(), texts)
+	detections, err := s.config.Load().detect(t.Context(), texts, nil)
 	require.Error(t, err)
 	require.Nil(t, detections)
 	require.Len(t, sizes, 2)

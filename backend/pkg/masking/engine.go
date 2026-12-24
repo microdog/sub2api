@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -76,6 +77,7 @@ type Engine struct {
 	mappingBytes   int
 	resolve        func(string) (string, error)
 	detect         Detector
+	ruleCache      *RuleCache
 	missing        map[string]struct{}
 	placeholderTag string
 	systemNote     string
@@ -129,6 +131,9 @@ func (e *Engine) SetResolver(resolve func(string) (string, error)) { e.resolve =
 // SetDetector enables per-request model detection. A nil detector selects
 // rules-only masking. Detector failures reject the request with ErrDetection.
 func (e *Engine) SetDetector(d Detector) { e.detect = d }
+
+// SetRuleCache enables scoped rule-match reuse across requests. Nil disables it.
+func (e *Engine) SetRuleCache(cache *RuleCache) { e.ruleCache = cache }
 
 // ValidatePlaceholderNote accepts bounded UTF-8 instruction text without NULs.
 func ValidatePlaceholderNote(note string) error {
@@ -372,6 +377,11 @@ func (e *Engine) MaskJSON(body []byte, protocol string, policy Policy) (Result, 
 		return Result{}, errInvalidJSON
 	}
 	request := &requestMasker{engine: e, policy: p, hits: make(map[Hit]int), added: make(map[string]string), growth: maxRequestBytes - len(body)}
+	if p.Personal {
+		// The CN ID validator and memo key must use the same local year, even
+		// if the request starts just before a calendar boundary.
+		request.year = time.Now().Year()
+	}
 	switch root := value.(type) {
 	case map[string]any:
 		if protocol == "responses" && root["background"] == true {
@@ -438,6 +448,8 @@ func (e *Engine) MaskJSON(body []byte, protocol string, policy Policy) (Result, 
 type requestMasker struct {
 	engine                          *Engine
 	policy                          compiledPolicy
+	ruleKey                         *ruleCacheKey
+	year                            int
 	hits                            map[Hit]int
 	added                           map[string]string
 	mappingBytes, growth, scanBytes int
@@ -512,15 +524,15 @@ func (r *requestMasker) walk(value any, deep, schema bool, depth int) (any, bool
 			if !deep && childDeep && key == "content" && unsupportedToolContent(child) {
 				return nil, false, errUnsupportedInput
 			}
-			kind := ""
+			kind := noRuleKind
 			if r.policy.Secrets {
 				kind = namedKind(key)
 			}
-			if !childDeep && !isSelectedContentKey(key) && key != "description" && kind == "" {
+			if !childDeep && !isSelectedContentKey(key) && key != "description" && kind == noRuleKind {
 				continue
 			}
 			if s, ok := child.(string); ok {
-				argument := kind == "" && (key == "arguments" || key == "args" || key == "partial_json" || (deep && looksNested(s)))
+				argument := kind == noRuleKind && (key == "arguments" || key == "args" || key == "partial_json" || (deep && looksNested(s)))
 				result, edited, err := r.maskString(s, kind, argument, depth+1)
 				if err != nil {
 					return nil, false, err
@@ -530,7 +542,7 @@ func (r *requestMasker) walk(value any, deep, schema bool, depth int) (any, bool
 					changed = true
 				}
 			} else {
-				result, edited, err := r.walk(child, childDeep || kind != "", false, depth+1)
+				result, edited, err := r.walk(child, childDeep || kind != noRuleKind, false, depth+1)
 				if err != nil {
 					return nil, false, err
 				}
@@ -555,7 +567,7 @@ func (r *requestMasker) walk(value any, deep, schema bool, depth int) (any, bool
 		if schema {
 			return value, false, nil
 		}
-		return r.maskString(v, "", deep && looksNested(v), depth+1)
+		return r.maskString(v, noRuleKind, deep && looksNested(v), depth+1)
 	}
 	return value, changed, nil
 }
@@ -565,7 +577,7 @@ func looksNested(s string) bool {
 	return len(s) > 0 && (s[0] == '{' || s[0] == '[')
 }
 
-func (r *requestMasker) maskString(s, kind string, argument bool, depth int) (any, bool, error) {
+func (r *requestMasker) maskString(s string, kind ruleKind, argument bool, depth int) (any, bool, error) {
 	if argument {
 		return r.maskArgument(s, depth)
 	}
@@ -608,7 +620,7 @@ func (r *requestMasker) maskArgument(s string, depth int) (any, bool, error) {
 			return string(encoded), true, nil
 		}
 	}
-	return r.maskString(s, "", false, depth)
+	return r.maskString(s, noRuleKind, false, depth)
 }
 
 func jsonDecode(body []byte, value *any) error {
