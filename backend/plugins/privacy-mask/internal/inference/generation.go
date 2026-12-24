@@ -30,7 +30,7 @@ func ValidDigest(s string) bool {
 }
 
 var windowSecret = func() (key [32]byte) {
-	rand.Read(key[:])
+	_, _ = rand.Read(key[:])
 	return key
 }()
 
@@ -38,13 +38,13 @@ var windowSecret = func() (key [32]byte) {
 // IDs are read in place, never retained. Call only with a nonempty partition.
 func WindowKey[T int32 | int64](opts Options, ids []T) [32]byte {
 	h := hmac.New(sha256.New, windowSecret[:])
-	h.Write([]byte(opts.Partition))
+	_, _ = h.Write([]byte(opts.Partition))
 	if opts.Batching {
-		h.Write([]byte{1})
+		_, _ = h.Write([]byte{1})
 	} else {
-		h.Write([]byte{0})
+		_, _ = h.Write([]byte{0})
 	}
-	h.Write(unsafe.Slice((*byte)(unsafe.Pointer(unsafe.SliceData(ids))), len(ids)*int(unsafe.Sizeof(T(0)))))
+	_, _ = h.Write(unsafe.Slice((*byte)(unsafe.Pointer(unsafe.SliceData(ids))), len(ids)*int(unsafe.Sizeof(T(0)))))
 	var key [32]byte
 	h.Sum(key[:0])
 	return key

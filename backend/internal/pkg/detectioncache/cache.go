@@ -30,7 +30,7 @@ func New[V any](maxBytes int, ttl time.Duration) *Cache[V] {
 }
 
 func (c *Cache[V]) remove(e *list.Element) {
-	v := e.Value.(*entry[V])
+	v, _ := e.Value.(*entry[V])
 	delete(c.entries, v.key)
 	c.order.Remove(e)
 	c.used -= v.cost
@@ -40,7 +40,7 @@ func (c *Cache[V]) Get(key [32]byte) (V, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if e := c.entries[key]; e != nil {
-		v := e.Value.(*entry[V])
+		v, _ := e.Value.(*entry[V])
 		if time.Now().Before(v.expires) {
 			c.order.MoveToFront(e)
 			return v.value, true
@@ -61,7 +61,8 @@ func (c *Cache[V]) Put(key [32]byte, value V, size int) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if old := c.entries[key]; old != nil {
-		if time.Now().Before(old.Value.(*entry[V]).expires) {
+		v, _ := old.Value.(*entry[V])
+		if time.Now().Before(v.expires) {
 			return // Racing scans of the same immutable input must not extend retention.
 		}
 		c.remove(old)

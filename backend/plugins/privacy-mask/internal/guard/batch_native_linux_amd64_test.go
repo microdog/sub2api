@@ -24,7 +24,10 @@ func TestNativeBatchIndependentRows(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(r.close)
-	batch := r.(batchWindowRunner)
+	batch, ok := r.(batchWindowRunner)
+	if !ok {
+		t.Fatalf("native runner %T does not support batching", r)
+	}
 	assertLazy := func() {
 		t.Helper()
 		switch native := r.(type) {

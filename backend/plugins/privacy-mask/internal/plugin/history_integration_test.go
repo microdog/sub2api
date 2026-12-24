@@ -212,7 +212,7 @@ func historyWords(n, seed int) string {
 	var b strings.Builder
 	b.Grow(n * 5)
 	for range n {
-		b.WriteString(words[r.IntN(len(words))])
+		_, _ = b.WriteString(words[r.IntN(len(words))])
 	}
 	return b.String()
 }
@@ -250,7 +250,7 @@ func historyStream(ctx context.Context, server *Server, body []byte, user int64)
 	// Include every per-kind count and action, not just visible masks (warn
 	// detections and repeated occurrences may leave the same body).
 	h := sha256.New()
-	h.Write(stream.prepared.Bytes())
+	_, _ = h.Write(stream.prepared.Bytes())
 	if err := json.NewEncoder(h).Encode(stream.decision.Hits); err != nil {
 		return zero, err
 	}

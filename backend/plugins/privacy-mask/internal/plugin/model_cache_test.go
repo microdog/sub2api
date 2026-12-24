@@ -223,14 +223,14 @@ func TestModelCacheOffAndNilStoreStillDedup(t *testing.T) {
 
 func TestModelCacheRejectsMalformedCompleteResults(t *testing.T) {
 	cases := map[string]func([]inference.Result) []inference.Result{
-		"missing model": func(r []inference.Result) []inference.Result { return r[:1] },
-		"model order": func(r []inference.Result) []inference.Result { r[0], r[1] = r[1], r[0]; return r },
-		"null spans": func(r []inference.Result) []inference.Result { r[1].Spans[0] = nil; return r },
-		"missing field": func(r []inference.Result) []inference.Result { r[0].Spans = r[0].Spans[:0]; return r },
-		"unknown label": func(r []inference.Result) []inference.Result { r[0].Spans[0][0].Label = "unknown"; return r },
-		"out of bounds": func(r []inference.Result) []inference.Result { r[0].Spans[0][0].End = 50; return r },
-		"utf8 offset": func(r []inference.Result) []inference.Result { r[0].Spans[0][0].Start = 1; return r },
-		"nan score": func(r []inference.Result) []inference.Result { r[0].Spans[0][0].Score = math.NaN(); return r },
+		"missing model":  func(r []inference.Result) []inference.Result { return r[:1] },
+		"model order":    func(r []inference.Result) []inference.Result { r[0], r[1] = r[1], r[0]; return r },
+		"null spans":     func(r []inference.Result) []inference.Result { r[1].Spans[0] = nil; return r },
+		"missing field":  func(r []inference.Result) []inference.Result { r[0].Spans = r[0].Spans[:0]; return r },
+		"unknown label":  func(r []inference.Result) []inference.Result { r[0].Spans[0][0].Label = "unknown"; return r },
+		"out of bounds":  func(r []inference.Result) []inference.Result { r[0].Spans[0][0].End = 50; return r },
+		"utf8 offset":    func(r []inference.Result) []inference.Result { r[0].Spans[0][0].Start = 1; return r },
+		"nan score":      func(r []inference.Result) []inference.Result { r[0].Spans[0][0].Score = math.NaN(); return r },
 		"negative score": func(r []inference.Result) []inference.Result { r[0].Spans[0][0].Score = -0.1; return r },
 	}
 	for name, corrupt := range cases {
