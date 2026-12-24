@@ -1,0 +1,136 @@
+# syntax=docker/dockerfile:1
+# Build with repository-root context, matching DEVICE and --target, linux/amd64.
+ARG DEVICE=cpu
+ARG GO_IMAGE=golang:1.27.5-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e
+ARG UBUNTU_IMAGE=ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09
+ARG CUDA_IMAGE=nvidia/cuda:13.0.2-cudnn-runtime-ubuntu24.04@sha256:14d94b039cb94bbd5da559f303b46bc4b0d5d6c24ab1a9d7b186e566ed3400dc
+
+FROM ${GO_IMAGE} AS binary
+ARG TARGETARCH
+ENV CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GOAMD64=v1 GOMAXPROCS=2
+WORKDIR /src/backend
+COPY backend/go.mod backend/go.sum ./
+# Only inference code enters this stage. Operator model and credential trees stay outside it.
+COPY backend/plugins/privacy-mask/cmd/privacy-inference/ ./plugins/privacy-mask/cmd/privacy-inference/
+COPY backend/plugins/privacy-mask/internal/detectors/ ./plugins/privacy-mask/internal/detectors/
+COPY backend/plugins/privacy-mask/internal/inference/ ./plugins/privacy-mask/internal/inference/
+COPY backend/plugins/privacy-mask/internal/remote/ ./plugins/privacy-mask/internal/remote/
+COPY backend/plugins/privacy-mask/internal/guard/ ./plugins/privacy-mask/internal/guard/
+COPY backend/plugins/privacy-mask/internal/filter/ ./plugins/privacy-mask/internal/filter/
+RUN --mount=type=cache,target=/go/pkg/mod \
+    --mount=type=cache,target=/root/.cache/go-build \
+    test "${TARGETARCH}" = amd64 \
+    && go build -p 2 -trimpath -ldflags='-s -w -I /lib64/ld-linux-x86-64.so.2' \
+         -o /out/privacy-inference ./plugins/privacy-mask/cmd/privacy-inference \
+    && install -D /usr/local/go/LICENSE /out/licenses/LICENSE-Go \
+    && purego_dir="$(go list -m -f '{{.Dir}}' github.com/ebitengine/purego)" \
+    && install -D "${purego_dir}/LICENSE" /out/licenses/LICENSE-purego
+
+FROM ${UBUNTU_IMAGE} AS native
+ARG DEVICE
+ARG TARGETARCH
+ARG CMAKE_BUILD_PARALLEL_LEVEL=2
+ENV DEBIAN_FRONTEND=noninteractive \
+    CMAKE_BUILD_PARALLEL_LEVEL=${CMAKE_BUILD_PARALLEL_LEVEL} \
+    CFLAGS="-march=x86-64 -mtune=generic" \
+    CXXFLAGS="-march=x86-64 -mtune=generic"
+WORKDIR /src/backend
+RUN test "${TARGETARCH}" = amd64 \
+    && case "${DEVICE}" in cpu|intel|nvidia) ;; *) exit 2 ;; esac \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends \
+         ca-certificates curl tar unzip coreutils git gcc g++ cmake ninja-build \
+    && if [ "${DEVICE}" != cpu ]; then \
+         apt-get install -y --no-install-recommends glslc libvulkan-dev; \
+       fi \
+    && rm -rf /var/lib/apt/lists/*
+COPY backend/plugins/privacy-mask/native/guard/install.sh ./plugins/privacy-mask/native/guard/install.sh
+COPY backend/plugins/privacy-mask/native/filter/install.sh \
+     backend/plugins/privacy-mask/native/filter/CMakeLists.txt \
+     backend/plugins/privacy-mask/native/filter/backend.cpp \
+     backend/plugins/privacy-mask/native/filter/bridge.cpp \
+     backend/plugins/privacy-mask/native/filter/LICENSE-magpie ./plugins/privacy-mask/native/filter/
+COPY backend/plugins/privacy-mask/native/filter/patches/ ./plugins/privacy-mask/native/filter/patches/
+RUN bash plugins/privacy-mask/native/guard/install.sh --runtime-only /out/privacy-mask "${DEVICE}" \
+    && bash plugins/privacy-mask/native/filter/install.sh --runtime-only /out/privacy-mask "${DEVICE}" \
+    && test -s /out/privacy-mask/filter/lib/libprivacy-filter.so \
+    && test -s /out/privacy-mask/filter/lib/libggml.so \
+    && test -s /out/privacy-mask/filter/lib/libggml-cpu-x64.so \
+    && if [ "${DEVICE}" != cpu ]; then test -s /out/privacy-mask/filter/lib/libggml-vulkan.so; fi \
+    && ln -s /models/guard/tokenizer.json /out/privacy-mask/guard/tokenizer.json \
+    && ln -s /models/guard/astrlink-LICENSE /out/privacy-mask/guard/astrlink-LICENSE \
+    && if [ "${DEVICE}" = cpu ]; then \
+         ln -s /models/guard/model_int8.onnx /out/privacy-mask/guard/model_int8.onnx; \
+         ln -s /models/guard/model_int8.onnx_data /out/privacy-mask/guard/model_int8.onnx_data; \
+       else \
+         ln -s /models/guard/model_fp16_static512.onnx /out/privacy-mask/guard/model_fp16_static512.onnx; \
+       fi \
+    && ln -s /models/filter/privacy-filter-q8.gguf /out/privacy-mask/filter/privacy-filter-q8.gguf \
+    && ln -s /models/filter/LICENSE-model-Apache-2.0 /out/privacy-mask/filter/LICENSE-model-Apache-2.0 \
+    && printf '%s\n' "${DEVICE}" > /out/device
+
+FROM ${UBUNTU_IMAGE} AS runtime-cpu
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates libstdc++6 libgomp1 zlib1g \
+    && rm -rf /var/lib/apt/lists/*
+
+FROM runtime-cpu AS runtime-intel
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+         intel-opencl-icd ocl-icd-libopencl1 libvulkan1 mesa-vulkan-drivers \
+    && rm -rf /var/lib/apt/lists/*
+
+FROM ${CUDA_IMAGE} AS runtime-nvidia
+ENV NVIDIA_DRIVER_CAPABILITIES=compute,utility,graphics
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+         ca-certificates libstdc++6 libgomp1 zlib1g libvulkan1 libgl1 libegl1 \
+    && rm -rf /var/lib/apt/lists/*
+
+FROM runtime-${DEVICE} AS runtime
+ARG DEVICE
+ENV HOME=/tmp XDG_CACHE_HOME=/tmp/privacy-inference-cache ORT_DISABLE_TELEMETRY=1
+WORKDIR /opt/sub2api/privacy-mask
+COPY --from=binary /out/privacy-inference /usr/local/bin/privacy-inference
+COPY --from=binary /out/licenses/ /usr/share/doc/privacy-inference/
+COPY --from=native /out/privacy-mask/ /opt/sub2api/privacy-mask/
+COPY --from=native /out/device /usr/share/doc/privacy-inference/device
+COPY LICENSE COPYING backend/pkg/masking/LICENSE.magpie /usr/share/doc/privacy-inference/
+COPY backend/plugins/privacy-mask/internal/guard/LICENSE-Magpie \
+     backend/plugins/privacy-mask/internal/guard/LICENSE-UAX29 /usr/share/doc/privacy-inference/guard/
+# Resolve every installed native library against the selected userspace runtime.
+# NVIDIA's driver is supplied by the host at container creation.
+RUN set -eu; \
+    mkdir -p /models/guard /models/filter /run/secrets; \
+    case "${DEVICE}" in \
+      cpu|nvidia) test -s "guard/${DEVICE}/libonnxruntime.so.1.32.0" ;; \
+      intel) test -s guard/intel/libopenvino_c.so.2620 ;; \
+    esac; \
+    for library in guard/"${DEVICE}"/*.so* filter/lib/*.so*; do \
+      test -s "${library}"; \
+      ldd "${library}" > /tmp/native-dependencies; \
+      if [ "${DEVICE}" = nvidia ]; then \
+        sed -i '/^[[:space:]]*libcuda\.so\.1 => not found$/d' /tmp/native-dependencies; \
+      fi; \
+      if grep -q 'not found' /tmp/native-dependencies; then cat /tmp/native-dependencies; exit 1; fi; \
+    done; \
+    rm /tmp/native-dependencies; \
+    chmod -R a-w /opt/sub2api/privacy-mask
+USER 65532:65532
+RUN ["/usr/local/bin/privacy-inference", "-help"]
+EXPOSE 8099
+STOPSIGNAL SIGTERM
+ENTRYPOINT ["/usr/local/bin/privacy-inference"]
+CMD ["-help"]
+
+# cpu requires --build-arg DEVICE=cpu and contains the portable CPU runtime.
+FROM runtime AS cpu
+RUN test "$(cat /usr/share/doc/privacy-inference/device)" = cpu
+
+# intel requires --build-arg DEVICE=intel and an Intel integrated GPU at runtime.
+FROM runtime AS intel
+RUN test "$(cat /usr/share/doc/privacy-inference/device)" = intel
+
+# nvidia requires --build-arg DEVICE=nvidia and a CUDA 13 compatible NVIDIA GPU.
+FROM runtime AS nvidia
+RUN test "$(cat /usr/share/doc/privacy-inference/device)" = nvidia

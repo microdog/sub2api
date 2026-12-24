@@ -86,6 +86,110 @@ No network proxy environment, redirect, or browser-supplied endpoint is used. Re
 
 `POST /v1/detect` uses `Authorization: Bearer …` and `Content-Type: application/json`. For example, request `{"models":["astrlink-guard"],"texts":["Jane Doe"]}`. A possible response is `{"results":[{"model":"astrlink-guard","spans":[[{"start":0,"end":8,"label":"private_person","score":0.98}]]}]}`. Each requested model must return one ordered span list per text, including an empty list for no match. Offsets are half-open UTF-8 bytes into that text. The client rejects malformed, incomplete, out-of-order or unknown results and never treats an error as a clean scan.
 
+### Inference worker images
+
+The fork publishes Linux amd64 workers in three repositories. Each image contains the service, the selected native runtime, and runtime license notices. Provision the pinned weights separately and mount their tree read-only at `/models`. The service keeps its default root `/opt/sub2api/privacy-mask`. Individual model files there link to `/models/guard` and `/models/filter`, while `guard/<device>` and `filter/lib` remain in the image.
+
+| Device | Image for release `fork/v0.2.32-r1` | Included userspace runtime |
+| --- | --- | --- |
+| CPU | `ghcr.io/microdog/sub2api-privacy-inference:0.2.32-r1` | CPU ONNX Runtime and portable ggml CPU variants |
+| NVIDIA | `ghcr.io/microdog/sub2api-privacy-inference-nvidia:0.2.32-r1` | CUDA 13.0.2, cuDNN 9, GPU ONNX Runtime and the Vulkan loader |
+| Intel | `ghcr.io/microdog/sub2api-privacy-inference-intel:0.2.32-r1` | OpenVINO, Intel NEO OpenCL ICD, OpenCL loader and Mesa Vulkan drivers |
+
+#### Provision the model mount
+
+Run the following from `backend/` as the unprivileged account that owns the staging directory. Choose the commands for the worker device. These download the checksum-pinned tokenizer, weights and model licenses and require Bash, curl and GNU coreutils. The Filter weights alone use approximately 1.64 GB.
+
+```sh
+# CPU worker
+bash plugins/privacy-mask/native/guard/install.sh --weights-only "$PWD/build/privacy-models-cpu" cpu
+bash plugins/privacy-mask/native/filter/install.sh --weights-only "$PWD/build/privacy-models-cpu" cpu
+
+# NVIDIA worker
+bash plugins/privacy-mask/native/guard/install.sh --weights-only "$PWD/build/privacy-models-nvidia" nvidia
+bash plugins/privacy-mask/native/filter/install.sh --weights-only "$PWD/build/privacy-models-nvidia" nvidia
+
+# Intel worker
+bash plugins/privacy-mask/native/guard/install.sh --weights-only "$PWD/build/privacy-models-intel" intel
+bash plugins/privacy-mask/native/filter/install.sh --weights-only "$PWD/build/privacy-models-intel" intel
+```
+
+Have the administrator deploy each selected tree to its corresponding `/srv/sub2api/privacy-models-{cpu,nvidia,intel}` directory. Give UID/GID `65532:65532` read and directory-traversal access and keep the tree administrator-owned. CPU Guard needs `guard/tokenizer.json`, `guard/model_int8.onnx`, `guard/model_int8.onnx_data` and `guard/astrlink-LICENSE`. Both GPU variants need `guard/tokenizer.json`, `guard/model_fp16_static512.onnx` and `guard/astrlink-LICENSE`. Filter needs `filter/privacy-filter-q8.gguf` and `filter/LICENSE-model-Apache-2.0` on every device. The GPU Guard weights are shared between Intel and NVIDIA, and Filter uses the same pinned Q8 file on all devices.
+
+For operator-managed native deployments, both installers also accept `--runtime-only ROOT DEVICE`, which provisions the immutable library tree. Invoke them with `ROOT DEVICE` to retain the combined local provisioning path used by `make privacy-models`. Help and invalid-argument checks finish before any downloads. Model files are SHA-256 checked during provisioning and again by the detector before readiness.
+
+#### Launch a worker
+
+Provision `/srv/sub2api/privacy-secrets/token`, `/srv/sub2api/privacy-secrets/inference.crt` and `/srv/sub2api/privacy-secrets/inference.key` with access for UID/GID `65532:65532`. The token file contains a randomly generated 32–4096 character visible-ASCII bearer token, optionally followed by a newline. The certificate must cover the DNS name configured on the gateways. Keep the parent directory administrator-owned and restrict token and private-key reads to the service. Credentials enter the service through these mounted files.
+
+The following commands serve HTTPS on host loopback port 8099. A trusted ingress can forward to it, or an operator can publish on an explicitly chosen private interface for direct access. Configure the gateway endpoint and trust files as described under External mode. Each image runs as UID/GID `65532:65532`. `/tmp` provides bounded writable space for driver caches while the container root and model tree stay read-only.
+
+```sh
+# CPU
+docker run --rm --name privacy-inference-cpu \
+  --read-only --cap-drop=ALL --security-opt=no-new-privileges:true \
+  --pids-limit=256 --tmpfs /tmp:rw,nosuid,nodev,size=512m,mode=1777 \
+  --mount type=bind,src=/srv/sub2api/privacy-models-cpu,dst=/models,readonly \
+  --mount type=bind,src=/srv/sub2api/privacy-secrets,dst=/run/secrets,readonly \
+  -p 127.0.0.1:8099:8099 \
+  ghcr.io/microdog/sub2api-privacy-inference:0.2.32-r1 \
+  -root /opt/sub2api/privacy-mask -device cpu \
+  -models astrlink-guard,privacy-filter -threads 0 -listen 0.0.0.0:8099 \
+  -token-file /run/secrets/token \
+  -tls-cert /run/secrets/inference.crt -tls-key /run/secrets/inference.key
+
+# NVIDIA; choose one physical GPU so CUDA device 0 and Vulkan use the same GPU.
+docker run --rm --name privacy-inference-nvidia --gpus device=0 \
+  -e NVIDIA_DRIVER_CAPABILITIES=compute,utility,graphics \
+  --read-only --cap-drop=ALL --security-opt=no-new-privileges:true \
+  --pids-limit=256 --tmpfs /tmp:rw,nosuid,nodev,size=512m,mode=1777 \
+  --mount type=bind,src=/srv/sub2api/privacy-models-nvidia,dst=/models,readonly \
+  --mount type=bind,src=/srv/sub2api/privacy-secrets,dst=/run/secrets,readonly \
+  -p 127.0.0.1:8099:8099 \
+  ghcr.io/microdog/sub2api-privacy-inference-nvidia:0.2.32-r1 \
+  -root /opt/sub2api/privacy-mask -device nvidia \
+  -models astrlink-guard,privacy-filter -threads 0 -listen 0.0.0.0:8099 \
+  -token-file /run/secrets/token \
+  -tls-cert /run/secrets/inference.crt -tls-key /run/secrets/inference.key
+
+# Intel; select the render node belonging to the integrated Intel GPU.
+render_node=/dev/dri/renderD128
+render_gid=$(stat -c %g "$render_node")
+docker run --rm --name privacy-inference-intel \
+  --device "$render_node:$render_node" --group-add "$render_gid" \
+  --read-only --cap-drop=ALL --security-opt=no-new-privileges:true \
+  --pids-limit=256 --tmpfs /tmp:rw,nosuid,nodev,size=512m,mode=1777 \
+  --mount type=bind,src=/srv/sub2api/privacy-models-intel,dst=/models,readonly \
+  --mount type=bind,src=/srv/sub2api/privacy-secrets,dst=/run/secrets,readonly \
+  -p 127.0.0.1:8099:8099 \
+  ghcr.io/microdog/sub2api-privacy-inference-intel:0.2.32-r1 \
+  -root /opt/sub2api/privacy-mask -device intel \
+  -models astrlink-guard,privacy-filter -threads 0 -listen 0.0.0.0:8099 \
+  -token-file /run/secrets/token \
+  -tls-cert /run/secrets/inference.crt -tls-key /run/secrets/inference.key
+```
+
+Use `-models astrlink-guard` or `-models privacy-filter` and provision only the corresponding model directory for a single-model worker. `docker run --rm IMAGE -help` prints the service flags without model or credential mounts. Image default execution also prints help. A plain-HTTP backend behind a trusted local TLS proxy must use `-listen` with an explicit private or loopback IP as described above. Wildcard listening uses the TLS flags in these examples.
+
+The NVIDIA host needs a CUDA 13 compatible Linux driver, normally branch 580 or newer, and NVIDIA Container Toolkit configured for Docker. Its `graphics` capability exposes the vendor Vulkan ICD in addition to the `compute` CUDA libraries. The selected GPU must support both CUDA 13 and the pinned ggml Vulkan backend. The Intel host needs a working i915/xe kernel driver, firmware and a supported integrated GPU. Its OpenVINO path selects `GPU.0` and requires the Intel NEO OpenCL runtime, while Filter selects an Intel integrated Vulkan device by PCI vendor `0x8086`. The image uses Ubuntu 24.04 driver packages, so the GPU must be supported by those packaged NEO and Mesa versions. Hardware requiring a newer userspace stack needs a rebuilt worker with compatible packages. Keep PCI sysfs visible read-only for Filter's physical-vendor verification. The device and group flags above provide access under Docker's standard capability and seccomp settings. [NVIDIA container capabilities](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/docker-specialized.html) · [Intel GPU system requirements](https://docs.openvino.ai/2026/about-openvino/release-notes-openvino/system-requirements.html)
+
+#### Build images from source
+
+Run from the repository root with BuildKit. `DEVICE` and `--target` must match. Release workers support `linux/amd64`.
+
+```sh
+docker buildx build --platform linux/amd64 --build-arg DEVICE=cpu --target cpu \
+  -f backend/plugins/privacy-mask/Dockerfile.inference -t privacy-inference:cpu --load .
+docker buildx build --platform linux/amd64 --build-arg DEVICE=nvidia --target nvidia \
+  -f backend/plugins/privacy-mask/Dockerfile.inference -t privacy-inference:nvidia --load .
+docker buildx build --platform linux/amd64 --build-arg DEVICE=intel --target intel \
+  -f backend/plugins/privacy-mask/Dockerfile.inference -t privacy-inference:intel --load .
+```
+
+Build stages invoke the checksum-pinned installers with `--runtime-only`. CPU builds install their own userspace dependencies, while GPU builds add the Vulkan shader compiler and loader headers. The builder uses Ubuntu 24.04 GCC 13, CMake and Ninja, portable x86-64 compiler flags, and pinned Vulkan/SPIR-V headers. CMake and nested builds default to two jobs through `CMAKE_BUILD_PARALLEL_LEVEL`, which is also a build argument. Each Vulkan shader generator runs one compiler process, keeping hosted-runner CPU and memory use bounded by that concurrency. Each selected target checks the installed shared-library dependencies and runs `privacy-inference -help` as the service user before export. Loading models and exercising GPU hardware requires an operator-provisioned worker.
+
+Root `LICENSE`, GPLv3 `COPYING`, and `backend/pkg/masking/LICENSE.magpie` are installed under `/usr/share/doc/privacy-inference/`. Guard attribution notices accompany them. Native dependency licenses and third-party notices stay beside `guard/<device>` and `filter/`. The CUDA image also retains NVIDIA's base-image license notices, and distribution package notices remain under `/usr/share/doc/`. Retain the model license files with the mounted weights and the corresponding source and license notices when redistributing a worker.
+
 ### Activation and recovery
 
 Save and test on a disabled installation first. Saving writes the policy **before** the active test, which performs synthetic inference and an encrypted storage round trip. The host limits a configuration test to 30 seconds, including cold start. Passive status does not send text or start inference. On activation, the first real request may wait for warm-up. If a test fails, fix provisioning and retest, or explicitly save the previous working policy. A failed test does not roll back the save. Keep the original mapping key across upgrades and mode switches.

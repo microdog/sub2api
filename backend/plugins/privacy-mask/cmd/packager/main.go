@@ -31,6 +31,7 @@ import (
 type options struct {
 	binary   string
 	ui       string
+	root     string
 	target   string
 	keyFile  string
 	keyID    string
@@ -82,6 +83,7 @@ func main() {
 	var output string
 	flag.StringVar(&config.binary, "binary", "", "Built privacy-mask executable")
 	flag.StringVar(&config.ui, "ui", "plugins/privacy-mask/ui", "Privacy Mask UI directory")
+	flag.StringVar(&config.root, "root", "..", "Repository root containing license notices")
 	flag.StringVar(&config.target, "target", runtime.GOOS+"-"+runtime.GOARCH, "Executable platform in goos-goarch form")
 	flag.StringVar(&config.keyFile, "signing-key", "", "Private Ed25519 key file, PKCS#8 PEM or Base64 seed/private key")
 	flag.StringVar(&config.keyID, "key-id", "", "Configured trusted publisher key ID")
@@ -111,7 +113,7 @@ func writePackage(output string, config options) error {
 	if err != nil {
 		return err
 	}
-	defer os.Remove(file.Name())
+	defer func() { _ = os.Remove(file.Name()) }()
 	if err := packageTo(file, config); err != nil {
 		_ = file.Close()
 		return err
@@ -137,7 +139,7 @@ func inspectBinary(path, target string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	build, err := buildinfo.Read(file)
 	if err != nil {
 		return false, fmt.Errorf("read plugin Go build information: %w", err)
@@ -238,13 +240,15 @@ func packageTo(destination io.Writer, config options) error {
 	}
 	binaryPath := "runtimes/" + config.target + "/privacy-mask"
 	inputs := map[string]string{
-		binaryPath:      config.binary,
-		"ui/index.html": filepath.Join(config.ui, "index.html"),
-		"ui/app.js":     filepath.Join(config.ui, "app.js"),
-		"ui/style.css":  filepath.Join(config.ui, "style.css"),
+		binaryPath:       config.binary,
+		"ui/index.html":  filepath.Join(config.ui, "index.html"),
+		"ui/app.js":      filepath.Join(config.ui, "app.js"),
+		"ui/style.css":   filepath.Join(config.ui, "style.css"),
+		"LICENSE":        filepath.Join(config.root, "LICENSE"),
+		"COPYING":        filepath.Join(config.root, "COPYING"),
+		"LICENSE.magpie": filepath.Join(config.root, "backend", "pkg", "masking", "LICENSE.magpie"),
 	}
 	archive := zip.NewWriter(destination)
-	defer archive.Close()
 	files := make(map[string]string, len(inputs)+1)
 	names := make([]string, 0, len(inputs))
 	for name := range inputs {
@@ -326,7 +330,7 @@ func addFile(archive *zip.Writer, name, source, keyFile string, mode os.FileMode
 	if err != nil {
 		return "", err
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	header := &zip.FileHeader{Name: name, Method: zip.Store}
 	header.SetMode(mode)
 	entry, err := archive.CreateHeader(header)
@@ -345,7 +349,9 @@ func addFile(archive *zip.Writer, name, source, keyFile string, mode os.FileMode
 }
 
 func addBytes(archive *zip.Writer, name string, value []byte) error {
-	entry, err := archive.Create(name)
+	header := &zip.FileHeader{Name: name, Method: zip.Deflate}
+	header.SetMode(0644)
+	entry, err := archive.CreateHeader(header)
 	if err != nil {
 		return err
 	}
@@ -358,7 +364,7 @@ func readSigningKey(path string) (ed25519.PrivateKey, error) {
 	if err != nil {
 		return nil, errors.New("unable to open signing key file")
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	raw, err := io.ReadAll(io.LimitReader(file, 64<<10+1))
 	if err != nil || len(raw) > 64<<10 {
 		return nil, errors.New("unable to read bounded signing key file")
