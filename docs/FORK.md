@@ -68,7 +68,7 @@ Keep `backend/cmd/server/VERSION` equal to the numeric upstream version. Increas
    git push fork refs/tags/fork/v0.2.32-r1
    ```
 
-4. The tag workflow promotes the verified OCI artifacts from the matching run, signs and verifies the three plugin packages, publishes checksums and image digests as GitHub Release assets, then updates `latest`. Never move a published tag. For the first publication, change each GHCR package from private to public in Package settings. Verify anonymous pulls before announcing availability.
+4. The tag workflow promotes the verified OCI artifacts from the matching run, signs and verifies the three plugin packages, publishes checksums and image digests as GitHub Release assets, then updates `latest`. Never move a published tag. All four packages are public. For new packages, check Package settings and enable public access if needed. Verify anonymous pulls before announcing availability.
 
 If publication is interrupted, rerun the failed tag jobs while the verified OCI artifacts are available. The workflow reuses matching versioned images, finishes draft uploads and checks published files before resuming `latest`. Different image bytes under an existing version are rejected: use a new revision instead of moving a tag or replacing an image.
 

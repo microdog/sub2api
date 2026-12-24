@@ -31,19 +31,31 @@ printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-std
 # A failed upload leaves a draft. Published files are never edited; on a
 # retry, verify every byte before resuming the idempotent latest promotion.
 releases="repos/$GITHUB_REPOSITORY/releases"
-release_id() {
-  gh api --paginate "$releases?per_page=100" --jq ".[] | select(.tag_name == \"$GITHUB_REF_NAME\") | .id"
-}
-id=$(release_id)
-if [[ -z $id ]]; then
-  gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
-    --title "Sub2API · microdog $VERSION" --notes-file "$RUNNER_TEMP/notes.md"
-  id=$(release_id)
+release=$(gh api --paginate "$releases?per_page=100" --jq ".[] | select(.tag_name == \"$GITHUB_REF_NAME\")")
+if [[ -z $release ]]; then
+  # GitHub can return a stale list immediately after creation. The POST
+  # response identifies the draft even before it is discoverable by tag.
+  [[ $(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF_NAME" --jq .sha) == "$RELEASE_SHA" ]]
+  release=$(gh api -X POST "$releases" -f tag_name="$GITHUB_REF_NAME" -f target_commitish="$RELEASE_SHA" \
+    -F draft=true -f name="Sub2API · microdog $VERSION" -F body=@"$RUNNER_TEMP/notes.md")
 fi
-[[ $id =~ ^[0-9]+$ ]]
-draft=$(gh api "$releases/$id" --jq '.draft')
+id=$(jq -er '.id | numbers' <<< "$release")
+draft=$(jq -r '.draft' <<< "$release")
 if [[ $draft == true ]]; then
-  gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber ./*
+  for file in *; do
+    [[ $file =~ ^[A-Za-z0-9.-]+$ ]]
+    previous=$(jq -r --arg file "$file" '.assets[] | select(.name == $file) | if .state == "uploaded" then "complete" else .id end' <<< "$release")
+    # Completed uploads are checked against the local digest below. Delete
+    # only a matching incomplete upload left on this draft by a failed POST.
+    if [[ $previous == complete ]]; then continue; fi
+    if [[ -n $previous ]]; then
+      [[ $previous =~ ^[0-9]+$ ]]
+      gh api -X DELETE "$releases/assets/$previous" --silent
+    fi
+    printf 'Authorization: Bearer %s\n' "$GH_TOKEN" | curl -q -fsS -o /dev/null --header @- \
+      -H 'Content-Type: application/octet-stream' -X POST --upload-file "$file" \
+      "https://uploads.github.com/$releases/$id/assets?name=$file"
+  done
 fi
 export LC_ALL=C
 sha256sum -- * | sort > "$RUNNER_TEMP/expected-assets"
@@ -51,7 +63,7 @@ gh api "$releases/$id/assets?per_page=100" --jq '.[] | (.digest | ltrimstr("sha2
   | sort > "$RUNNER_TEMP/published-assets"
 diff -u "$RUNNER_TEMP/expected-assets" "$RUNNER_TEMP/published-assets"
 if [[ $draft == true ]]; then
-  gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+  gh api -X PATCH "$releases/$id" -F draft=false -f make_latest=true --silent
 fi
 [[ $(gh api "$releases/latest" --jq '.id') == "$id" ]]
 while read -r ref; do
