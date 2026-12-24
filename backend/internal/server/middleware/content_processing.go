@@ -408,10 +408,10 @@ func (w *contentResponseWriter) WriteHeader(code int) {
 }
 
 func (w *contentResponseWriter) WriteHeaderNow() {
-	_ = w.ensureStarted()
-	if w.stickyErr == nil {
-		w.commitHeader()
+	if err := w.ensureStarted(); err != nil {
+		return
 	}
+	w.commitHeader()
 }
 
 func (w *contentResponseWriter) ensureStarted() error {
@@ -449,14 +449,10 @@ func (w *contentResponseWriter) commitHeader() {
 	w.headerCommitted = true
 }
 
-func (w *contentResponseWriter) latch(err error) error {
-	if err == nil {
-		return nil
-	}
+func (w *contentResponseWriter) latch(err error) {
 	if w.stickyErr == nil {
 		w.stickyErr = err
 	}
-	return w.stickyErr
 }
 
 func (w *contentResponseWriter) flushStaging() error {
@@ -488,10 +484,12 @@ func (w *contentResponseWriter) Write(p []byte) (int, error) {
 	}
 	w.staging.Reset()
 	if err := w.session.WriteResponse(p, &w.staging); err != nil {
-		return 0, w.latch(err)
+		w.latch(err)
+		return 0, w.stickyErr
 	}
 	if err := w.flushStaging(); err != nil {
-		return 0, w.latch(err)
+		w.latch(err)
+		return 0, w.stickyErr
 	}
 	return len(p), nil
 }
@@ -546,7 +544,8 @@ func (w *contentResponseWriter) finish() error {
 	w.staging.Reset()
 	err := w.session.FinishResponse(&w.staging)
 	if err != nil {
-		w.finishErr = w.latch(err)
+		w.latch(err)
+		w.finishErr = w.stickyErr
 		w.staging.Reset()
 		return w.finishErr
 	}
@@ -556,7 +555,8 @@ func (w *contentResponseWriter) finish() error {
 		return w.finishErr
 	}
 	if err := w.flushStaging(); err != nil {
-		w.finishErr = w.latch(err)
+		w.latch(err)
+		w.finishErr = w.stickyErr
 		return w.finishErr
 	}
 	w.commitHeader()

@@ -400,7 +400,7 @@ func (r *requestMasker) applyText(text string, candidates []span, placeholders [
 			cursor = end
 		}
 	}
-	b.WriteString(text[cursor:])
+	_, _ = b.WriteString(text[cursor:])
 	return b.String(), nil
 }
 
@@ -413,8 +413,8 @@ func (r *requestMasker) writeMask(b *strings.Builder, text string, cursor, start
 	if r.growth < 0 {
 		return errBodyTooLarge
 	}
-	b.WriteString(text[cursor:start])
-	b.WriteString(placeholder)
+	_, _ = b.WriteString(text[cursor:start])
+	_, _ = b.WriteString(placeholder)
 	return nil
 }
 

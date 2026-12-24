@@ -86,16 +86,17 @@ func TestTLSReverseProxyReplicas(t *testing.T) {
 		defer backends[i].Close()
 	}
 	var next atomic.Uint32
+	transport := &http.Transport{Proxy: nil}
+	defer transport.CloseIdleConnections()
 	proxy := &httputil.ReverseProxy{
 		Rewrite: func(request *httputil.ProxyRequest) {
 			target, _ := url.Parse(backends[(next.Add(1)-1)%2].URL)
 			request.SetURL(target)
 			request.Out.URL.Path = strings.TrimPrefix(request.In.URL.Path, "/private/detectors")
 		},
-		Transport: &http.Transport{Proxy: nil},
+		Transport: transport,
 		ErrorLog:  log.New(io.Discard, "", 0),
 	}
-	defer proxy.Transport.(*http.Transport).CloseIdleConnections()
 	server := httptest.NewTLSServer(proxy)
 	defer server.Close()
 	client := trustedClient(t, server, "/private/detectors/")
@@ -127,15 +128,16 @@ func TestConcurrentSessionsReachReplicas(t *testing.T) {
 		defer backends[i].Close()
 	}
 	var next atomic.Uint32
+	transport := &http.Transport{Proxy: nil}
+	defer transport.CloseIdleConnections()
 	proxy := &httputil.ReverseProxy{
 		Rewrite: func(request *httputil.ProxyRequest) {
 			target, _ := url.Parse(backends[(next.Add(1)-1)%4].URL)
 			request.SetURL(target)
 		},
-		Transport: &http.Transport{Proxy: nil},
+		Transport: transport,
 		ErrorLog:  log.New(io.Discard, "", 0),
 	}
-	defer proxy.Transport.(*http.Transport).CloseIdleConnections()
 	server := httptest.NewTLSServer(proxy)
 	defer server.Close()
 	client := trustedClient(t, server, "")

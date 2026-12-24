@@ -123,12 +123,16 @@ func run() error {
 	return nil
 }
 
-func readToken(path string) (string, error) {
+func readToken(path string) (_ string, err error) {
 	file, err := os.Open(path)
 	if err != nil {
 		return "", errors.New("inference credential unavailable")
 	}
-	defer file.Close()
+	defer func() {
+		if closeErr := file.Close(); closeErr != nil {
+			err = errors.Join(err, closeErr)
+		}
+	}()
 	info, err := file.Stat()
 	if err != nil || !info.Mode().IsRegular() {
 		return "", errors.New("inference credential unavailable")

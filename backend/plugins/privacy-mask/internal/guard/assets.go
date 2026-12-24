@@ -3,6 +3,7 @@ package guard
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -20,14 +21,23 @@ var cpuModel = [...]asset{
 
 var gpuModel = asset{"model_fp16_static512.onnx", "ade35d3d5dbec10860d3cea5b25ad0facb27fa59c0e6547d91598afaa0012af6"}
 
-func verifiedTokenizer(dir string) ([]byte, error) {
-	path := filepath.Join(dir, "tokenizer.json")
+// Workers link individual weight files to a separate read-only /models mount.
+// Names and expected digests are compiled in; never pass request paths here.
+func openAsset(dir, name string) (*os.File, error) {
+	return os.Open(filepath.Join(dir, name)) //nolint:gosec // G703: operator-owned root and fixed names, SHA-256 checked before use.
+}
+
+func verifiedTokenizer(dir string) (_ []byte, err error) {
 	const size = 1502881
-	f, err := os.Open(path)
+	f, err := openAsset(dir, "tokenizer.json")
 	if err != nil {
 		return nil, fmt.Errorf("guard tokenizer: %w", err)
 	}
-	defer f.Close()
+	defer func() {
+		if closeErr := f.Close(); closeErr != nil {
+			err = errors.Join(err, closeErr)
+		}
+	}()
 	if err := requireAssetFile(f); err != nil {
 		return nil, fmt.Errorf("guard tokenizer: %w", err)
 	}
@@ -44,19 +54,23 @@ func verifiedTokenizer(dir string) ([]byte, error) {
 
 func verifyAssets(dir string, assets ...asset) error {
 	for _, a := range assets {
-		if err := verifyAsset(filepath.Join(dir, a.name), a.sha); err != nil {
+		if err := verifyAsset(dir, a.name, a.sha); err != nil {
 			return fmt.Errorf("%s: %w", a.name, err)
 		}
 	}
 	return nil
 }
 
-func verifyAsset(path, sha string) error {
-	f, err := os.Open(path)
+func verifyAsset(dir, name, sha string) (err error) {
+	f, err := openAsset(dir, name)
 	if err != nil {
 		return err
 	}
-	defer f.Close()
+	defer func() {
+		if closeErr := f.Close(); closeErr != nil {
+			err = errors.Join(err, closeErr)
+		}
+	}()
 	if err := requireAssetFile(f); err != nil {
 		return err
 	}

@@ -101,13 +101,14 @@ func TestContentPluginRealProcessIntegration(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	mode := os.Getenv("SUB2API_TEST_MASK_INFERENCE")
+	policy := map[string]any{"secrets": true, "personal": false, "words": []string{"x", "integration-secret"}}
 	initial := map[string]any{
 		"mapping_key":         base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x42}, 32)),
-		"policy":              map[string]any{"secrets": true, "personal": false, "words": []string{"x", "integration-secret"}},
+		"policy":              policy,
 		"mapping_ttl_seconds": 86400,
 	}
 	if mode != "" {
-		initial["policy"].(map[string]any)["personal"] = true
+		policy["personal"] = true
 		initial["inference"] = map[string]any{
 			"mode": mode, "models": map[string]float64{"astrlink-guard": 0.8, "privacy-filter": 0.5},
 		}
@@ -222,7 +223,8 @@ func TestContentPluginRealProcessIntegration(t *testing.T) {
 	require.NoError(t, err)
 	defer retained.Close()
 	priorRoute := manager.contentRoute.Load()
-	repo := manager.repo.(*contentManagerTestRepo)
+	repo, ok := manager.repo.(*contentManagerTestRepo)
+	require.True(t, ok)
 	repo.configErr = errors.New("configuration database unavailable")
 	_, err = manager.SaveConfig(ctx, installation.ID, configJSON)
 	require.Error(t, err)
@@ -274,11 +276,11 @@ func TestContentPluginRealProcessIntegration(t *testing.T) {
 	for _, part := range []string{maskedText[:mid], maskedText[mid:]} {
 		event, err := json.Marshal(map[string]any{"choices": []any{map[string]any{"index": 0, "delta": map[string]any{"content": part}}}})
 		require.NoError(t, err)
-		upstreamSSE.WriteString("data: ")
-		upstreamSSE.Write(event)
-		upstreamSSE.WriteString("\n\n")
+		_, _ = upstreamSSE.WriteString("data: ")
+		_, _ = upstreamSSE.Write(event)
+		_, _ = upstreamSSE.WriteString("\n\n")
 	}
-	upstreamSSE.WriteString("data: [DONE]\n\n")
+	_, _ = upstreamSSE.WriteString("data: [DONE]\n\n")
 	var restoredSSE bytes.Buffer
 	sseBytes := upstreamSSE.Bytes()
 	for len(sseBytes) > 0 {
@@ -303,7 +305,7 @@ func TestContentPluginRealProcessIntegration(t *testing.T) {
 		}
 		require.NoError(t, json.Unmarshal([]byte(data), &event))
 		for _, choice := range event.Choices {
-			restoredText.WriteString(choice.Delta.Content)
+			_, _ = restoredText.WriteString(choice.Delta.Content)
 		}
 	}
 	assert.Equal(t, original, restoredText.String())

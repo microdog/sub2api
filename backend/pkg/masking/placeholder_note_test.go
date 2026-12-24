@@ -108,7 +108,7 @@ func TestCustomPlaceholderTagRestoresLegacyAndStreams(t *testing.T) {
 			if err := json.Unmarshal([]byte(data), &event); err != nil {
 				t.Fatal(err)
 			}
-			text.WriteString(event.Delta)
+			_, _ = text.WriteString(event.Delta)
 		}
 		if text.String() != "prefix old-secret and new-secretold-secret" {
 			t.Fatalf("mixed tokens split at %d were not restored: %s", split, out.Body)

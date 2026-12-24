@@ -170,10 +170,10 @@ func (e *Engine) token(value string, attempt int) string {
 
 func (e *Engine) tokenWithTag(tag, value string, attempt int) string {
 	mac := hmac.New(sha256.New, e.key)
-	io.WriteString(mac, "sub2api-mask-v1\x00")
-	io.WriteString(mac, strconv.Itoa(attempt))
-	io.WriteString(mac, "\x00")
-	io.WriteString(mac, value)
+	_, _ = io.WriteString(mac, "sub2api-mask-v1\x00")
+	_, _ = io.WriteString(mac, strconv.Itoa(attempt))
+	_, _ = io.WriteString(mac, "\x00")
+	_, _ = io.WriteString(mac, value)
 	var digest [sha256.Size]byte
 	return "__" + tag + "_" + hex.EncodeToString(mac.Sum(digest[:0])) + "__"
 }
@@ -295,7 +295,7 @@ func incompleteSuffix(s string) int {
 			valid := true
 			for j := range len(hexPart) {
 				c := hexPart[j]
-				if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+				if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
 					valid = false
 					break
 				}
@@ -322,7 +322,7 @@ func (e *Engine) restoreTextWithLimit(text string, embedded bool, limit int) (st
 			if b.Len()+start+1-cursor > limit {
 				return "", errBodyTooLarge
 			}
-			b.WriteString(text[cursor : start+1])
+			_, _ = b.WriteString(text[cursor : start+1])
 			cursor = start + 1
 			continue
 		}
@@ -338,8 +338,8 @@ func (e *Engine) restoreTextWithLimit(text string, embedded bool, limit int) (st
 		if b.Len()+start-cursor+len(value) > limit {
 			return "", errBodyTooLarge
 		}
-		b.WriteString(text[cursor:start])
-		b.WriteString(value)
+		_, _ = b.WriteString(text[cursor:start])
+		_, _ = b.WriteString(value)
 		cursor = end
 	}
 	if b.Len()+len(text)-cursor > limit {
@@ -348,7 +348,7 @@ func (e *Engine) restoreTextWithLimit(text string, embedded bool, limit int) (st
 	if cursor == 0 {
 		return text, nil
 	}
-	b.WriteString(text[cursor:])
+	_, _ = b.WriteString(text[cursor:])
 	return b.String(), nil
 }
 

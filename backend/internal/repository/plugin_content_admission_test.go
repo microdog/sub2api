@@ -35,7 +35,10 @@ func contentAdmissionRow(t *testing.T, id int64, encrypted string) (driver.Value
 func TestPluginRepositoryContentAdmissionReadsIdentityConfigAndBindingsTogether(t *testing.T) {
 	db, mock, err := sqlmock.New()
 	require.NoError(t, err)
-	defer db.Close()
+	defer func() {
+		mock.ExpectClose()
+		assert.NoError(t, db.Close())
+	}()
 	repo := &pluginRepository{db: db}
 	record, bindings := contentAdmissionRow(t, 7, "encrypted-generation-two")
 	mock.ExpectQuery("SELECT jsonb_build_object").WithArgs(service.PluginCapabilityContentProcessor).
@@ -57,7 +60,10 @@ func TestPluginRepositoryContentAdmissionDisabledAndConflictingBindings(t *testi
 		t.Run(map[bool]string{false: "disabled", true: "conflict"}[conflicting], func(t *testing.T) {
 			db, mock, err := sqlmock.New()
 			require.NoError(t, err)
-			defer db.Close()
+			defer func() {
+				mock.ExpectClose()
+				assert.NoError(t, db.Close())
+			}()
 			rows := sqlmock.NewRows([]string{"installation", "bindings"})
 			if conflicting {
 				first, firstBindings := contentAdmissionRow(t, 7, "first")
@@ -82,7 +88,10 @@ func TestPluginRepositoryContentAdmissionPropagatesSnapshotFailures(t *testing.T
 		t.Run(failure, func(t *testing.T) {
 			db, mock, err := sqlmock.New()
 			require.NoError(t, err)
-			defer db.Close()
+			defer func() {
+				mock.ExpectClose()
+				assert.NoError(t, db.Close())
+			}()
 			expectation := mock.ExpectQuery("SELECT jsonb_build_object").WithArgs(service.PluginCapabilityContentProcessor)
 			queryErr := errors.New("database unavailable")
 			switch failure {

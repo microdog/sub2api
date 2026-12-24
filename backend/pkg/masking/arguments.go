@@ -116,7 +116,7 @@ func (w *Writer) finishArgument(a *argumentDelta) error {
 	var original strings.Builder
 	original.Grow(a.size)
 	for _, piece := range a.pieces {
-		original.WriteString(piece.text)
+		_, _ = original.WriteString(piece.text)
 	}
 	restored, err := w.restoreArgument(original.String(), 0, true)
 	if err != nil || restored == original.String() {

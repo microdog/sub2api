@@ -26,30 +26,30 @@ func (m *modelConfig) normalize(policy masking.Policy) error {
 		return nil
 	}
 	if m.Mode != "internal" && m.Mode != "external" {
-		return errors.New("Choose internal or external inference")
+		return errors.New("choose internal or external inference")
 	}
 	if m.Mode == "internal" && !detectors.NativeSupported {
-		return errors.New("Internal inference is unavailable in this external-only build")
+		return errors.New("internal inference is unavailable in this external-only build")
 	}
 	if !policy.Secrets && !policy.Personal {
-		return errors.New("Enable secrets or personal data detection when using a model")
+		return errors.New("enable secrets or personal data detection when using a model")
 	}
 	if err := inference.ValidateModels(slices.Sorted(maps.Keys(m.Models))); err != nil {
-		return errors.New("Select AstrLink Guard, Privacy Filter or both")
+		return errors.New("select AstrLink Guard, Privacy Filter or both")
 	}
 	for _, score := range m.Models {
 		if !(score > 0 && score <= 1) {
-			return errors.New("Model confidence thresholds must be greater than zero and at most one")
+			return errors.New("model confidence thresholds must be greater than zero and at most one")
 		}
 	}
 	if m.TimeoutMS == 0 {
 		m.TimeoutMS = 30000
 	}
 	if m.TimeoutMS < 100 || m.TimeoutMS > 120000 {
-		return errors.New("Inference timeout must be between 100 and 120000 milliseconds")
+		return errors.New("inference timeout must be between 100 and 120000 milliseconds")
 	}
 	if m.CPUThreads < 0 || m.CPUThreads > 256 || (m.Mode == "external" && m.CPUThreads != 0) {
-		return errors.New("Set CPU threads only for internal inference, between 0 and 256")
+		return errors.New("set CPU threads only for internal inference, between 0 and 256")
 	}
 	return nil
 }

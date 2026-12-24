@@ -5,6 +5,7 @@ package guard
 import (
 	"errors"
 	"fmt"
+	"log/slog"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -85,7 +86,11 @@ func openVINO(dir, modelPath string, threads int) (_ windowRunner, err error) {
 	if err != nil {
 		return nil, fmt.Errorf("load OpenVINO GPU plugin: %w", err)
 	}
-	defer purego.Dlclose(plugin)
+	defer func() {
+		if err := purego.Dlclose(plugin); err != nil {
+			slog.Warn("unload OpenVINO GPU plugin", "error", err)
+		}
+	}()
 	lib, err := purego.Dlopen(filepath.Join(dir, ovLib), purego.RTLD_NOW|purego.RTLD_LOCAL)
 	if err != nil {
 		return nil, fmt.Errorf("load OpenVINO: %w", err)

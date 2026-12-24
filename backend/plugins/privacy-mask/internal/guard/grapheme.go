@@ -70,7 +70,9 @@ func graphemeWidth(data string) int {
 		}
 
 		current, w = lookupGrapheme(data[pos:])
-		if w == 0 { return len(data) }
+		if w == 0 {
+			return len(data)
+		}
 
 		// Optimization: no rule can possibly apply
 		if current|last == 0 { // i.e. both are zero

@@ -25,7 +25,7 @@ const (
 )
 
 var placeholderPattern = regexp.MustCompile(`^__[A-Za-z0-9_-]{1,32}_[a-f0-9]{64}__$`)
-var errStore = errors.New("Mapping storage is unavailable or invalid")
+var errStore = errors.New("mapping storage is unavailable or invalid")
 
 type mappingStore struct {
 	ctx     context.Context
@@ -39,12 +39,12 @@ type mappingStore struct {
 
 func deriveKey(key []byte, domain string, identity *pluginv1.ContentRequestStart) []byte {
 	mac := hmac.New(sha256.New, key)
-	mac.Write([]byte("sub2api/privacy-mask/v1/" + domain + "\x00"))
+	_, _ = mac.Write([]byte("sub2api/privacy-mask/v1/" + domain + "\x00"))
 	var tuple [24]byte
 	binary.BigEndian.PutUint64(tuple[0:8], uint64(identity.UserId))
 	binary.BigEndian.PutUint64(tuple[8:16], uint64(identity.ApiKeyId))
 	binary.BigEndian.PutUint64(tuple[16:24], uint64(identity.GroupId))
-	mac.Write(tuple[:])
+	_, _ = mac.Write(tuple[:])
 	return mac.Sum(nil)
 }
 

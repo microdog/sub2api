@@ -117,9 +117,12 @@ func TestModelStructuralExclusionsAndNestedArguments(t *testing.T) {
 	if err := json.Unmarshal(result.Body, &masked); err != nil {
 		t.Fatal(err)
 	}
-	blocks := masked["messages"].([]any)[0].(map[string]any)["content"].([]any)
-	toolInput := blocks[4].(map[string]any)["input"].(map[string]any)
-	maskedArgument := toolInput["details"].(string)
+	messages := testJSONValue[[]any](t, masked["messages"])
+	message := testJSONValue[map[string]any](t, messages[0])
+	blocks := testJSONValue[[]any](t, message["content"])
+	tool := testJSONValue[map[string]any](t, blocks[4])
+	toolInput := testJSONValue[map[string]any](t, tool["input"])
+	maskedArgument := testJSONValue[string](t, toolInput["details"])
 	response, _ := json.Marshal(map[string]any{"choices": []any{map[string]any{"message": map[string]any{
 		"tool_calls": []any{map[string]any{"function": map[string]any{"arguments": maskedArgument}}},
 	}}}})
@@ -128,7 +131,13 @@ func TestModelStructuralExclusionsAndNestedArguments(t *testing.T) {
 	if err := json.Unmarshal(out.Body.Bytes(), &restored); err != nil {
 		t.Fatal(err)
 	}
-	args := restored["choices"].([]any)[0].(map[string]any)["message"].(map[string]any)["tool_calls"].([]any)[0].(map[string]any)["function"].(map[string]any)["arguments"].(string)
+	choices := testJSONValue[[]any](t, restored["choices"])
+	choice := testJSONValue[map[string]any](t, choices[0])
+	restoredMessage := testJSONValue[map[string]any](t, choice["message"])
+	calls := testJSONValue[[]any](t, restoredMessage["tool_calls"])
+	call := testJSONValue[map[string]any](t, calls[0])
+	function := testJSONValue[map[string]any](t, call["function"])
+	args := testJSONValue[string](t, function["arguments"])
 	var got, expected any
 	if json.Unmarshal([]byte(args), &got) != nil || json.Unmarshal([]byte(argument), &expected) != nil || !reflect.DeepEqual(got, expected) {
 		t.Fatal("nested arguments did not restore")

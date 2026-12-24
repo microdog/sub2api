@@ -19,7 +19,7 @@ func TestOverlapDecodesOneSpanWithoutThreshold(t *testing.T) {
 	const seam = window - overlap/2
 	tokens := make([]token, positions+2)
 	for i := range tokens {
-		tokens[i] = token{id: 10+i, start: 3*i, end: 3*(i+1)}
+		tokens[i] = token{id: 10 + i, start: 3 * i, end: 3 * (i + 1)}
 	}
 	r := windowFunc(func(ids []int64) ([]float32, error) {
 		out := make([]float32, len(ids)*labelCount)
@@ -49,7 +49,7 @@ func TestOverlapDecodesOneSpanWithoutThreshold(t *testing.T) {
 func TestFullTerminalWindowIsNotRunTwice(t *testing.T) {
 	text := make([]token, window)
 	for i := range text {
-		text[i] = token{10+i, i, i+1}
+		text[i] = token{10 + i, i, i + 1}
 	}
 	r := windowFunc(func(ids []int64) ([]float32, error) {
 		if ids[1] != 10 {
@@ -68,7 +68,7 @@ func TestFullTerminalWindowIsNotRunTwice(t *testing.T) {
 func TestSpanLimitFailsClosed(t *testing.T) {
 	tokens := make([]token, inference.MaxSpans+1)
 	for i := range tokens {
-		tokens[i] = token{10, i, i+1}
+		tokens[i] = token{10, i, i + 1}
 	}
 	r := windowFunc(func(ids []int64) ([]float32, error) {
 		out := make([]float32, len(ids)*labelCount)
@@ -85,7 +85,7 @@ func TestSpanLimitFailsClosed(t *testing.T) {
 func TestInvalidWindowDiscardsEarlierSpans(t *testing.T) {
 	tokens := make([]token, positions+2)
 	for i := range tokens {
-		tokens[i] = token{10+i, i, i+1}
+		tokens[i] = token{10 + i, i, i + 1}
 	}
 	for _, tc := range []struct {
 		name string
@@ -114,7 +114,28 @@ func TestInvalidWindowDiscardsEarlierSpans(t *testing.T) {
 type windowFunc func([]int64) ([]float32, error)
 
 func (f windowFunc) run(ids []int64) ([]float32, error) { return f(ids) }
-func (f windowFunc) close()                            {}
+func (f windowFunc) close()                             {}
+
+func TestMountedGuardAsset(t *testing.T) {
+	runtimeDir, models := t.TempDir(), t.TempDir()
+	weight := filepath.Join(models, "model.onnx")
+	if err := os.WriteFile(weight, []byte("abc"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(weight, filepath.Join(runtimeDir, "model.onnx")); err != nil {
+		t.Fatal(err)
+	}
+	pinned := asset{"model.onnx", "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"}
+	if err := verifyAssets(runtimeDir, pinned); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(weight, []byte("changed"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyAssets(runtimeDir, pinned); err == nil || !strings.Contains(err.Error(), "checksum mismatch") {
+		t.Fatalf("expected mutated model to fail verification, got %v", err)
+	}
+}
 
 func TestNativeGuard(t *testing.T) {
 	root, device := os.Getenv("PRIVACY_TEST_ROOT"), os.Getenv("PRIVACY_TEST_DEVICE")

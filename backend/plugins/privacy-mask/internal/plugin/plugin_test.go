@@ -19,6 +19,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 )
 
 type memoryHost struct {
@@ -441,7 +442,8 @@ func (s *testProcessStream) RecvMsg(message any) error {
 	if !ok {
 		return errors.New("unexpected request type")
 	}
-	*target = *request
+	proto.Reset(target)
+	proto.Merge(target, request)
 	return nil
 }
 func (*testProcessStream) SetHeader(metadata.MD) error  { return nil }

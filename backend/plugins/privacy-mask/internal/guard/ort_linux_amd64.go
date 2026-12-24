@@ -6,6 +6,7 @@ package guard
 import (
 	"errors"
 	"fmt"
+	"log/slog"
 	"path/filepath"
 	"runtime"
 	"sync"
@@ -108,7 +109,11 @@ func openORT(dir, modelPath string, threads int, cuda bool) (_ windowRunner, err
 			if err != nil {
 				return nil, fmt.Errorf("load CUDA dependency %s: %w", name, err)
 			}
-			defer purego.Dlclose(dep)
+			defer func() {
+				if err := purego.Dlclose(dep); err != nil {
+					slog.Warn("unload CUDA dependency", "error", err)
+				}
+			}()
 		}
 	}
 	if err := ortDisableTelemetry(); err != nil {

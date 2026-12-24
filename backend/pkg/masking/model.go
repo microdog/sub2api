@@ -56,13 +56,13 @@ func (f *modelText) input() string {
 	neutral.Grow(len(f.original))
 	cursor := 0
 	for _, s := range merged {
-		neutral.WriteString(f.original[cursor:s.start])
+		_, _ = neutral.WriteString(f.original[cursor:s.start])
 		for range s.end - s.start {
-			neutral.WriteByte(' ')
+			_ = neutral.WriteByte(' ')
 		}
 		cursor = s.end
 	}
-	neutral.WriteString(f.original[cursor:])
+	_, _ = neutral.WriteString(f.original[cursor:])
 	return neutral.String()
 }
 

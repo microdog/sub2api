@@ -400,20 +400,6 @@ func (m *PluginManager) startingStateExpired(installation *PluginInstallation) b
 	return time.Since(installation.UpdatedAt) > recoveryDelay
 }
 
-func (m *PluginManager) detachAllRuntimes() []*pluginRuntime {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	runtimes := make([]*pluginRuntime, 0, len(m.runtimes))
-	for id, runtime := range m.runtimes {
-		runtime.draining.Store(true)
-		runtimes = append(runtimes, runtime)
-		delete(m.runtimes, id)
-	}
-	m.route.Store(nil)
-	m.contentRoute.Store(nil)
-	return runtimes
-}
-
 func (m *PluginManager) routeForCapability(capability string) *atomic.Pointer[pluginRoute] {
 	if capability == PluginCapabilityContentProcessor {
 		return &m.contentRoute
@@ -445,10 +431,6 @@ func (m *PluginManager) detachCapabilityRuntimesLocked(capability string) []*plu
 		delete(m.runtimes, id)
 	}
 	return stale
-}
-
-func (m *PluginManager) publishUnavailableRoute(pluginID int64, rollout int, message string) {
-	m.publishUnavailableCapability(PluginCapabilityOpenAIOAuthOutbound, pluginID, rollout, message)
 }
 
 func (m *PluginManager) publishUnavailableCapability(capability string, pluginID int64, rollout int, message string) {
@@ -1204,25 +1186,6 @@ func (m *PluginManager) removeManagedPath(target string) error {
 		return errors.New("拒绝删除插件根目录之外的路径")
 	}
 	return os.RemoveAll(absTarget)
-}
-
-func hasEnabledOpenAIBinding(bindings []PluginBinding) bool {
-	for _, binding := range bindings {
-		if binding.Enabled && binding.Capability == PluginCapabilityOpenAIOAuthOutbound &&
-			binding.Platform == PlatformOpenAI && binding.AccountType == AccountTypeOAuth {
-			return true
-		}
-	}
-	return false
-}
-
-func bindingRollout(bindings []PluginBinding) int {
-	for _, binding := range bindings {
-		if binding.Capability == PluginCapabilityOpenAIOAuthOutbound {
-			return binding.RolloutPercent
-		}
-	}
-	return 100
 }
 
 func stablePluginBucket(accountID int64) uint64 {

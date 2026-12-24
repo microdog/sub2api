@@ -92,7 +92,7 @@ func New(endpoint, token string, roots *x509.CertPool) (*Client, error) {
 	}, nil
 }
 
-func (c *Client) Scan(ctx context.Context, req inference.Request) ([]inference.Result, error) {
+func (c *Client) Scan(ctx context.Context, req inference.Request) (_ []inference.Result, err error) {
 	if err := inference.ValidateRequest(req); err != nil {
 		return nil, err
 	}
@@ -123,7 +123,11 @@ func (c *Client) Scan(ctx context.Context, req inference.Request) ([]inference.R
 	if err != nil {
 		return nil, contextError(ctx)
 	}
-	defer reply.Body.Close()
+	defer func() {
+		if closeErr := reply.Body.Close(); closeErr != nil {
+			err = errors.Join(err, closeErr)
+		}
+	}()
 	if reply.StatusCode != http.StatusOK || !jsonContentType(reply.Header.Get("Content-Type")) || reply.ContentLength > maxResponseBytes || reply.Header.Get("Content-Encoding") != "" {
 		return nil, errUnavailable
 	}

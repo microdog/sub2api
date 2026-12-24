@@ -514,8 +514,9 @@ func (w *Writer) restore(value any, frame *sseFrame, path, container string, dee
 			childPath := w.memberPath(path, key)
 			if text, ok := child.(string); ok {
 				set := func(s string) {
-					if s != v[key] {
-						w.changedField(frame, len(s)-len(v[key].(string)))
+					if s != text {
+						w.changedField(frame, len(s)-len(text))
+						text = s
 						v[key] = s
 					}
 				}
@@ -525,7 +526,7 @@ func (w *Writer) restore(value any, frame *sseFrame, path, container string, dee
 						return err
 					}
 					set(arg)
-				} else if err := w.restoreString(text, childPath, childDelta, embedded, set, func(s string) { set(v[key].(string) + s) }); err != nil {
+				} else if err := w.restoreString(text, childPath, childDelta, embedded, set, func(s string) { set(text + s) }); err != nil {
 					return err
 				}
 			} else if err := w.restore(child, frame, childPath, key, childDeep, childDelta, depth+1); err != nil {
@@ -544,8 +545,9 @@ func (w *Writer) restore(value any, frame *sseFrame, path, container string, dee
 			}
 			if text, ok := child.(string); ok {
 				set := func(s string) {
-					if s != v[i] {
-						w.changedField(frame, len(s)-len(v[i].(string)))
+					if s != text {
+						w.changedField(frame, len(s)-len(text))
+						text = s
 						v[i] = s
 					}
 				}
@@ -555,7 +557,7 @@ func (w *Writer) restore(value any, frame *sseFrame, path, container string, dee
 						return err
 					}
 					set(arg)
-				} else if err := w.restoreString(text, childPath, delta, false, set, func(s string) { set(v[i].(string) + s) }); err != nil {
+				} else if err := w.restoreString(text, childPath, delta, false, set, func(s string) { set(text + s) }); err != nil {
 					return err
 				}
 			} else if err := w.restore(child, frame, childPath, container, deep, delta, depth+1); err != nil {

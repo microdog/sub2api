@@ -135,7 +135,7 @@ func detectWindows(ctx context.Context, r windowRunner, toks []token) ([]inferen
 		for i, t := range toks[start:end] {
 			ids[i+1] = int64(t.id)
 		}
-		n := end-start+2
+		n := end - start + 2
 		ids[n-1] = 2
 		logits, err := r.run(ids[:n])
 		if err != nil {
@@ -156,7 +156,7 @@ func detectWindows(ctx context.Context, r windowRunner, toks []token) ([]inferen
 			if t.start == t.end {
 				continue
 			}
-			at := (i-start+1)*labelCount
+			at := (i - start + 1) * labelCount
 			best, score := tokenScore(logits[at : at+labelCount])
 			if best == 0 {
 				cur = -1
@@ -188,7 +188,7 @@ func tokenScore(row []float32) (int, float64) {
 	best := 0
 	for i, v := range row[1:] {
 		if v > row[best] {
-			best = i+1
+			best = i + 1
 		}
 	}
 	if best == 0 {
@@ -197,9 +197,9 @@ func tokenScore(row []float32) (int, float64) {
 	var sum float64
 	mx := float64(row[best])
 	for _, v := range row {
-		sum += math.Exp(float64(v)-mx)
+		sum += math.Exp(float64(v) - mx)
 	}
-	return best, 1/sum
+	return best, 1 / sum
 }
 
 func finiteLogits(logits []float32) bool {

@@ -99,9 +99,9 @@ func loadTokenizer(b []byte) (*tokenizer, error) {
 			if err := json.Unmarshal(piece, &p); err != nil {
 				return err
 			}
-			text.WriteString(p)
+			_, _ = text.WriteString(p)
 		} else {
-			text.Write(piece)
+			_, _ = text.Write(piece)
 		}
 		starts = append(starts, uint32(text.Len()))
 		n := len(starts) - 1
@@ -290,7 +290,7 @@ func (t *tokenizer) nextSpecial(text string, at int) (int, int, int) {
 					start -= n
 				}
 			}
-			return start, pos+len(sp.text), sp.id
+			return start, pos + len(sp.text), sp.id
 		}
 		pos++
 	}
@@ -370,7 +370,7 @@ func (t *tokenizer) normalize(ctx context.Context, text string, base int, emit f
 				_, size := utf8.DecodeRuneInString(part[s:])
 				e += size
 			}
-			if !emit(nchar{r, int32(at+s), int32(at+e)}) {
+			if !emit(nchar{r, int32(at + s), int32(at + e)}) {
 				return false
 			}
 		}
@@ -403,7 +403,7 @@ func (t *tokenizer) normalize(ctx context.Context, text string, base int, emit f
 				if !add(part, baseAt+i, to) {
 					return false
 				}
-			} else if !emit(nchar{r, int32(baseAt+i), int32(baseAt+i+size)}) {
+			} else if !emit(nchar{r, int32(baseAt + i), int32(baseAt + i + size)}) {
 				return false
 			}
 			i += size
@@ -481,7 +481,7 @@ func (t *tokenizer) unigram(ctx context.Context, out []token, word []nchar) ([]t
 		id    int32 // piece ID + 1; 0 means unreachable
 	}
 	var bestStack [64]node
-	best := bestStack[:0]
+	var best []node
 	if n+1 <= len(bestStack) {
 		best = bestStack[:n+1]
 	} else {
@@ -505,7 +505,7 @@ func (t *tokenizer) unigram(ctx context.Context, out []token, word []nchar) ([]t
 			}
 			c := base + t.scores[id]
 			if nd := &best[cj]; nd.id == 0 || c > nd.score {
-				*nd = node{c, int32(ci), int32(id+1)}
+				*nd = node{c, int32(ci), int32(id + 1)}
 			}
 			if cj == ci+1 {
 				single = true
@@ -514,14 +514,14 @@ func (t *tokenizer) unigram(ctx context.Context, out []token, word []nchar) ([]t
 		if !single {
 			c := base + t.unkCost
 			if nd := &best[ci+1]; nd.id == 0 || c > nd.score {
-				*nd = node{c, int32(ci), int32(t.unk+1)}
+				*nd = node{c, int32(ci), int32(t.unk + 1)}
 			}
 		}
 	}
 	start := len(out)
 	for cj := n; cj > 0; {
 		nd := best[cj]
-		id := int(nd.id-1)
+		id := int(nd.id - 1)
 		if id == t.unk && len(out) > start && out[len(out)-1].id == id {
 			out[len(out)-1].start = int(word[nd.from].s)
 		} else {

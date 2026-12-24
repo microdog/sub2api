@@ -61,8 +61,8 @@ type echoStream struct {
 }
 
 func (s *echoStream) Send(response *pluginv1.ContentProcessResponse) error {
-	s.prepared.Write(response.GetPreparedBodyChunk())
-	s.restored.Write(response.GetResponseChunk())
+	_, _ = s.prepared.Write(response.GetPreparedBodyChunk())
+	_, _ = s.restored.Write(response.GetResponseChunk())
 	if d := response.GetDecision(); d != nil {
 		s.decision = d
 		if d.Allowed {
@@ -115,7 +115,9 @@ func processText(t *testing.T, server *Server, text string) *echoStream {
 	require.NotNil(t, stream.decision)
 	if !stream.decision.Allowed {
 		require.Zero(t, stream.prepared.Len())
-		require.Empty(t, server.host.(*memoryHost).values)
+		host, ok := server.host.(*memoryHost)
+		require.True(t, ok)
+		require.Empty(t, host.values)
 	} else {
 		var output struct {
 			Choices []struct{ Message struct{ Content string } }

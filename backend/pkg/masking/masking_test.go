@@ -12,6 +12,15 @@ import (
 	"testing"
 )
 
+func testJSONValue[T any](t *testing.T, value any) T {
+	t.Helper()
+	typed, ok := value.(T)
+	if !ok {
+		t.Fatalf("expected %T, got %T", typed, value)
+	}
+	return typed
+}
+
 func engineFor(t *testing.T, key byte, mappings map[string]string) *Engine {
 	t.Helper()
 	e, err := NewEngine(bytes.Repeat([]byte{key}, 32), mappings)
@@ -152,16 +161,23 @@ func TestProtocolStructureAndReplay(t *testing.T) {
 	if err := json.Unmarshal(r.Body, &masked); err != nil {
 		t.Fatal(err)
 	}
-	tool := masked["tools"].([]any)[0].(map[string]any)
-	contact := tool["input_schema"].(map[string]any)["properties"].(map[string]any)["contact"].(map[string]any)
-	blocks := masked["messages"].([]any)[0].(map[string]any)["content"].([]any)
-	call := blocks[0].(map[string]any)
-	thought := blocks[1].(map[string]any)
-	result := blocks[2].(map[string]any)
-	if masked["model"] != secret || tool["name"] != secret || call["id"] != secret || call["name"] != secret || thought["thinking"] != secret || thought["signature"] != "vendor-signature" || contact["enum"].([]any)[0] != secret || result["tool_use_id"] != secret {
+	tools := testJSONValue[[]any](t, masked["tools"])
+	tool := testJSONValue[map[string]any](t, tools[0])
+	schema := testJSONValue[map[string]any](t, tool["input_schema"])
+	properties := testJSONValue[map[string]any](t, schema["properties"])
+	contact := testJSONValue[map[string]any](t, properties["contact"])
+	enum := testJSONValue[[]any](t, contact["enum"])
+	messages := testJSONValue[[]any](t, masked["messages"])
+	message := testJSONValue[map[string]any](t, messages[0])
+	blocks := testJSONValue[[]any](t, message["content"])
+	call := testJSONValue[map[string]any](t, blocks[0])
+	thought := testJSONValue[map[string]any](t, blocks[1])
+	result := testJSONValue[map[string]any](t, blocks[2])
+	resultContent := testJSONValue[map[string]any](t, result["content"])
+	if masked["model"] != secret || tool["name"] != secret || call["id"] != secret || call["name"] != secret || thought["thinking"] != secret || thought["signature"] != "vendor-signature" || enum[0] != secret || result["tool_use_id"] != secret {
 		t.Fatal("protocol structure changed")
 	}
-	if masked["system"] == "Ask "+secret || tool["description"] == "Tool "+secret || contact["description"] == secret || strings.Contains(fmt.Sprint(call["input"]), secret) || strings.Contains(fmt.Sprint(call["input"]), "not-a-format") || result["content"].(map[string]any)["arbitrary"] == secret {
+	if masked["system"] == "Ask "+secret || tool["description"] == "Tool "+secret || contact["description"] == secret || strings.Contains(fmt.Sprint(call["input"]), secret) || strings.Contains(fmt.Sprint(call["input"]), "not-a-format") || resultContent["arbitrary"] == secret {
 		t.Fatal("eligible nested content not masked")
 	}
 	key := placeholderFor(t, e, secret)
@@ -520,8 +536,10 @@ func TestInputLimitsAndWriterErrors(t *testing.T) {
 	if _, err := io.WriteString(w, `{"text":"x"}`); err != nil {
 		t.Fatal(err)
 	}
-	if !errors.Is(w.Finish(), oops) || !errors.Is(w.Finish(), oops) {
-		t.Fatal("destination error not propagated")
+	for range 2 {
+		if !errors.Is(w.Finish(), oops) {
+			t.Fatal("destination error not propagated")
+		}
 	}
 	key := placeholderFor(t, e, "some word")
 	fresh := engineFor(t, 1, nil)

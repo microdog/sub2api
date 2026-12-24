@@ -45,13 +45,17 @@ func openBackend(ctx context.Context, m *modelConfig, names []string) (backend, 
 	return remote.New(endpoint, token, roots)
 }
 
-func deploymentValue(name string) (string, error) {
+func deploymentValue(name string) (_ string, err error) {
 	file, err := os.Open(filepath.Join(remoteRoot, name))
 	const maxValue = 4096 + 2 // permit a CRLF after a full-length token
 	if err != nil {
 		return "", err
 	}
-	defer file.Close()
+	defer func() {
+		if closeErr := file.Close(); closeErr != nil {
+			err = errors.Join(err, closeErr)
+		}
+	}()
 	data, err := io.ReadAll(io.LimitReader(file, maxValue+1))
 	if err != nil || len(data) > maxValue {
 		return "", errors.New("invalid inference service configuration")

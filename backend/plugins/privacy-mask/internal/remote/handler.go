@@ -5,6 +5,8 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/json"
+	"errors"
+	"log/slog"
 	"net/http"
 	"sync/atomic"
 	"time"
@@ -123,10 +125,24 @@ func (h *Handler) detect(w http.ResponseWriter, r *http.Request) {
 	// Bound body reception as well as inference, including when embedded in
 	// an http.Server with different global timeout settings.
 	controller := http.NewResponseController(w)
-	_ = controller.SetReadDeadline(time.Now().Add(requestTimeout))
-	_ = controller.SetWriteDeadline(time.Now().Add(requestTimeout + 5*time.Second))
-	defer controller.SetReadDeadline(time.Time{})
-	defer controller.SetWriteDeadline(time.Time{})
+	if err := controller.SetReadDeadline(time.Now().Add(requestTimeout)); err != nil && !errors.Is(err, http.ErrNotSupported) {
+		writeFailure(w, http.StatusServiceUnavailable)
+		return
+	}
+	defer func() {
+		if err := controller.SetReadDeadline(time.Time{}); err != nil && !errors.Is(err, http.ErrNotSupported) {
+			slog.Warn("reset privacy inference read deadline", "error", err)
+		}
+	}()
+	if err := controller.SetWriteDeadline(time.Now().Add(requestTimeout + 5*time.Second)); err != nil && !errors.Is(err, http.ErrNotSupported) {
+		writeFailure(w, http.StatusServiceUnavailable)
+		return
+	}
+	defer func() {
+		if err := controller.SetWriteDeadline(time.Time{}); err != nil && !errors.Is(err, http.ErrNotSupported) {
+			slog.Warn("reset privacy inference write deadline", "error", err)
+		}
+	}()
 	var req inference.Request
 	if decodeJSON(r.Body, maxRequestBytes, &req) != nil || inference.ValidateRequest(req) != nil {
 		writeFailure(w, http.StatusBadRequest)
