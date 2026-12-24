@@ -162,7 +162,7 @@ func TestContentPluginRealProcessIntegration(t *testing.T) {
 	} else {
 		require.Contains(t, preview.Text, "Jane Doe")
 	}
-	require.Contains(t, preview.Text, "__S2API_MASK_")
+	require.Regexp(t, `__D\.[A-Za-z0-9_-]{16}__`, preview.Text)
 	require.NotEmpty(t, preview.Hits)
 	require.Empty(t, store.values)
 	require.Equal(t, before, installation.ConfigEncrypted)
@@ -176,7 +176,7 @@ func TestContentPluginRealProcessIntegration(t *testing.T) {
 		require.NoError(t, err)
 		defer probe.Close()
 		require.NotContains(t, string(prepared), "Jane Doe")
-		require.Contains(t, string(prepared), "__S2API_MASK_")
+		require.Regexp(t, `__D\.[A-Za-z0-9_-]{16}__`, string(prepared))
 		require.NoError(t, probe.StartResponse(200, http.Header{"Content-Type": {"application/json"}}))
 		var echo bytes.Buffer
 		require.NoError(t, probe.WriteResponse(prepared, &echo))

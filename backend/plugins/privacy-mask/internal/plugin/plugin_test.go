@@ -173,7 +173,10 @@ func TestMappingStoreEncryptsScopesAndRejectsFailures(t *testing.T) {
 	host.mu.Lock()
 	host.fail = true
 	host.mu.Unlock()
-	if err := store.persist(map[string]string{placeholder: "another-secret-value"}); err == nil {
+	// placeholder was resolved above, so re-persisting it is intentionally
+	// skipped to preserve its retention period; use a fresh mapping here.
+	fresh := "__D.0123456789abcdef__"
+	if err := store.persist(map[string]string{fresh: "another-secret-value"}); err == nil {
 		t.Fatal("storage failure was ignored")
 	}
 	if _, err := store.resolve(placeholder); err == nil {
@@ -244,7 +247,7 @@ func TestProcessMasksPersistsBeforeAllowedAndRestoresResponse(t *testing.T) {
 	if bytes.Contains(prepared.Body, []byte("customer@example.com")) {
 		t.Fatal("request was not masked")
 	}
-	if !bytes.Contains(prepared.Body, []byte("Keep tokens exactly.")) || !bytes.Contains(prepared.Body, []byte("__TEAM_MASK-PII_")) {
+	if !bytes.Contains(prepared.Body, []byte("Keep tokens exactly.")) || !bytes.Contains(prepared.Body, []byte("__TEAM_MASK-PII.")) {
 		t.Fatalf("configured note or placeholder tag missing: %s", prepared.Body)
 	}
 	responseBody := []byte(`{"choices":[{"message":{"content":"Use ` + placeholder + ` only here"}}]}`)
@@ -289,7 +292,7 @@ func TestProcessMasksPersistsBeforeAllowedAndRestoresResponse(t *testing.T) {
 			if bytes.Contains(chunk, []byte("placeholder_instructions")) {
 				t.Fatal("the default wrapper was added to a custom note")
 			}
-			if !bytes.Contains(chunk, []byte("Keep tokens exactly.")) || !bytes.Contains(chunk, []byte("__TEAM_MASK-PII_")) {
+			if !bytes.Contains(chunk, []byte("Keep tokens exactly.")) || !bytes.Contains(chunk, []byte("__TEAM_MASK-PII.")) {
 				t.Fatalf("plugin did not apply configured placeholder settings: %s", chunk)
 			}
 		}

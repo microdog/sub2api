@@ -1,5 +1,6 @@
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { ref } from 'vue'
 
 import PluginsView from '../PluginsView.vue'
 import BaseDialog from '@/components/common/BaseDialog.vue'
@@ -76,9 +77,11 @@ vi.mock('@/composables/useStepUp', async (importOriginal) => {
   }
 })
 
+const locale = ref('en')
+
 vi.mock('vue-i18n', async (importOriginal) => ({
   ...(await importOriginal<typeof import('vue-i18n')>()),
-  useI18n: () => ({ t: (key: string) => key }),
+  useI18n: () => ({ t: (key: string) => key, locale }),
 }))
 
 const plugin = {
@@ -634,7 +637,7 @@ const previewResult = { text: '<masked>', blocked: false, hits: [{ kind: 'email'
 const externalDraft = { inference: { mode: 'external' } }
 const requestPorts: MessageChannel[] = []
 
-function previewMessagePort() {
+function bridgeMessagePort() {
   const channel = new MessageChannel()
   requestPorts.push(channel)
   return {
@@ -672,6 +675,7 @@ function deferredPreview() {
 describe('plugin UI bridge', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    locale.value = 'en'
     stepUpRun.mockImplementation((action: () => Promise<unknown>) => action())
     getPluginConfig.mockResolvedValue({})
     savePluginConfig.mockResolvedValue({ enabled: true })
@@ -779,7 +783,8 @@ describe('plugin UI bridge', () => {
     })
   })
 
-  it('advertises preview through config.load without changing the config payload', async () => {
+  it('advertises the initial Chinese locale and preview alongside the config payload', async () => {
+    locale.value = 'zh'
     const { frame } = await openContentPlugin()
     const post = vi.spyOn(frame, 'postMessage')
     sendBridgeMessage(frame, { type: 'config.load' })
@@ -787,13 +792,132 @@ describe('plugin UI bridge', () => {
 
     expect(post).toHaveBeenCalledWith({
       source: 'sub2api-plugin-host', bridge_token: 'bridge', request_id: 'request',
-      type: 'config.load.result', ok: true, config: {}, content_preview: true,
+      type: 'config.load.result', ok: true, config: {}, content_preview: true, locale: 'zh',
     }, '*')
+  })
+
+  it.each([true, false])('uses the latest locale on a document-owned channel (config loaded: %s)', async (loaded) => {
+    const config = { enabled: true }
+    let settleConfig!: () => void
+    getPluginConfig.mockReturnValueOnce(new Promise((resolve, reject) => {
+      settleConfig = () => loaded ? resolve(config) : reject(new Error('config unavailable'))
+    }))
+    const { wrapper, iframe, frame } = await openContentPlugin()
+    const url = iframe.attributes('src')
+    const postWindow = vi.spyOn(frame, 'postMessage')
+    const { port, post } = bridgeMessagePort()
+    sendBridgeMessage(frame, { type: 'config.load' }, { ports: [port] })
+    expect(getPluginConfig).toHaveBeenCalledWith(9)
+
+    locale.value = 'zh'
+    await flushPromises()
+    expect(post).not.toHaveBeenCalled()
+    settleConfig()
+    await flushPromises()
+    expect(post).toHaveBeenNthCalledWith(1, {
+      source: 'sub2api-plugin-host', bridge_token: 'bridge', request_id: 'request',
+      type: 'config.load.result', locale: 'zh',
+      ...(loaded ? { ok: true, config, content_preview: true } : { ok: false, error: 'config unavailable' }),
+    })
+
+    locale.value = 'en'
+    await flushPromises()
+    expect(post).toHaveBeenNthCalledWith(2, {
+      source: 'sub2api-plugin-host', bridge_token: 'bridge', type: 'ui.locale', locale: 'en',
+    })
+    expect(postWindow).not.toHaveBeenCalled()
+    expect(wrapper.get('iframe').element).toBe(iframe.element)
+    expect(iframe.attributes('src')).toBe(url)
+    expect(createUISession).toHaveBeenCalledTimes(1)
+    expect(getPluginConfig).toHaveBeenCalledTimes(1)
+  })
+
+  it.each(['navigate', 'close', 'replace'])('stops notifying the locale channel after %s', async (reason) => {
+    const { wrapper, buttons, iframe, frame } = await openContentPlugin()
+    const postWindow = vi.spyOn(frame, 'postMessage')
+    const { port, post, close } = bridgeMessagePort()
+    sendBridgeMessage(frame, { type: 'config.load' }, { ports: [port] })
+    await flushPromises()
+    expect(post).toHaveBeenCalledTimes(1)
+
+    if (reason === 'navigate') {
+      await iframe.trigger('load')
+    } else {
+      wrapper.getComponent(BaseDialog).vm.$emit('close')
+      if (reason === 'replace') await buttons[1].trigger('click')
+      await flushPromises()
+      const stale = bridgeMessagePort()
+      sendBridgeMessage(frame, { type: 'config.load' }, { ports: [stale.port] })
+      expect(getPluginConfig).toHaveBeenCalledTimes(1)
+    }
+
+    locale.value = 'zh'
+    await flushPromises()
+    expect(close).toHaveBeenCalledTimes(1)
+    expect(post).toHaveBeenCalledTimes(1)
+    expect(postWindow).not.toHaveBeenCalled()
+  })
+
+  it.each([true, false])('ignores locale and config replies after the frame detaches (loaded: %s)', async (loaded) => {
+    let resolveConfig!: (config: Record<string, unknown>) => void
+    getPluginConfig.mockReturnValueOnce(new Promise<Record<string, unknown>>((resolve) => { resolveConfig = resolve }))
+    const { iframe, frame } = await openContentPlugin()
+    const postWindow = vi.spyOn(frame, 'postMessage')
+    const { port, post } = bridgeMessagePort()
+    sendBridgeMessage(frame, { type: 'config.load' }, { ports: [port] })
+    if (loaded) {
+      resolveConfig({ enabled: true })
+      await flushPromises()
+    }
+    post.mockClear()
+
+    iframe.element.remove()
+    locale.value = 'zh'
+    resolveConfig({ enabled: true })
+    const rejected = bridgeMessagePort()
+    sendBridgeMessage(frame, { type: 'config.load', request_id: 'detached' }, { ports: [rejected.port] })
+    await flushPromises()
+
+    expect(post).not.toHaveBeenCalled()
+    expect(rejected.post).not.toHaveBeenCalled()
+    expect(postWindow).not.toHaveBeenCalled()
+    expect(getPluginConfig).toHaveBeenCalledTimes(1)
+  })
+
+  it('falls back to English and never broadcasts locale to a legacy frame', async () => {
+    locale.value = 'unknown'
+    const { frame } = await openContentPlugin()
+    const post = vi.spyOn(frame, 'postMessage')
+    sendBridgeMessage(frame, { type: 'config.load' })
+    await flushPromises()
+    expect(post).toHaveBeenCalledWith(expect.objectContaining({ locale: 'en' }), '*')
+    post.mockClear()
+    locale.value = 'zh'
+    await flushPromises()
+    expect(post).not.toHaveBeenCalled()
+  })
+
+  it.each(['navigate', 'close'])('discards a pending locale subscription after %s', async (reason) => {
+    let resolveConfig!: (config: Record<string, unknown>) => void
+    getPluginConfig.mockReturnValueOnce(new Promise<Record<string, unknown>>((resolve) => { resolveConfig = resolve }))
+    const { wrapper, iframe, frame } = await openContentPlugin()
+    const postWindow = vi.spyOn(frame, 'postMessage')
+    const { port, post, close } = bridgeMessagePort()
+    sendBridgeMessage(frame, { type: 'config.load' }, { ports: [port] })
+    if (reason === 'navigate') await iframe.trigger('load')
+    else wrapper.getComponent(BaseDialog).vm.$emit('close')
+
+    resolveConfig({ enabled: true })
+    locale.value = 'zh'
+    await flushPromises()
+    expect(post).not.toHaveBeenCalled()
+    expect(postWindow).not.toHaveBeenCalled()
+    expect(close).toHaveBeenCalledTimes(1)
   })
 
   it('waits for localized parent consent and delivers the result only to the requesting document', async () => {
     const { wrapper, frame } = await openContentPlugin()
-    const { port, recipient, close } = previewMessagePort()
+    const { port, recipient, close } = bridgeMessagePort()
     const postWindow = vi.spyOn(frame, 'postMessage')
     const reply = new Promise<unknown>(resolve => {
       recipient.onmessage = (event) => resolve(event.data)
@@ -825,7 +949,7 @@ describe('plugin UI bridge', () => {
 
   it('rejects cancellation before step-up or API use despite iframe authorization fields', async () => {
     const { wrapper, frame } = await openContentPlugin()
-    const { port, post } = previewMessagePort()
+    const { port, post } = bridgeMessagePort()
     requestPreview(frame, port, { config: { Inference: { Mode: 'external' } }, allow_external: true })
     await flushPromises()
     wrapper.getComponent(ConfirmDialog).vm.$emit('cancel')
@@ -840,7 +964,7 @@ describe('plugin UI bridge', () => {
   it('does not use iframe authority or reveal server errors for a local preview', async () => {
     previewPlugin.mockRejectedValueOnce(new Error('server echoed the private sample'))
     const { wrapper, frame } = await openContentPlugin()
-    const { port, post } = previewMessagePort()
+    const { port, post } = bridgeMessagePort()
     requestPreview(frame, port, { allow_external: true, plugin_id: 10 })
     await flushPromises()
 
@@ -857,7 +981,7 @@ describe('plugin UI bridge', () => {
   it('returns a static cancellation when step-up is dismissed', async () => {
     stepUpRun.mockRejectedValueOnce(new StepUpCancelledError())
     const { frame } = await openContentPlugin()
-    const { port, post } = previewMessagePort()
+    const { port, post } = bridgeMessagePort()
     requestPreview(frame, port)
     await flushPromises()
 
@@ -873,7 +997,7 @@ describe('plugin UI bridge', () => {
     { config: { words: ['é'.repeat(131_072)] } },
   ])('rejects an invalid or oversized preview input before using the API (%#)', async (data) => {
     const { frame } = await openContentPlugin()
-    const { port, post } = previewMessagePort()
+    const { port, post } = bridgeMessagePort()
     requestPreview(frame, port, data)
     await flushPromises()
 
@@ -885,7 +1009,7 @@ describe('plugin UI bridge', () => {
 
   it('ignores unknown authors and requests without a dedicated response port', async () => {
     const { wrapper, frame } = await openContentPlugin()
-    const { port, post } = previewMessagePort()
+    const { port, post } = bridgeMessagePort()
     const data = { type: 'content.preview', config: externalDraft, text: 'sample' }
     sendBridgeMessage(frame, data, { source: window, ports: [port] })
     sendBridgeMessage(frame, data, { origin: window.location.origin, ports: [port] })
@@ -905,9 +1029,9 @@ describe('plugin UI bridge', () => {
     const first = deferredPreview()
     const second = deferredPreview()
     previewPlugin.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
-    const original = previewMessagePort()
-    const duplicate = previewMessagePort()
-    const current = previewMessagePort()
+    const original = bridgeMessagePort()
+    const duplicate = bridgeMessagePort()
+    const current = bridgeMessagePort()
     requestPreview(frame, original.port, { text: 'original' })
     requestPreview(frame, duplicate.port, { text: 'duplicate' })
     expect(previewPlugin).toHaveBeenCalledTimes(1)
@@ -945,7 +1069,7 @@ describe('plugin UI bridge', () => {
 
   it('dismisses outstanding consent on navigation', async () => {
     const { wrapper, iframe, frame } = await openContentPlugin()
-    const { port, post, close } = previewMessagePort()
+    const { port, post, close } = bridgeMessagePort()
     requestPreview(frame, port, { config: externalDraft })
     await flushPromises()
     expect(wrapper.getComponent(ConfirmDialog).props('show')).toBe(true)
@@ -965,7 +1089,7 @@ describe('plugin UI bridge', () => {
       resumeStepUp = () => { void Promise.resolve().then(action).then(resolve, reject) }
     }))
     const { wrapper, frame } = await openContentPlugin()
-    const { port, post, close } = previewMessagePort()
+    const { port, post, close } = bridgeMessagePort()
     requestPreview(frame, port, { config: externalDraft })
     await flushPromises()
     wrapper.getComponent(ConfirmDialog).vm.$emit('confirm')

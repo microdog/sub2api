@@ -38,7 +38,8 @@ func packageFixture(t *testing.T, native bool) (options, ed25519.PublicKey) {
 		t.Fatal(err)
 	}
 	for name, body := range map[string]string{
-		"index.html": "<script src=\"build.js\"></script><script src=\"app.js\"></script>",
+		"index.html": "<script src=\"build.js\"></script><script src=\"i18n.js\"></script><script src=\"app.js\"></script>",
+		"i18n.js":    "'use strict'",
 		"app.js":     "'use strict'",
 		"style.css":  "main {}",
 		"build.js":   "throw new Error('source build.js must be replaced')",
@@ -194,7 +195,7 @@ func TestGeneratedArchiveInstallsThroughHostVerifier(t *testing.T) {
 			if installed.State != service.PluginStateDisabled || installed.SignatureStatus != service.PluginSignatureTrusted || !installed.Compatibility.Compatible {
 				t.Fatalf("host install state/verification mismatch: state=%s signature=%s compatible=%v", installed.State, installed.SignatureStatus, installed.Compatibility.Compatible)
 			}
-			for _, name := range []string{"manifest.json", "ui/build.js", "LICENSE", "COPYING", "LICENSE.magpie", "LICENSE.bip39"} {
+			for _, name := range []string{"manifest.json", "ui/build.js", "ui/i18n.js", "LICENSE", "COPYING", "LICENSE.magpie", "LICENSE.bip39"} {
 				t.Run("tampered "+name, func(t *testing.T) {
 					reader, err := zip.NewReader(bytes.NewReader(archive.Bytes()), int64(archive.Len()))
 					if err != nil {

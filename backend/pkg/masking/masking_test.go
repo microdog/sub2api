@@ -12,6 +12,8 @@ import (
 	"testing"
 )
 
+const marker = "__" + DefaultPlaceholderTag + "."
+
 func testJSONValue[T any](t *testing.T, value any) T {
 	t.Helper()
 	typed, ok := value.(T)
@@ -249,6 +251,7 @@ func TestInterleavedToolDeltasAndSnapshots(t *testing.T) {
 	e := engineFor(t, 1, nil)
 	a, b := "quoted \"value\"\n雪", "backslash \\ value"
 	ka, kb := placeholderFor(t, e, a), placeholderFor(t, e, b)
+	splitA, splitB := len(ka)/2, 2*len(kb)/3
 	call := func(index int, id, name, arg string) string {
 		f := map[string]any{"arguments": arg}
 		tc := map[string]any{"index": index, "function": f}
@@ -263,7 +266,7 @@ func TestInterleavedToolDeltasAndSnapshots(t *testing.T) {
 	dst.Header().Set("Content-Type", "text/event-stream")
 	w := e.NewResponseWriter(dst)
 	w.WriteHeader(http.StatusAccepted)
-	first := call(0, ka, ka, `{"v":"`+ka[:35])
+	first := call(0, ka, ka, `{"v":"`+ka[:splitA])
 	if _, err := io.WriteString(w, first); err != nil {
 		t.Fatal(err)
 	}
@@ -277,7 +280,7 @@ func TestInterleavedToolDeltasAndSnapshots(t *testing.T) {
 		t.Fatal("keepalive did not pass the pending tool fragment")
 	}
 	snapshot := streamEvent(map[string]any{"type": "response.function_call_arguments.done", "arguments": `{"v":"` + kb + `"}`})
-	for _, part := range []string{call(1, "b", "test", `{"v":"`+kb[:43]), call(0, "", "", ka[35:]+`"}`), call(1, "", "", kb[43:]+`"}`), snapshot} {
+	for _, part := range []string{call(1, "b", "test", `{"v":"`+kb[:splitB]), call(0, "", "", ka[splitA:]+`"}`), call(1, "", "", kb[splitB:]+`"}`), snapshot} {
 		if _, err := io.WriteString(w, part); err != nil {
 			t.Fatal(err)
 		}
@@ -411,11 +414,12 @@ func TestNestedArgumentDeltasMatchSnapshotsAtEverySplit(t *testing.T) {
 func TestLegacyCompletionTextRestoresByChoiceIndex(t *testing.T) {
 	e := engineFor(t, 1, nil)
 	keys := [2]string{placeholderFor(t, e, "first answer"), placeholderFor(t, e, "second answer")}
+	splitA, splitB := len(keys[0])/2, 2*len(keys[1])/3
 	chunk := func(index int, text string) map[string]any { return map[string]any{"index": index, "text": text} }
 	event := func(choices ...map[string]any) string {
 		return streamEvent(map[string]any{"object": "text_completion", "choices": choices})
 	}
-	out, w := reply(t, e, "text/event-stream", event(chunk(0, keys[0][:39]), chunk(1, keys[1][:41]))+event(chunk(1, keys[1][41:]), chunk(0, keys[0][39:])))
+	out, w := reply(t, e, "text/event-stream", event(chunk(0, keys[0][:splitA]), chunk(1, keys[1][:splitB]))+event(chunk(1, keys[1][splitB:]), chunk(0, keys[0][splitA:])))
 	var text [2]string
 	for _, line := range strings.Split(out.Body.String(), "\r\n") {
 		body, ok := strings.CutPrefix(line, "data: ")

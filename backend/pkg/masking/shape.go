@@ -47,12 +47,13 @@ var keyForms = [128][]keyForm{
 	's': {
 		{prefix: "sk-ant-api03-", min: 20, urlSafe: true, antPadding: true},
 		{prefix: "sk-ant-admin01-", min: 20, urlSafe: true, antPadding: true},
+		{prefix: "sk-ant-oat01-", min: 20, urlSafe: true, antPadding: true},
 		{prefix: "sk-proj-", min: 20, urlSafe: true},
 		{prefix: "sk-svcacct-", min: 20, urlSafe: true},
 		{prefix: "sk-admin-", min: 20, urlSafe: true},
 		{prefix: "sk-or-v1-", fixed: 64, hex: true},
 		{prefix: "sk_live_", min: 20},
-		{prefix: "sk-", min: 20},
+		{prefix: "sk-", min: 20, urlSafe: true},
 	},
 	'x': {{prefix: "xai-", min: 40}},
 }
@@ -111,6 +112,9 @@ func originalKeyForm(value string) (keyForm, bool) {
 		if !strings.HasPrefix(value, f.prefix) {
 			continue
 		}
+		if f.prefix == "sk-" && (strings.HasPrefix(value, "sk-ant-") || strings.HasPrefix(value, "sk-or-")) {
+			return keyForm{}, false
+		}
 		body := value[len(f.prefix):]
 		if !f.validLength(len(body)) {
 			return keyForm{}, false
@@ -123,6 +127,39 @@ func originalKeyForm(value string) (keyForm, bool) {
 		return f, true
 	}
 	return keyForm{}, false
+}
+
+// keyFormRange keeps policy checks and inference concealment on the entire
+// detection while identifying the one credential that can retain its form.
+func keyFormRange(text, kind string) (start, end int, ok bool) {
+	if kind != "api_key" && kind != "named_secret" {
+		return 0, 0, false
+	}
+	if _, ok := originalKeyForm(text); ok {
+		return 0, len(text), true
+	}
+	if kind != "named_secret" {
+		return 0, 0, false
+	}
+	start, end = 0, len(text)
+	for start < end && (text[start] == ' ' || text[start] == '\t') {
+		start++
+	}
+	if end-start <= len("Bearer") || !strings.EqualFold(text[start:start+len("Bearer")], "Bearer") {
+		return 0, 0, false
+	}
+	start += len("Bearer")
+	if text[start] != ' ' && text[start] != '\t' {
+		return 0, 0, false
+	}
+	for start < end && (text[start] == ' ' || text[start] == '\t') {
+		start++
+	}
+	for end > start && strings.ContainsRune(" \t.,:!?)]}>`", rune(text[end-1])) {
+		end--
+	}
+	_, ok = originalKeyForm(text[start:end])
+	return start, end, ok
 }
 
 func (e *Engine) keyAlias(value string) string {

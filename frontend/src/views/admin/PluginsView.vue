@@ -461,7 +461,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import {
   adminAPI,
@@ -499,7 +499,7 @@ interface PluginBridgeMessage {
   message?: unknown;
 }
 
-const { t } = useI18n();
+const { t, locale } = useI18n();
 const appStore = useAppStore();
 const pluginStepUp = useStepUp();
 const plugins = ref<PluginInstallation[]>([]);
@@ -556,6 +556,19 @@ const utf8 = new TextEncoder();
 const pendingBridgeRequests = new Map<string, PendingBridgeRequest>();
 const previewConsent = shallowRef<PreviewConsent | null>(null);
 let uiSessionVersion = 0;
+let localePort: MessagePort | undefined;
+const bridgeLocale = computed(() => locale.value === "zh" ? "zh" : "en");
+
+watch(bridgeLocale, (locale) => {
+  const session = uiSession.value;
+  if (!localePort || !session || !pluginFrame.value?.isConnected) return;
+  localePort.postMessage({
+    source: "sub2api-plugin-host",
+    bridge_token: session.bridge_token,
+    type: "ui.locale",
+    locale,
+  });
+});
 
 function errorMessage(error: unknown): string {
   if (typeof error === "object" && error !== null && "message" in error) {
@@ -814,7 +827,7 @@ async function openConfiguration(plugin: PluginInstallation): Promise<void> {
   configPlugin.value = plugin;
   uiSession.value = null;
   pluginFrameLoaded.value = false;
-  clearPendingBridgeRequests();
+  resetPluginBridge();
   uiLoading.value = true;
   uiError.value = "";
   iframeHeight.value = 640;
@@ -831,7 +844,7 @@ async function openConfiguration(plugin: PluginInstallation): Promise<void> {
 
 function closeConfiguration(): void {
   uiSessionVersion++;
-  clearPendingBridgeRequests();
+  resetPluginBridge();
   pluginFrameLoaded.value = false;
   configPlugin.value = null;
   uiSession.value = null;
@@ -839,12 +852,14 @@ function closeConfiguration(): void {
   uiError.value = "";
 }
 
-function clearPendingBridgeRequests(): void {
+function resetPluginBridge(): void {
   for (const request of pendingBridgeRequests.values()) request.finish();
+  localePort?.close();
+  localePort = undefined;
 }
 
 function handlePluginFrameLoad(): void {
-  if (pluginFrameLoaded.value) clearPendingBridgeRequests();
+  if (pluginFrameLoaded.value) resetPluginBridge();
   pluginFrameLoaded.value = true;
   uiLoading.value = false;
 }
@@ -854,15 +869,16 @@ function registerBridgeRequest(
   type: string,
   session: PluginUISession,
   frame: Window,
-  preview?: { port: MessagePort; controller: AbortController },
+  channel?: { port: MessagePort; controller?: AbortController },
 ): PendingBridgeRequest {
-  const timeoutMs = preview ? 110_000 : 30_000;
+  const timeoutMs = channel?.controller ? 110_000 : 30_000;
   const deadline = performance.now() + timeoutMs;
   const request: PendingBridgeRequest = {
     isActive: () =>
       pendingBridgeRequests.get(id) === request &&
       uiSession.value === session &&
-      pluginFrame.value?.contentWindow === frame &&
+      pluginFrame.value?.isConnected === true &&
+      pluginFrame.value.contentWindow === frame &&
       performance.now() < deadline,
     finish(payload) {
       if (pendingBridgeRequests.get(id) !== request) return;
@@ -873,22 +889,29 @@ function registerBridgeRequest(
             type: `${type}.result`,
             request_id: id,
             ...payload,
+            ...(type === "config.load" && { locale: bridgeLocale.value }),
           }
         : null;
       pendingBridgeRequests.delete(id);
       window.clearTimeout(timeout);
       if (previewConsent.value?.request === request) previewConsent.value.cancel();
-      if (preview) {
-        // The response port belongs to the requesting document. A WindowProxy
-        // can already refer to a new document before its iframe load event fires.
+      if (channel) {
+        // The port belongs to the requesting document. A WindowProxy can refer
+        // to a new document before the iframe load event fires.
         try {
-          if (reply) preview.port.postMessage(reply);
-          else preview.controller.abort();
+          if (reply) {
+            channel.port.postMessage(reply);
+            if (type === "config.load") {
+              localePort?.close();
+              localePort = channel.port;
+            }
+          } else {
+            channel.controller?.abort();
+          }
         } finally {
-          preview.port.close();
+          if (localePort !== channel.port) channel.port.close();
         }
       } else if (reply) {
-        // Non-preview messages use the existing opaque-origin bridge transport.
         frame.postMessage(reply, "*");
       }
     },
@@ -1006,8 +1029,9 @@ function runConfigStepUp<T>(
 async function handleBridgeMessage(event: MessageEvent): Promise<void> {
   const session = uiSession.value;
   const plugin = configPlugin.value;
-  const frame = pluginFrame.value?.contentWindow;
-  if (!session || !plugin || !frame || event.source !== frame || event.origin !== "null")
+  const iframe = pluginFrame.value;
+  const frame = iframe?.contentWindow;
+  if (!session?.bridge_token || !plugin || !iframe?.isConnected || !frame || event.source !== frame || event.origin !== "null")
     return;
   const message = event.data as PluginBridgeMessage;
   if (
@@ -1035,8 +1059,13 @@ async function handleBridgeMessage(event: MessageEvent): Promise<void> {
     message.type === "config.load" || message.type === "config.save" ||
     message.type === "config.test" || message.type === "plugin.status"
   ) {
-    if (!requestID || pendingBridgeRequests.has(requestID)) return;
-    request = registerBridgeRequest(requestID, message.type, session, frame);
+    const ports = message.type === "config.load" ? event.ports : [];
+    if (!requestID || pendingBridgeRequests.has(requestID) || ports.length > 1) {
+      for (const port of ports) port.close();
+      return;
+    }
+    const [port] = ports;
+    request = registerBridgeRequest(requestID, message.type, session, frame, port && { port });
   }
 
   try {

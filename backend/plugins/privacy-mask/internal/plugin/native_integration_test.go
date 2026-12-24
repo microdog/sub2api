@@ -55,7 +55,7 @@ func TestNativeInferenceInternalAndServiceParity(t *testing.T) {
 				// Unicode coverage can differ between model families, not between modes.
 				if tc.name == "Jane Doe" || selected[0] == inference.Guard {
 					require.NotContains(t, a.prepared.String(), tc.name)
-					require.Contains(t, a.prepared.String(), "__S2API_MASK_")
+					require.Regexp(t, `__D\.[A-Za-z0-9_-]{16}__`, a.prepared.String())
 				}
 				require.NotContains(t, a.prepared.String(), "project-nightjar")
 				require.Equal(t, a.prepared.Bytes(), b.prepared.Bytes())

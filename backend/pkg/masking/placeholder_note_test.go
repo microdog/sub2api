@@ -69,18 +69,14 @@ func TestPlaceholderNoteRequiresAnActualReplacement(t *testing.T) {
 }
 
 func TestCustomPlaceholderTagRestoresLegacyAndStreams(t *testing.T) {
+	const legacyToken = legacyTokenFixture
 	key := bytes.Repeat([]byte{1}, 32)
-	legacy, err := NewEngine(key, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	legacyToken := placeholderFor(t, legacy, "old-secret")
-	current, err := NewEngineWithPlaceholderTag(key, legacy.Mappings(), "TEAM_MASK-PII")
+	current, err := NewEngineWithPlaceholderTag(key, map[string]string{legacyTokenFixture: legacyValueFixture}, "TEAM_MASK-PII")
 	if err != nil {
 		t.Fatal(err)
 	}
 	customToken := placeholderFor(t, current, "new-secret")
-	if !strings.HasPrefix(customToken, "__TEAM_MASK-PII_") {
+	if !strings.HasPrefix(customToken, "__TEAM_MASK-PII.") {
 		t.Fatalf("custom token has unexpected prefix: %s", customToken)
 	}
 	response := `{"text":"` + legacyToken + " and " + customToken + `"}`

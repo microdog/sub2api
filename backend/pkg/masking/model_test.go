@@ -219,7 +219,9 @@ func TestModelProtectsExistingPlaceholdersWithoutNesting(t *testing.T) {
 	})
 	result := requestFor(t, e, "text", input, Policy{})
 	var masked string
-	_ = json.Unmarshal(result.Body, &masked)
+	if err := json.Unmarshal(result.Body, &masked); err != nil {
+		t.Fatal(err)
+	}
 	if strings.Count(masked, marker) != 3 || !strings.Contains(masked, key) {
 		t.Fatal("crossing model span changed an existing placeholder")
 	}

@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-const shapeFixture = "sk-proj-0123456789aBcD-Fg_HijkLMNoPqrSTUVwxYz"
+const shapeFixture = "sk-proj-" + "0123456789aBcD-Fg_HijkLMNoPqrSTUVwxYz"
 const gitLabFixtureBody = "0123456789abcd-_EFgh"
 
 func aliasFor(t *testing.T, e *Engine, original string) string {
@@ -28,6 +28,9 @@ func aliasFor(t *testing.T, e *Engine, original string) string {
 func TestShapeKnownFormatsAndScope(t *testing.T) {
 	for _, tc := range []struct{ prefix, body string }{
 		{"sk-", "0123456789aBcDeFgHiJ"},
+		{"sk-", "0123456789aBcD-_FgHiJ"},
+		{"sk-admin-", "0123456789aBcD-_FgHiJ"},
+		{"sk-ant-oat01-", strings.Repeat("AbC9_-", 15) + "123AA"},
 		{"sk-proj-", strings.TrimPrefix(shapeFixture, "sk-proj-")},
 		{"sk-ant-api03-", strings.Repeat("AbC9_-", 15) + "123AA"},
 		{"ghp_", "0123456789abcdefghijklmnopqrstuvwxyz"},
@@ -70,9 +73,9 @@ func TestShapeFallbackAndNotes(t *testing.T) {
 	}{
 		{shapeFixture, policy, true, false},
 		{shapeFixture, Policy{Secrets: true}, false, true},
-		{"AKIAABCDEFGHIJKLMNOP", policy, false, true},
+		{"AKIA" + strings.Repeat("A", 16), policy, false, true},
 		{"glpat-short", policy, false, true},
-		{"sk-unknown-abcdefghijklmnopqrstuvwxyz", policy, false, true},
+		{"sk-ant-api99-" + strings.Repeat("A", 30), policy, false, true},
 		{"sk-proj-" + strings.Repeat("A", maxKeyAliasLen), policy, false, true},
 		{shapeFixture, Policy{Secrets: true, KeepKeyForm: true, Words: []string{"aBcD"}}, false, true},
 	} {
@@ -82,7 +85,7 @@ func TestShapeFallbackAndNotes(t *testing.T) {
 		}
 		result := requestFor(t, e, "chat", map[string]any{"messages": []any{map[string]string{"api_key": tc.original}}}, tc.policy)
 		for token, original := range e.Mappings() {
-			if original != tc.original || IsKeyAlias(token) != tc.wantShape || !tc.wantShape && !validPlaceholder(token) {
+			if original != tc.original || IsKeyAlias(token) != tc.wantShape || !tc.wantShape && !IsPlaceholder(token) {
 				t.Fatalf("unexpected mapping for %q", tc.original)
 			}
 		}
