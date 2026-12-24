@@ -47,6 +47,9 @@ func ValidateRequest(req Request) error {
 	if err := ValidateModels(req.Models); err != nil {
 		return err
 	}
+	if (req.Partition != "" && !ValidDigest(req.Partition)) || (req.Generation != "" && !ValidDigest(req.Generation)) {
+		return errRequest
+	}
 	if len(req.Texts) == 0 || len(req.Texts) > MaxTexts {
 		return errRequest
 	}

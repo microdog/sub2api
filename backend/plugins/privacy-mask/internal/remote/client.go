@@ -92,6 +92,36 @@ func New(endpoint, token string, roots *x509.CertPool) (*Client, error) {
 	}, nil
 }
 
+const (
+	generationHeader = "X-Privacy-Generation"
+	modelsHeader     = "X-Privacy-Models"
+)
+
+// Generation checks the selected models with the authenticated service even
+// on an all-cache-hit request. A deployment change must invalidate prior hits
+// before sending any text. A different replica can serve the subsequent POST.
+func (c *Client) Generation(ctx context.Context, models []string) (string, error) {
+	if c.closed.Load() || inference.ValidateModels(models) != nil {
+		return "", errUnavailable
+	}
+	r, err := http.NewRequestWithContext(ctx, http.MethodHead, c.endpoint, nil)
+	if err != nil {
+		return "", errUnavailable
+	}
+	r.Header.Set("Authorization", c.authorization)
+	r.Header.Set(modelsHeader, strings.Join(models, ","))
+	r.Header.Set("Cache-Control", "no-store")
+	reply, err := c.http.Do(r)
+	if err != nil {
+		return "", contextError(ctx)
+	}
+	g := reply.Header.Values(generationHeader)
+	if reply.Body.Close() != nil || reply.StatusCode != http.StatusOK || len(g) != 1 || !inference.ValidDigest(g[0]) {
+		return "", errUnavailable
+	}
+	return g[0], nil
+}
+
 func (c *Client) Scan(ctx context.Context, req inference.Request) (_ []inference.Result, err error) {
 	if err := inference.ValidateRequest(req); err != nil {
 		return nil, err
@@ -130,6 +160,11 @@ func (c *Client) Scan(ctx context.Context, req inference.Request) (_ []inference
 	}()
 	if reply.StatusCode != http.StatusOK || !jsonContentType(reply.Header.Get("Content-Type")) || reply.ContentLength > maxResponseBytes || reply.Header.Get("Content-Encoding") != "" {
 		return nil, errUnavailable
+	}
+	if req.Generation != "" {
+		if g := reply.Header.Values(generationHeader); len(g) != 1 || g[0] != req.Generation {
+			return nil, errUnavailable
+		}
 	}
 	var decoded response
 	if decodeJSON(reply.Body, maxResponseBytes, &decoded) != nil || inference.ValidateResults(req, decoded.Results) != nil {

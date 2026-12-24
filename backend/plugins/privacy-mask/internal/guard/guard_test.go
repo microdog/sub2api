@@ -33,7 +33,7 @@ func TestOverlapDecodesOneSpanWithoutThreshold(t *testing.T) {
 		}
 		return out, nil
 	})
-	spans, err := detectWindows(context.Background(), r, tokens)
+	spans, err := runGuardTokens(context.Background(), r, tokens)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +59,7 @@ func TestFullTerminalWindowIsNotRunTwice(t *testing.T) {
 		out[(len(ids)-2)*labelCount+1] = 8
 		return out, nil
 	})
-	spans, err := detectWindows(context.Background(), r, text)
+	spans, err := runGuardTokens(context.Background(), r, text)
 	if err != nil || len(spans) != 1 || spans[0].Start != window-1 || spans[0].End != window {
 		t.Fatalf("terminal span %+v, error %v", spans, err)
 	}
@@ -77,7 +77,7 @@ func TestSpanLimitFailsClosed(t *testing.T) {
 		}
 		return out, nil
 	})
-	if spans, err := detectWindows(context.Background(), r, tokens); spans != nil || err == nil {
+	if spans, err := runGuardTokens(context.Background(), r, tokens); spans != nil || err == nil {
 		t.Fatalf("got %d spans and error %v, want no partial result and an error", len(spans), err)
 	}
 }
@@ -104,7 +104,7 @@ func TestInvalidWindowDiscardsEarlierSpans(t *testing.T) {
 				}
 				return out, nil
 			})
-			if spans, err := detectWindows(context.Background(), r, tokens); spans != nil || err == nil {
+			if spans, err := runGuardTokens(context.Background(), r, tokens); spans != nil || err == nil {
 				t.Fatalf("got spans %+v and error %v, want no partial result and an error", spans, err)
 			}
 		})

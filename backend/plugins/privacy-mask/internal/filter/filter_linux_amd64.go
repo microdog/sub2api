@@ -14,11 +14,12 @@ import (
 	"unicode/utf8"
 	"unsafe"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/detectioncache"
 	"github.com/Wei-Shaw/sub2api/plugins/privacy-mask/internal/inference"
 	"github.com/ebitengine/purego"
 )
 
-const abiVersion = 1
+const abiVersion = 2
 
 // Open loads the pinned native runtime from root/filter, with no helper
 // process or implicit device fallback. Native backend libraries are loaded
@@ -81,6 +82,12 @@ func Open(root, device string, threads int) (inference.Model, error) {
 		m.closeNative()
 		return nil, errors.New("privacy-filter selected an unverified physical device")
 	}
+	m.labels = int(m.labelCount(ctx))
+	if m.labels <= 0 || m.labels > 1024 {
+		m.closeNative()
+		return nil, errors.New("privacy-filter returned an invalid label count")
+	}
+	m.plans = make(map[*filterPlan]struct{})
 	return m, nil
 }
 
@@ -92,6 +99,9 @@ type model struct {
 	lib           uintptr
 	ctx           uintptr
 	closed        bool
+	cache         *detectioncache.Cache[[]float32]
+	plans         map[*filterPlan]struct{}
+	labels        int
 	abi           func() int32
 	setBackendDir func(string) int32
 	load          func(string, string, int32) uintptr
@@ -100,8 +110,16 @@ type model struct {
 	deviceVendor  func(uintptr) string
 	deviceID      func(uintptr) string
 	entityLabel   func(*nativeEntity) string
-	classify      func(uintptr, unsafe.Pointer, uintptr, float32, **nativeEntity, *uintptr) int32
 	freeEntities  func(*nativeEntity, uintptr)
+	prepareField  func(uintptr, unsafe.Pointer, uintptr) uintptr
+	freeField     func(uintptr)
+	windowCount   func(uintptr) int32
+	fieldWindow   func(uintptr, int32, *nativeWindow) int32
+	forward       func(uintptr, *nativeWindowInput, uintptr, **float32, *uintptr) int32
+	accept        func(uintptr, uintptr, int32, *float32, uintptr) int32
+	decode        func(uintptr, uintptr, unsafe.Pointer, uintptr, **nativeEntity, *uintptr) int32
+	labelCount    func(uintptr) int32
+	freeBuffer    func(unsafe.Pointer)
 }
 
 func (m *model) register() error {
@@ -125,8 +143,16 @@ func (m *model) register() error {
 		{"pf_device_vendor", &m.deviceVendor},
 		{"pf_device_id", &m.deviceID},
 		{"pf_entity_label", &m.entityLabel},
-		{"pf_classify", &m.classify},
 		{"pf_entities_free", &m.freeEntities},
+		{"pf_field_prepare", &m.prepareField},
+		{"pf_field_free", &m.freeField},
+		{"pf_field_window_count", &m.windowCount},
+		{"pf_field_window", &m.fieldWindow},
+		{"pf_forward_windows", &m.forward},
+		{"pf_field_accept", &m.accept},
+		{"pf_field_decode", &m.decode},
+		{"pf_label_count", &m.labelCount},
+		{"pf_buf_free", &m.freeBuffer},
 	} {
 		if err := bind(symbol.name, symbol.fn); err != nil {
 			return err
@@ -144,36 +170,10 @@ type nativeEntity struct {
 }
 
 func (m *model) Detect(ctx context.Context, text string) ([]inference.Span, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	if !utf8.ValidString(text) {
-		return nil, errors.New("privacy-filter input must be valid UTF-8")
-	}
-	if len(text) > inference.MaxBytes {
-		return nil, errors.New("privacy-filter input exceeds the 4 MiB field limit")
-	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.closed || m.ctx == 0 {
-		return nil, errors.New("privacy-filter model is closed")
-	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	if len(text) == 0 {
-		return []inference.Span{}, nil
-	}
-	var entities *nativeEntity
-	var count uintptr
-	if rc := m.classify(m.ctx, unsafe.Pointer(unsafe.StringData(text)), uintptr(len(text)), -1, &entities, &count); rc != 0 {
-		message := m.lastError(m.ctx)
-		if message == "" {
-			message = "native classification failed"
-		}
-		return nil, fmt.Errorf("privacy-filter classification: %s", message)
-	}
-	runtime.KeepAlive(text)
+	return inference.DetectOne(ctx, m, text)
+}
+
+func (m *model) copyEntities(text string, entities *nativeEntity, count uintptr) ([]inference.Span, error) {
 	if entities != nil {
 		defer m.freeEntities(entities, count)
 	}
@@ -187,7 +187,7 @@ func (m *model) Detect(ctx context.Context, text string) ([]inference.Span, erro
 		if item.start < 0 || item.end <= item.start || int(item.end) > len(text) || item.label == 0 || !utf8.ValidString(text[item.start:item.end]) || math.IsNaN(float64(item.score)) || item.score < 0 || item.score > 1 {
 			return nil, errors.New("privacy-filter returned an invalid entity span")
 		}
-		spans[i] = inference.Span{Start: int(item.start), End: int(item.end), Label: m.entityLabel(item), Score: float64(item.score)}
+		spans[i] = inference.Span{Start: int(item.start), End: int(item.end), Label: strings.Clone(m.entityLabel(item)), Score: float64(item.score)}
 		if spans[i].Label == "" {
 			return nil, errors.New("privacy-filter returned an empty entity label")
 		}
@@ -196,6 +196,10 @@ func (m *model) Detect(ctx context.Context, text string) ([]inference.Span, erro
 }
 
 func (m *model) closeNative() {
+	for plan := range m.plans {
+		plan.release()
+	}
+	m.cache = nil
 	if m.ctx != 0 {
 		m.free(m.ctx)
 		m.ctx = 0

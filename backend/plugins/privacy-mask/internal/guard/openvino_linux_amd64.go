@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"unsafe"
@@ -43,6 +44,9 @@ const (
 	ovTensorData
 	ovShapeFree
 	ovFree
+	ovReadMemory
+	ovCompileMemory
+	ovReadModelFree
 )
 
 var ovSymbols = [...]string{
@@ -62,6 +66,9 @@ var ovSymbols = [...]string{
 	ovTensorData:     "ov_tensor_data",
 	ovShapeFree:      "ov_shape_free",
 	ovFree:           "ov_free",
+	ovReadMemory:     "ov_core_read_model_from_memory_buffer",
+	ovCompileMemory:  "ov_core_compile_model",
+	ovReadModelFree:  "ov_model_free",
 }
 
 type ovRunner struct {
@@ -70,6 +77,10 @@ type ovRunner struct {
 	tensors                   [4]uintptr
 	ids, mask                 []int64 // memory owned by the request's tensors
 	output                    []float32
+	modelDir                  string
+	threads                   int
+	batch                     *ovRunner
+	rows                      [guardBatchRows][]float32
 }
 
 type ovShape struct {
@@ -95,7 +106,7 @@ func openVINO(dir, modelPath string, threads int) (_ windowRunner, err error) {
 	if err != nil {
 		return nil, fmt.Errorf("load OpenVINO: %w", err)
 	}
-	r := &ovRunner{lib: lib}
+	r := &ovRunner{lib: lib, modelDir: filepath.Dir(modelPath), threads: threads}
 	defer func() {
 		if err != nil {
 			r.close()
@@ -137,48 +148,64 @@ func openVINO(dir, modelPath string, threads int) (_ windowRunner, err error) {
 		uintptr(unsafe.Pointer(&mode[0])), uintptr(unsafe.Pointer(&accuracy[0]))); err != nil {
 		return nil, err
 	}
+	if err := r.verifyDevice(); err != nil {
+		return nil, err
+	}
+	if err := r.bindTensors(1); err != nil {
+		return nil, err
+	}
+	return r, nil
+}
+
+func (r *ovRunner) verifyDevice() error {
 	key := cString("EXECUTION_DEVICES")
+	var p uintptr
 	if err := r.call("verify execution device", ovModelProperty, r.model,
 		uintptr(unsafe.Pointer(&key[0])), uintptr(unsafe.Pointer(&p))); err != nil {
-		return nil, err
+		return err
 	}
 	active := strings.Trim(readCString(p), ` []"`)
 	r.raw(ovFree, p)
 	if active != "GPU.0" && active != "GPU" {
-		return nil, errors.New("OpenVINO did not assign the model exclusively to the Intel iGPU")
+		return errors.New("OpenVINO did not assign the model exclusively to the Intel iGPU")
 	}
+	return nil
+}
+
+func (r *ovRunner) bindTensors(rows int) error {
 	if err := r.call("create inference request", ovRequestCreate, r.model, uintptr(unsafe.Pointer(&r.request))); err != nil {
-		return nil, err
+		return err
 	}
+	var p uintptr
 	const ovI64, ovF32 = 10, 4
 	for i, name := range [...]string{"input_ids", "attention_mask", "token_type_ids", "logits"} {
 		nm := cString(name)
 		if err := r.call("get "+name+" tensor", ovRequestTensor, r.request,
 			uintptr(unsafe.Pointer(&nm[0])), uintptr(unsafe.Pointer(&r.tensors[i]))); err != nil {
-			return nil, err
+			return err
 		}
 		if i < 3 {
-			if err := r.checkTensor(r.tensors[i], ovI64, 1, positions); err != nil {
-				return nil, err
+			if err := r.checkTensor(r.tensors[i], ovI64, int64(rows), positions); err != nil {
+				return err
 			}
-		} else if err := r.checkTensor(r.tensors[i], ovF32, 1, positions, labelCount); err != nil {
-			return nil, err
+		} else if err := r.checkTensor(r.tensors[i], ovF32, int64(rows), positions, labelCount); err != nil {
+			return err
 		}
 		if err := r.call("map tensor", ovTensorData, r.tensors[i], uintptr(unsafe.Pointer(&p))); err != nil {
-			return nil, err
+			return err
 		}
 		switch i {
 		case 0:
-			r.ids = unsafe.Slice((*int64)(ptr(p)), positions)
+			r.ids = unsafe.Slice((*int64)(ptr(p)), rows*positions)
 		case 1:
-			r.mask = unsafe.Slice((*int64)(ptr(p)), positions)
+			r.mask = unsafe.Slice((*int64)(ptr(p)), rows*positions)
 		case 2:
-			clear(unsafe.Slice((*int64)(ptr(p)), positions))
+			clear(unsafe.Slice((*int64)(ptr(p)), rows*positions))
 		case 3:
-			r.output = unsafe.Slice((*float32)(ptr(p)), positions*labelCount)
+			r.output = unsafe.Slice((*float32)(ptr(p)), rows*positions*labelCount)
 		}
 	}
-	return r, nil
+	return nil
 }
 
 func (r *ovRunner) checkTensor(tensor uintptr, want int32, dims ...int64) error {
@@ -216,6 +243,12 @@ func (r *ovRunner) call(op string, member int, args ...uintptr) error {
 }
 
 func (r *ovRunner) run(ids []int64) ([]float32, error) {
+	if r.request == 0 {
+		return nil, errors.New("OpenVINO runner is closed")
+	}
+	if err := validateWindow(ids); err != nil {
+		return nil, err
+	}
 	prepareWindow(r.ids, r.mask, ids)
 	if err := r.call("inference", ovRequestInfer, r.request); err != nil {
 		return nil, err
@@ -223,20 +256,97 @@ func (r *ovRunner) run(ids []int64) ([]float32, error) {
 	return r.output[:len(ids)*labelCount], nil
 }
 
+func (r *ovRunner) runBatch(rows [][]int64) ([][]float32, error) {
+	if r.request == 0 {
+		return nil, errors.New("OpenVINO runner is closed")
+	}
+	if _, err := batchWidth(rows); err != nil {
+		return nil, err
+	}
+	if r.batch == nil {
+		if err := r.openBatch(); err != nil {
+			return nil, err
+		}
+	}
+	b := r.batch
+	prepareBatch(b.ids, b.mask, rows, positions, guardBatchRows)
+	if err := b.call("batch inference", ovRequestInfer, b.request); err != nil {
+		return nil, err
+	}
+	for i, row := range rows {
+		start := i * positions * labelCount
+		end := start + len(row)*labelCount
+		b.rows[i] = b.output[start:end:end]
+	}
+	return b.rows[:len(rows)], nil
+}
+
+func (r *ovRunner) openBatch() (err error) {
+	graph, err := loadBatchGraph(r.modelDir)
+	if err != nil {
+		return err
+	}
+	var model uintptr
+	if err := r.call("read packed model from memory", ovReadMemory, r.core,
+		uintptr(unsafe.Pointer(&graph[0])), uintptr(len(graph)), 0, uintptr(unsafe.Pointer(&model))); err != nil {
+		return err
+	}
+	defer r.raw(ovReadModelFree, model)
+	defer runtime.KeepAlive(graph)
+	b := &ovRunner{api: r.api}
+	defer func() {
+		if err != nil {
+			b.close()
+		}
+	}()
+	gpu := cString("GPU.0")
+	compileThreads, nThreads := cString("COMPILATION_NUM_THREADS"), cString(strconv.Itoa(r.threads))
+	streams, one := cString("NUM_STREAMS"), cString("1")
+	mode, accuracy := cString("EXECUTION_MODE_HINT"), cString("ACCURACY")
+	if err := r.call("compile packed model on Intel iGPU", ovCompileMemory, r.core, model,
+		uintptr(unsafe.Pointer(&gpu[0])), 6, uintptr(unsafe.Pointer(&b.model)),
+		uintptr(unsafe.Pointer(&compileThreads[0])), uintptr(unsafe.Pointer(&nThreads[0])),
+		uintptr(unsafe.Pointer(&streams[0])), uintptr(unsafe.Pointer(&one[0])),
+		uintptr(unsafe.Pointer(&mode[0])), uintptr(unsafe.Pointer(&accuracy[0]))); err != nil {
+		return err
+	}
+	if err := b.verifyDevice(); err != nil {
+		return err
+	}
+	if err := b.bindTensors(guardBatchRows); err != nil {
+		return err
+	}
+	r.batch = b
+	return nil
+}
+
 func (r *ovRunner) close() {
-	for _, tensor := range r.tensors {
+	if r.batch != nil {
+		r.batch.close()
+		r.batch = nil
+	}
+	for i, tensor := range r.tensors {
 		if tensor != 0 {
 			r.raw(ovTensorFree, tensor)
+			r.tensors[i] = 0
 		}
 	}
 	if r.request != 0 {
 		r.raw(ovRequestFree, r.request)
+		r.request = 0
 	}
 	if r.model != 0 {
 		r.raw(ovModelFree, r.model)
+		r.model = 0
 	}
 	if r.core != 0 {
 		r.raw(ovCoreFree, r.core)
+		r.core = 0
 	}
-	_ = purego.Dlclose(r.lib)
+	if r.lib != 0 {
+		_ = purego.Dlclose(r.lib)
+		r.lib = 0
+	}
+	r.ids, r.mask, r.output = nil, nil, nil
+	clear(r.rows[:])
 }

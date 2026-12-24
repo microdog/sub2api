@@ -24,6 +24,13 @@ const (
 	ortCreateEnv     = 4 // CreateEnvWithCustomLogger
 	ortTelemetryOff  = 6
 	ortCreateSession = 7
+	ortSessionArray  = 8
+	ortOutputType    = 34
+	ortTensorInfo    = 55
+	ortElementType   = 60
+	ortDimensionCount = 61
+	ortDimensions    = 62
+	ortFreeType      = 98
 	ortRun           = 9
 	ortOptions       = 10
 	ortOptimize      = 23
@@ -91,6 +98,9 @@ type ortRunner struct {
 	output                    [positions * labelCount]float32
 	values                    [4]uintptr // tensors refer to the pinned input/output buffers
 	size                      int        // currently bound window length
+	options                   uintptr    // retained only for lazy CUDA batch sessions
+	modelDir                  string
+	batch                     *ortBatch
 }
 
 func openORT(dir, modelPath string, threads int, cuda bool) (_ windowRunner, err error) {
@@ -123,7 +133,7 @@ func openORT(dir, modelPath string, threads int, cuda bool) (_ windowRunner, err
 	if err != nil {
 		return nil, fmt.Errorf("load ONNX Runtime: %w", err)
 	}
-	r := &ortRunner{lib: h, static: cuda}
+	r := &ortRunner{lib: h, static: cuda, modelDir: filepath.Dir(modelPath)}
 	defer func() {
 		if err != nil {
 			r.close()
@@ -156,7 +166,11 @@ func openORT(dir, modelPath string, threads int, cuda bool) (_ windowRunner, err
 	if err := r.call("create options", ortOptions, uintptr(unsafe.Pointer(&opts))); err != nil {
 		return nil, err
 	}
-	defer r.raw(ortFreeOpts, opts)
+	defer func() {
+		if r.options != opts {
+			r.raw(ortFreeOpts, opts)
+		}
+	}()
 	const optimizeAll = 99 // ORT_ENABLE_ALL; CPU kernels use ORT/MLAS runtime ISA dispatch.
 	if err := r.call("optimize graph", ortOptimize, opts, optimizeAll); err != nil {
 		return nil, err
@@ -195,6 +209,9 @@ func openORT(dir, modelPath string, threads int, cuda bool) (_ windowRunner, err
 	}
 	r.pinned.Pin(&r.input[0][0])
 	r.pinned.Pin(&r.output[0])
+	if cuda {
+		r.options = opts
+	}
 	return r, nil
 }
 
@@ -239,6 +256,12 @@ func (r *ortRunner) bind(size int) error {
 }
 
 func (r *ortRunner) run(ids []int64) ([]float32, error) {
+	if r.session == 0 {
+		return nil, errors.New("ONNX Runtime runner is closed")
+	}
+	if err := validateWindow(ids); err != nil {
+		return nil, err
+	}
 	size := len(ids)
 	if r.static {
 		size = positions
@@ -268,16 +291,30 @@ func (r *ortRunner) freeValues() {
 }
 
 func (r *ortRunner) close() {
+	if r.batch != nil {
+		r.batch.close(r)
+		r.batch = nil
+	}
 	r.freeValues()
 	r.pinned.Unpin()
 	if r.memory != 0 {
 		r.raw(ortFreeMemory, r.memory)
+		r.memory = 0
 	}
 	if r.session != 0 {
 		r.raw(ortFreeSession, r.session)
+		r.session = 0
+	}
+	if r.options != 0 {
+		r.raw(ortFreeOpts, r.options)
+		r.options = 0
 	}
 	if r.env != 0 {
 		r.raw(ortFreeEnv, r.env)
+		r.env = 0
 	}
-	_ = purego.Dlclose(r.lib)
+	if r.lib != 0 {
+		_ = purego.Dlclose(r.lib)
+		r.lib = 0
+	}
 }

@@ -8,6 +8,8 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"slices"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -15,14 +17,15 @@ import (
 )
 
 // Handler serves a warmed scanner. Its owner drains HTTP requests before
-// closing the scanner. It retains no text or detector results between calls.
+// closing the scanner. Only the model holds scoped, expiring window predictions.
 type Handler struct {
-	scanner   inference.Scanner
-	auth      [sha256.Size]byte
-	device    string
-	models    []string
-	admission chan struct{}
-	draining  atomic.Bool
+	scanner    inference.Scanner
+	auth       [sha256.Size]byte
+	device     string
+	generation string
+	models     []string
+	admission  chan struct{}
+	draining   atomic.Bool
 }
 
 // NewHandler accepts a scanner whose selected models have already been loaded
@@ -32,11 +35,12 @@ func NewHandler(scanner inference.Scanner, token, device string, models []string
 		return nil, errSettings
 	}
 	return &Handler{
-		scanner:   scanner,
-		auth:      authorizationHash(token),
-		device:    device,
-		models:    append([]string(nil), models...),
-		admission: make(chan struct{}, maxConcurrent),
+		scanner:    scanner,
+		auth:       authorizationHash(token),
+		device:     device,
+		generation: inference.Generation(device),
+		models:     append([]string(nil), models...),
+		admission:  make(chan struct{}, maxConcurrent),
 	}, nil
 }
 
@@ -79,6 +83,18 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+func (h *Handler) supports(models []string) bool {
+	if inference.ValidateModels(models) != nil {
+		return false
+	}
+	for _, m := range models {
+		if !slices.Contains(h.models, m) {
+			return false
+		}
+	}
+	return true
+}
+
 func (h *Handler) detect(w http.ResponseWriter, r *http.Request) {
 	// Authentication precedes admission and all body reads. Hashing both
 	// credentials fixes comparison length without disclosing token length.
@@ -91,6 +107,20 @@ func (h *Handler) detect(w http.ResponseWriter, r *http.Request) {
 	if subtle.ConstantTimeCompare(digest[:], h.auth[:]) != 1 {
 		w.Header().Set("WWW-Authenticate", "Bearer")
 		writeFailure(w, http.StatusUnauthorized)
+		return
+	}
+	if r.Method == http.MethodHead {
+		if h.draining.Load() {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		models := strings.SplitN(r.Header.Get(modelsHeader), ",", 3)
+		if len(r.Header.Values(modelsHeader)) != 1 || !h.supports(models) {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		w.Header().Set(generationHeader, h.generation)
+		w.WriteHeader(http.StatusOK)
 		return
 	}
 	if r.Method != http.MethodPost {
@@ -148,16 +178,15 @@ func (h *Handler) detect(w http.ResponseWriter, r *http.Request) {
 		writeFailure(w, http.StatusBadRequest)
 		return
 	}
-	for _, requested := range req.Models {
-		loaded := false
-		for _, model := range h.models {
-			loaded = loaded || requested == model
-		}
-		if !loaded {
-			writeFailure(w, http.StatusBadRequest)
-			return
-		}
+	if !h.supports(req.Models) || (req.Generation == "" && req.Options != (inference.Options{})) {
+		writeFailure(w, http.StatusBadRequest)
+		return
 	}
+	if req.Generation != "" && req.Generation != h.generation {
+		writeFailure(w, http.StatusServiceUnavailable)
+		return
+	}
+	w.Header().Set(generationHeader, h.generation)
 	results, err := h.scanner.Scan(ctx, req)
 	if err != nil || ctx.Err() != nil || inference.ValidateResults(req, results) != nil {
 		writeFailure(w, http.StatusServiceUnavailable)
