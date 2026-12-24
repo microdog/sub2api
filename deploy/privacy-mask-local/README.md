@@ -62,3 +62,8 @@ docker compose -f deploy/docker-compose.dev.yml -f deploy/docker-compose.privacy
 
 Set `PRIVACY_MASK_LOG_LEVEL=debug` on the `sub2api` service to include debug
 events.
+
+The mock upstream also accepts markers in the last user message for local
+fault injection: `[[mock:plain]]` returns a 502 `text/html` response,
+`[[mock:large-sse]]` returns one SSE event over the 256 KiB event limit, and
+`[[mock:slow]]` delays the response by two seconds for concurrency tests.

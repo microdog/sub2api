@@ -42,6 +42,7 @@ func (s *Server) Process(stream pluginv1.ContentPlugin_ProcessServer) (resultErr
 	}
 	start := frame.GetStart()
 	if start == nil || start.UserId <= 0 || start.ApiKeyId <= 0 || start.GroupId < 0 || start.MaxBodyBytes <= 0 {
+		s.logger.Warn("privacy_request_failed", "reason", "invalid_start")
 		return errFrame
 	}
 	config := s.config.Load()
@@ -67,10 +68,12 @@ func (s *Server) Process(stream pluginv1.ContentPlugin_ProcessServer) (resultErr
 			body = append(body, part.BodyChunk...)
 		case *pluginv1.ContentProcessRequest_BodyEnd:
 			if !part.BodyEnd {
+				s.logger.Warn("privacy_request_failed", "reason", "invalid_frame")
 				return errFrame
 			}
 			return s.prepareResponse(stream, start, config, store, scopeKey, body)
 		default:
+			s.logger.Warn("privacy_request_failed", "reason", "invalid_frame")
 			return errFrame
 		}
 	}
@@ -97,15 +100,13 @@ func (s *Server) prepareResponse(stream pluginv1.ContentPlugin_ProcessServer, st
 	}
 	masked, err := engine.MaskJSON(body, start.Protocol, config.config.Policy)
 	if errors.Is(err, errStore) {
-		s.failed.Add(1)
 		return s.deny(stream, "storage_unavailable", 503, "privacy_unavailable", "Privacy mapping storage is unavailable", nil)
 	}
 	if errors.Is(err, masking.ErrDetection) {
-		s.failed.Add(1)
-		return sendDenied(stream, 503, "privacy_unavailable", "Privacy model inference is unavailable", nil)
+		return s.deny(stream, "inference_unavailable", 503, "privacy_unavailable", "Privacy model inference is unavailable", nil)
 	}
 	if err != nil {
-		return sendDenied(stream, 400, "privacy_unsupported_content", "Text privacy processing requires a supported bounded JSON request without unsupported attachments", nil)
+		return s.deny(stream, "unsupported_content", 400, "privacy_unsupported_content", "Text privacy processing requires a supported bounded JSON request without unsupported attachments", nil, "detail", err.Error())
 	}
 	hits := contentHits(masked.Hits)
 	for _, hit := range hits {
@@ -138,6 +139,7 @@ func (s *Server) processResponse(stream pluginv1.ContentPlugin_ProcessServer, en
 	}
 	start := frame.GetResponseStart()
 	if start == nil || start.StatusCode < 100 || start.StatusCode > 599 {
+		s.logger.Warn("privacy_response_failed", "reason", "invalid_start")
 		return errFrame
 	}
 	destination := &responseDestination{stream: stream, headers: make(http.Header)}
@@ -148,12 +150,18 @@ func (s *Server) processResponse(stream pluginv1.ContentPlugin_ProcessServer, en
 	}
 	encoding := strings.TrimSpace(destination.headers.Get("Content-Encoding"))
 	if encoding != "" && !strings.EqualFold(encoding, "identity") {
+		s.logger.Warn("privacy_response_failed", "reason", "unsupported_content_encoding", "content_encoding", logHeaderValue(encoding))
 		return errResponse
 	}
 	contentType := destination.headers.Get("Content-Type")
 	if contentType != "" {
 		mediaType, _, parseErr := mime.ParseMediaType(contentType)
-		if parseErr != nil || (mediaType != "application/json" && mediaType != "text/event-stream" && !strings.HasSuffix(mediaType, "+json")) {
+		if parseErr != nil {
+			s.logger.Warn("privacy_response_failed", "reason", "invalid_content_type", "content_type", logHeaderValue(contentType))
+			return errResponse
+		}
+		if mediaType != "application/json" && mediaType != "text/event-stream" && !strings.HasSuffix(mediaType, "+json") {
+			s.logger.Warn("privacy_response_failed", "reason", "unsupported_content_type", "content_type", logHeaderValue(contentType))
 			return errResponse
 		}
 	}
@@ -169,30 +177,37 @@ func (s *Server) processResponse(stream pluginv1.ContentPlugin_ProcessServer, en
 		switch part := frame.Frame.(type) {
 		case *pluginv1.ContentProcessRequest_ResponseChunk:
 			if len(part.ResponseChunk) > pluginv1.ContentMaxChunkBytes {
+				s.logger.Warn("privacy_response_failed", "reason", "invalid_frame", "chunk_bytes", len(part.ResponseChunk))
 				return errFrame
 			}
 			if _, err := writer.Write(part.ResponseChunk); err != nil {
+				s.logger.Warn("privacy_response_failed", "reason", "response_write", "detail", err.Error(), "chunk_bytes", len(part.ResponseChunk))
 				return errResponse
 			}
 		case *pluginv1.ContentProcessRequest_ResponseFlush:
 			if !part.ResponseFlush {
+				s.logger.Warn("privacy_response_failed", "reason", "invalid_frame")
 				return errFrame
 			}
 			writer.Flush()
 			if destination.err != nil {
+				s.logger.Warn("privacy_response_failed", "reason", "response_flush", "error_code", status.Code(destination.err).String())
 				return errResponse
 			}
 		case *pluginv1.ContentProcessRequest_ResponseEnd:
 			if !part.ResponseEnd {
+				s.logger.Warn("privacy_response_failed", "reason", "invalid_frame")
 				return errFrame
 			}
 			if err := writer.Finish(); err != nil {
+				s.logger.Warn("privacy_response_failed", "reason", "response_finish", "detail", err.Error())
 				return errResponse
 			}
 			s.unresolved.Add(int64(writer.Unresolved()))
 			s.completed.Add(1)
 			return stream.Send(&pluginv1.ContentProcessResponse{Frame: &pluginv1.ContentProcessResponse_Finished{Finished: true}})
 		default:
+			s.logger.Warn("privacy_response_failed", "reason", "invalid_frame")
 			return errFrame
 		}
 		if err := sendAck(stream); err != nil {
@@ -204,8 +219,8 @@ func (s *Server) processResponse(stream pluginv1.ContentPlugin_ProcessServer, en
 // deny records a safe, content-free diagnostic for a rejected request and
 // counts internal failures once. Policy blocks and client errors are not
 // counted as failures.
-func (s *Server) deny(stream pluginv1.ContentPlugin_ProcessServer, reason string, code int32, kind, message string, hits []*pluginv1.ContentHit) error {
-	attrs := []any{"reason", reason, "status", code, "error_type", kind, "hits", len(hits)}
+func (s *Server) deny(stream pluginv1.ContentPlugin_ProcessServer, reason string, code int32, kind, message string, hits []*pluginv1.ContentHit, extra ...any) error {
+	attrs := append([]any{"reason", reason, "status", code, "error_type", kind, "hits", len(hits)}, extra...)
 	if code >= 500 {
 		s.failed.Add(1)
 		s.logger.Warn("privacy_request_denied", attrs...)
@@ -256,4 +271,13 @@ func (w *responseDestination) Write(body []byte) (int, error) {
 		body = body[count:]
 	}
 	return written, nil
+}
+
+const maxLoggedHeaderValue = 128
+
+func logHeaderValue(value string) string {
+	if len(value) > maxLoggedHeaderValue {
+		return value[:maxLoggedHeaderValue] + "…"
+	}
+	return value
 }
