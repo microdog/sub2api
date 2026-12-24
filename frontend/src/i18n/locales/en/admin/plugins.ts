@@ -43,6 +43,11 @@ export default {
     confirmUninstall: 'Uninstall this plugin? It must be disabled first. Installed files and configuration will be removed.',
     confirmUntested: 'This plugin is compatible but has not declared the current Sub2API version as tested. Enable it anyway?',
     fileRequired: 'Select a .s2plugin file',
+    previewExternalTitle: 'Use external inference for this preview?',
+    previewExternalMessage: 'The configured external inference service may receive sample text containing personal data or secrets.',
+    previewExternalConfirm: 'Run external preview',
+    previewInvalid: 'Enter sample text up to 16 KiB and provide a configuration object up to 256 KiB.',
+    previewFailed: 'Unable to run the content preview.',
     bridgeRejected: 'Plugin UI message validation failed',
     onlyOpenAI: 'Transport scope: OpenAI OAuth. Content processors use a separate gateway-wide capability.',
     noAccountCoupling: 'Transport scope is platform and account type; content processors apply to supported gateway text requests and require no per-account toggle.'

@@ -14,6 +14,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/Wei-Shaw/sub2api/pkg/masking"
 	pluginv1 "github.com/Wei-Shaw/sub2api/pkg/pluginapi/v1"
 )
 
@@ -28,15 +29,16 @@ var placeholderPattern = regexp.MustCompile(`^__[A-Za-z0-9_-]{1,32}_[a-f0-9]{64}
 var errStore = errors.New("mapping storage is unavailable or invalid")
 
 type mappingStore struct {
-	ctx       context.Context
-	client    pluginv1.HostServiceClient
-	scope     string
-	cacheKey  []byte
-	partition string
-	aead      cipher.AEAD
-	ttl       int64
-	lookups   int
-	missing   map[string]struct{}
+	ctx             context.Context
+	client          pluginv1.HostServiceClient
+	scope           string
+	shapeKey        []byte
+	cacheKey        []byte
+	partition       string
+	aead            cipher.AEAD
+	ttl             int64
+	lookups         int
+	replayedAliases map[string]struct{}
 }
 
 func deriveKey(key []byte, domain string, identity *pluginv1.ContentRequestStart) []byte {
@@ -64,9 +66,9 @@ func newMappingStore(ctx context.Context, client pluginv1.HostServiceClient, con
 	}
 	store := &mappingStore{
 		ctx: ctx, client: client, aead: aead,
-		scope:   hex.EncodeToString(deriveKey(config.key, "storage", identity)),
-		ttl:     config.config.MappingTTLSeconds,
-		missing: make(map[string]struct{}),
+		scope:    hex.EncodeToString(deriveKey(config.key, "storage", identity)),
+		shapeKey: deriveKey(config.key, "shape-storage", identity),
+		ttl:      config.config.MappingTTLSeconds,
 	}
 	if config.config.Inference != nil && config.config.CacheMode != "off" {
 		store.cacheKey = deriveKey(config.key, "detector-cache", identity)
@@ -76,10 +78,16 @@ func newMappingStore(ctx context.Context, client pluginv1.HostServiceClient, con
 }
 
 func (s *mappingStore) storageKey(placeholder string) (string, error) {
-	if len(placeholder) > 128 || !placeholderPattern.MatchString(placeholder) {
+	if len(placeholder) <= 128 && placeholderPattern.MatchString(placeholder) {
+		return s.scope + "." + placeholder, nil
+	}
+	if !masking.IsKeyAlias(placeholder) {
 		return "", errStore
 	}
-	return s.scope + "." + placeholder, nil
+	mac := hmac.New(sha256.New, s.shapeKey)
+	_, _ = mac.Write([]byte(placeholder))
+	var digest [sha256.Size]byte
+	return s.scope + ".key." + hex.EncodeToString(mac.Sum(digest[:0])), nil
 }
 
 func (s *mappingStore) persist(mappings map[string]string) error {
@@ -87,6 +95,11 @@ func (s *mappingStore) persist(mappings map[string]string) error {
 		key, err := s.storageKey(placeholder)
 		if err != nil || original == "" || !utf8.ValidString(original) || len(original)+1+s.aead.NonceSize()+s.aead.Overhead() > maxStoredValue {
 			return errStore
+		}
+		// The engine snapshot includes aliases resolved from incoming history.
+		// A read must not extend an old credential's retention period.
+		if _, replayed := s.replayedAliases[key]; replayed {
+			continue
 		}
 		nonce := make([]byte, s.aead.NonceSize())
 		if _, err := rand.Read(nonce); err != nil {
@@ -109,9 +122,6 @@ func (s *mappingStore) resolve(placeholder string) (string, error) {
 	if err != nil {
 		return "", errStore
 	}
-	if _, ok := s.missing[placeholder]; ok {
-		return "", nil
-	}
 	if s.lookups >= maxResolverLookups {
 		return "", errStore
 	}
@@ -123,7 +133,6 @@ func (s *mappingStore) resolve(placeholder string) (string, error) {
 		return "", errStore
 	}
 	if !response.Found {
-		s.missing[placeholder] = struct{}{}
 		return "", nil
 	}
 	value := response.Value
@@ -134,6 +143,12 @@ func (s *mappingStore) resolve(placeholder string) (string, error) {
 	original, err := s.aead.Open(nil, nonce, value[1+s.aead.NonceSize():], []byte(key))
 	if err != nil || !utf8.Valid(original) {
 		return "", errStore
+	}
+	if masking.IsKeyAlias(placeholder) {
+		if s.replayedAliases == nil {
+			s.replayedAliases = make(map[string]struct{})
+		}
+		s.replayedAliases[key] = struct{}{}
 	}
 	return string(original), nil
 }

@@ -32,7 +32,7 @@ func (m *PluginManager) contentAdmissionSnapshot(ctx context.Context) (*PluginIn
 	return installation, nil
 }
 
-func validatePluginActivation(installation *PluginInstallation, capability string, rollout int) error {
+func validatePluginBinding(installation *PluginInstallation, capability string) error {
 	if installation == nil || installation.Manifest.validateCapability() != nil ||
 		installation.Manifest.capabilityID() != capability || !installation.Manifest.protocolCompatible() {
 		return errors.New("插件能力声明或协议版本不兼容")
@@ -45,6 +45,13 @@ func validatePluginActivation(installation *PluginInstallation, capability strin
 	if binding.Capability != capability || binding.Platform != declared.Platform || binding.AccountType != declared.AccountType ||
 		(binding.PluginID != 0 && binding.PluginID != installation.ID) {
 		return errors.New("插件能力绑定与清单不一致")
+	}
+	return nil
+}
+
+func validatePluginActivation(installation *PluginInstallation, capability string, rollout int) error {
+	if err := validatePluginBinding(installation, capability); err != nil {
+		return err
 	}
 	if capability == PluginCapabilityContentProcessor {
 		if rollout != 100 {

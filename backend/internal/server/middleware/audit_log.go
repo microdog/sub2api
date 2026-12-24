@@ -159,6 +159,8 @@ var auditBodyOmittedRoutes = map[string]struct{}{
 	"POST /api/v1/admin/prompt-audit/events/batch-delete":       {},
 	"POST /api/v1/admin/prompt-audit/events/delete-preview":     {},
 	"POST /api/v1/admin/prompt-audit/events/delete-by-filter":   {},
+	"POST /api/v1/admin/plugins/:id/preview":                    {},
+	"PUT /api/v1/admin/plugins/:id/config":                      {},
 }
 
 // NewAuditLogMiddleware 创建审计中间件。
@@ -284,15 +286,18 @@ func NewAuditLogMiddleware(auditService *service.AuditLogService) AuditLogMiddle
 				}
 			}
 		}
-		if len(c.Params) > 0 {
+		omitPluginPayload := routeKey == "POST /api/v1/admin/plugins/:id/preview" || routeKey == "PUT /api/v1/admin/plugins/:id/config"
+		if len(c.Params) > 0 && !omitPluginPayload {
 			params := make(map[string]string, len(c.Params))
 			for _, p := range c.Params {
 				params[p.Key] = p.Value
 			}
 			extra["params"] = params
 		}
-		if q := service.RedactAuditQuery(c.Request.URL.RawQuery); q != "" {
-			extra["query"] = q
+		if !omitPluginPayload {
+			if q := service.RedactAuditQuery(c.Request.URL.RawQuery); q != "" {
+				extra["query"] = q
+			}
 		}
 		if len(extra) > 0 {
 			entry.Extra = extra

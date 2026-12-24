@@ -13,79 +13,165 @@
       <p id="build-info" class="help">Identifying package build…</p>
       <p>Protect text with rules and optional privacy models before forwarding it to the model provider.</p>
     </header>
-    <aside class="notice"><strong>Coverage:</strong> selected text in supported JSON chat, messages, Responses, Gemini, and text requests. This does not inspect images, audio, files, media, or unsupported operations. Detection is heuristic; it is not a guarantee that every sensitive value is found. “Warn” records counts but does not redact. Sub2API and this plugin are trusted with request content.</aside>
+    <aside class="notice"><strong>Coverage.</strong> Privacy Mask inspects selected text in supported JSON chat, messages, Responses, Gemini, and text requests. Detection is heuristic and covers text only. Sub2API and this plugin are trusted with request content.</aside>
     <aside id="build-warning" class="notice build-warning" role="alert" hidden><strong>Configuration requires attention.</strong> <span id="build-warning-message"></span></aside>
-    <section aria-labelledby="placeholder-title">
-      <h2 id="placeholder-title">Placeholder handling</h2>
-      <label for="placeholder-tag">Placeholder tag</label>
-      <input id="placeholder-tag" type="text" maxlength="32" value="S2API_MASK" spellcheck="false" autocomplete="off">
-      <p class="help">Use 1–32 letters (A–Z, a–z), digits, hyphens, or underscores. The default note uses this tag. Older tokens remain restorable.</p>
-      <label class="check"><input id="inject-placeholder-note" type="checkbox" checked> Inject a placeholder note into the system instructions</label>
-      <label for="placeholder-note">Injected note (only when a value is actually masked)</label>
-      <textarea id="placeholder-note" rows="7" maxlength="4096" spellcheck="false">&lt;placeholder_instructions&gt;
+    <fieldset id="settings-fields" class="settings-fields" aria-label="Privacy Mask configuration" disabled>
+      <section aria-labelledby="policy-title">
+        <h2 id="policy-title">Detection policy</h2>
+        <div class="group-controls">
+          <label class="check"><input id="secrets" type="checkbox"> Credentials and secrets</label>
+          <label class="check"><input id="personal" type="checkbox"> Personal data</label>
+          <label class="check"><input id="custom" type="checkbox"> Custom data</label>
+          <label for="infrastructure">Infrastructure
+            <select id="infrastructure" aria-describedby="infrastructure-state">
+              <option value="inherit">Follow personal data</option>
+              <option value="on">On</option>
+              <option value="off">Off</option>
+            </select>
+          </label>
+        </div>
+        <p id="infrastructure-state" class="help"></p>
+        <p class="help">Mask hides matches and restores the originals in responses. Warn records hits and leaves values as-is. Block prevents the request from going upstream.</p>
+        <details class="policy-group" open>
+          <summary>Credentials and secrets</summary>
+          <div id="categories-secrets" class="categories"></div>
+        </details>
+        <details class="policy-group">
+          <summary>Personal data</summary>
+          <div id="categories-personal" class="categories"></div>
+        </details>
+        <details class="policy-group">
+          <summary>Infrastructure</summary>
+          <p class="help">The IP and URL patterns are separate from the model kinds. Turning off an individual pattern leaves the corresponding model kind available.</p>
+          <div id="categories-infrastructure" class="categories"></div>
+        </details>
+        <details class="policy-group">
+          <summary>Custom data</summary>
+          <div id="categories-custom" class="categories"></div>
+        </details>
+        <div class="inline-controls bulk-action">
+          <label for="action">Bulk action</label>
+          <select id="action"><option value="preserve">Choose an action</option><option value="mask">Mask</option><option value="warn">Warn</option><option value="block">Block</option></select>
+          <button id="apply-action" class="secondary" type="button" disabled>Apply to all kinds</button>
+        </div>
+      </section>
+      <section aria-labelledby="models-title">
+        <h2 id="models-title">Model detection</h2>
+        <label for="mode">Where to run the detectors</label>
+        <select id="mode">
+          <option value="rules">Rules only</option>
+          <option value="external">External · trusted inference service</option>
+        </select>
+        <div id="model-options" hidden>
+          <p class="help">Models inspect the remaining text. Category switches control which results are used. Set each model’s minimum score here or override it per kind above. Higher thresholds accept fewer matches.</p>
+          <p id="model-coverage" class="help" role="status" hidden></p>
+          <p id="external-warning" class="notice" hidden>Selected text is sent to your operator’s HTTPS service and may contain personal data and secrets. Rules conceal already masked values first. If a detector is unavailable, requests are held back.</p>
+          <div class="detector">
+            <label class="check"><input id="astrlink-guard" type="checkbox" checked> AstrLink Guard</label>
+            <label>Minimum score<input id="guard-score" aria-label="AstrLink Guard minimum score" type="number" min="0" max="1" step="any" value="0.8"></label>
+          </div>
+          <div class="detector">
+            <label class="check"><input id="privacy-filter" type="checkbox"> OpenAI Privacy Filter</label>
+            <label>Minimum score<input id="filter-score" aria-label="Privacy Filter minimum score" type="number" min="0" max="1" step="any" value="0.5"></label>
+          </div>
+          <div id="internal-options" hidden>
+            <label for="threads">CPU threads per model (0 = automatic)</label>
+            <input id="threads" type="number" min="0" max="256" value="0">
+            <p class="help">The native build requires Linux amd64 with system glibc. Install the selected weights and native libraries on every plugin host. No text is sent to a separate service. If a detector is unavailable, requests are held back.</p>
+          </div>
+          <label class="check"><input id="batching" type="checkbox"> Pack short fields and batch model windows</label>
+          <p class="help">Each field keeps its own context. Batching can use more device memory and change scores near a threshold. Compare with your workload before enabling it in production.</p>
+          <label for="timeout">Inference timeout per request (milliseconds)</label>
+          <input id="timeout" type="number" min="100" max="120000" value="30000">
+        </div>
+      </section>
+      <section aria-labelledby="custom-title">
+        <h2 id="custom-title">Custom words and rules</h2>
+        <fieldset id="words-fields" class="subfieldset">
+          <legend>Protected words</legend>
+          <label for="words">Words or phrases, one per line</label>
+          <textarea id="words" rows="3" spellcheck="false" placeholder="internal project name"></textarea>
+          <div class="inline-controls">
+            <label class="check"><input id="words-any-case" type="checkbox"> Ignore case</label>
+            <label class="check"><input id="words-whole" type="checkbox"> Match whole words</label>
+          </div>
+        </fieldset>
+        <fieldset id="rules-fields" class="subfieldset" aria-describedby="rules-help">
+          <legend>Custom rules</legend>
+          <p id="rules-help" class="help">Use a literal prefix and its following token, or a bounded Go (RE2) expression that consumes text. Rules sharing a kind use the same action.</p>
+          <div id="rules" class="entries"></div>
+          <button id="add-rule" class="secondary add-entry" type="button">Add rule</button>
+        </fieldset>
+      </section>
+      <section aria-labelledby="exceptions-title">
+        <h2 id="exceptions-title">Exclusions</h2>
+        <label for="allow">Exact values to exclude across all kinds, one per line</label>
+        <textarea id="allow" rows="3" spellcheck="false"></textarea>
+        <label class="check"><input id="allow-any-case" type="checkbox"> Ignore case for exact values</label>
+        <fieldset class="subfieldset" aria-describedby="exceptions-help">
+          <legend>Exceptions</legend>
+          <p id="exceptions-help" class="help">Choose a kind, or leave it blank to cover all kinds. Literal values and Go (RE2) expressions must match the entire detected value.</p>
+          <div id="exceptions" class="entries"></div>
+          <button id="add-exception" class="secondary add-entry" type="button">Add exception</button>
+        </fieldset>
+        <datalist id="kind-options"></datalist>
+      </section>
+      <section aria-labelledby="placeholder-title">
+        <h2 id="placeholder-title">Placeholder handling</h2>
+        <label class="check"><input id="keep-key-form" type="checkbox" aria-describedby="key-shape-risk"> Keep the format of recognized API keys</label>
+        <p id="key-shape-risk" class="help">Aliases keep the provider prefix and length. They can look like real credentials and trigger secret scanners. Standard placeholders are used by default. Existing aliases and placeholders remain restorable.</p>
+        <label for="placeholder-tag">Placeholder tag</label>
+        <input id="placeholder-tag" type="text" maxlength="32" value="S2API_MASK" spellcheck="false" autocomplete="off">
+        <p class="help">Use 1–32 ASCII letters, digits, hyphens, or underscores. The default note uses this tag.</p>
+        <label class="check"><input id="inject-placeholder-note" type="checkbox" checked> Inject a placeholder note into the system instructions</label>
+        <label for="placeholder-note">Injected note</label>
+        <textarea id="placeholder-note" rows="5" maxlength="4096" spellcheck="false">&lt;placeholder_instructions&gt;
 A placeholder like __S2API_MASK_ab12cd34…__ (shortened here) stands for a real value. Use the full placeholder exactly as written in replies and tool calls. The original value is restored automatically before your response reaches the client. Do not guess the value, substitute an example, or ask for confirmation just because it is masked.
 &lt;/placeholder_instructions&gt;</textarea>
-      <p class="help">The note is sent upstream only when at least one value is replaced by a placeholder. It is not added for unchanged requests or warn-only matches.</p>
-    </section>
-    <section aria-labelledby="models-title">
-      <h2 id="models-title">Model detection</h2>
-      <label for="mode">Where to run the detectors</label>
-      <select id="mode">
-        <option value="rules">Rules only</option>
-        <option value="external">External · trusted inference service</option>
-      </select>
-      <div id="model-options" hidden>
-        <p class="help">Models supplement the secret and personal data switches below. Enable personal data to find names and addresses. Select one or both detectors; a higher minimum score masks fewer matches.</p>
-        <p id="external-warning" class="notice" hidden>Selected text is sent to your operator’s HTTPS service and may contain personal data and secrets. Rules conceal already masked values first. If a detector is unavailable, requests are held back.</p>
-        <div class="detector">
-          <label class="check"><input id="astrlink-guard" type="checkbox" checked> AstrLink Guard</label>
-          <label>Minimum score<input id="guard-score" aria-label="AstrLink Guard minimum score" type="number" min="0" max="1" step="any" value="0.8"></label>
+        <p class="help">The note is sent upstream when at least one value is replaced by a standard placeholder.</p>
+      </section>
+      <section aria-labelledby="cache-title">
+        <h2 id="cache-title">Detection cache</h2>
+        <label for="cache-mode">Reuse detections for the same user, API key and group</label>
+        <select id="cache-mode">
+          <option value="off">Off · no cross-request reuse</option>
+          <option value="memory" selected>Memory · 10 minutes</option>
+          <option value="shared">Memory + shared encrypted storage · 1 hour</option>
+        </select>
+        <p class="help">Memory can reuse rule matches and model predictions. Shared storage additionally keeps encrypted model detections in the host’s Redis across replicas and restarts. Neither stores the input text. Missing or invalid entries require a fresh scan.</p>
+      </section>
+      <section aria-labelledby="retention-title">
+        <h2 id="retention-title">Encrypted mapping retention</h2>
+        <label for="retention">Days to keep encrypted mappings (1–90)</label>
+        <input id="retention" type="number" min="1" max="90" step="1" value="1">
+        <p class="help">Mappings are AES-GCM encrypted in host key-value storage. Identity is isolated by user, API key, and group. The stable key is stored only in the host’s encrypted plugin configuration and is preserved automatically. Save this configuration before enabling the plugin.</p>
+      </section>
+    </fieldset>
+    <section aria-labelledby="preview-title">
+      <h2 id="preview-title">Preview</h2>
+      <p id="preview-unavailable" class="help">Checking host support…</p>
+      <div id="preview-controls" hidden>
+        <p id="preview-help" class="help">Check the current draft on a plain-text sample. The sample stays out of the saved configuration. External inference requires confirmation from the host each time.</p>
+        <label for="preview-sample">Sample text</label>
+        <textarea id="preview-sample" rows="5" maxlength="16385" aria-describedby="preview-help preview-size" spellcheck="false" autocomplete="off"></textarea>
+        <div class="inline-controls preview-buttons">
+          <button id="preview-example" class="secondary" type="button">Use example</button>
+          <button id="preview-run" type="button" disabled>Run preview</button>
+          <span id="preview-size" class="help">0 / 16,384 bytes</span>
         </div>
-        <div class="detector">
-          <label class="check"><input id="privacy-filter" type="checkbox"> OpenAI Privacy Filter</label>
-          <label>Minimum score<input id="filter-score" aria-label="Privacy Filter minimum score" type="number" min="0" max="1" step="any" value="0.5"></label>
+        <p id="preview-status" role="status" aria-live="polite"></p>
+        <div id="preview-result" hidden>
+          <table class="hits" aria-label="Preview hits">
+            <thead><tr><th scope="col">Kind</th><th scope="col">Action</th><th scope="col">Count</th></tr></thead>
+            <tbody id="preview-hits"></tbody>
+          </table>
+          <p id="preview-warn" class="notice" hidden>Warn leaves the matched value as-is unless an overlapping match masks it.</p>
+          <div id="preview-output" hidden>
+            <h3>Transformed text</h3>
+            <pre id="preview-text" tabindex="0" aria-label="Transformed text"></pre>
+          </div>
         </div>
-        <div id="internal-options" hidden>
-          <label for="threads">CPU threads per model (0 = automatic)</label>
-          <input id="threads" type="number" min="0" max="256" value="0">
-          <p class="help">The native build requires Linux amd64 with system glibc. Install the selected weights and native libraries on every plugin host. No text is sent to a separate service. If a detector is unavailable, requests are held back.</p>
-        </div>
-        <label class="check"><input id="batching" type="checkbox"> Pack short fields and batch model windows</label>
-        <p class="help">Each field keeps its own context. Batching can use more device memory and change scores near a threshold. Compare with your workload before enabling it in production.</p>
-        <label for="timeout">Inference timeout per request (milliseconds)</label>
-        <input id="timeout" type="number" min="100" max="120000" value="30000">
       </div>
-    </section>
-    <section aria-labelledby="policy-title">
-      <h2 id="policy-title">Detection policy</h2>
-      <label class="check"><input id="secrets" type="checkbox"> Detect credentials and secrets</label>
-      <label class="check"><input id="personal" type="checkbox"> Detect personal data (email, phone, ID and card patterns, plus selected model categories)</label>
-      <label for="words">Literal words to protect (one per line)</label>
-      <textarea id="words" rows="4" maxlength="16384" spellcheck="false" placeholder="internal project name"></textarea>
-      <label class="check"><input id="words-any-case" type="checkbox"> Match custom words without case sensitivity</label>
-      <label for="rules">Custom rules (JSON array)</label>
-      <textarea id="rules" rows="5" spellcheck="false">[]</textarea>
-      <p class="help">Each rule has kind and exactly one of pattern or prefix. Patterns are bounded Go regular expressions and cannot match an empty string.</p>
-      <label for="allow">Whole values to exclude (one per line)</label>
-      <textarea id="allow" rows="3" spellcheck="false"></textarea>
-      <label for="action">Optional bulk action for all configured detector kinds</label>
-      <select id="action"><option value="preserve">Keep existing per-kind actions</option><option value="mask">Mask and restore in responses</option><option value="warn">Warn only (upstream sees the value)</option><option value="block">Block the request</option></select>
-    </section>
-    <section aria-labelledby="cache-title">
-      <h2 id="cache-title">Detection cache</h2>
-      <label for="cache-mode">Reuse detections for the same user, API key and group</label>
-      <select id="cache-mode">
-        <option value="off">Off · no cross-request reuse</option>
-        <option value="memory" selected>Memory · 10 minutes</option>
-        <option value="shared">Memory + shared encrypted storage · 1 hour</option>
-      </select>
-      <p class="help">Memory can reuse rule matches and model predictions. Shared storage additionally keeps encrypted model detections in the host’s Redis across replicas and restarts. Neither stores the input text. Missing or invalid entries require a fresh scan.</p>
-    </section>
-    <section aria-labelledby="retention-title">
-      <h2 id="retention-title">Encrypted mapping retention</h2>
-      <label for="retention">Days to keep encrypted mappings (1–90)</label>
-      <input id="retention" type="number" min="1" max="90" step="1" value="1">
-      <p class="help">Mappings are AES-GCM encrypted in host key-value storage. Identity is isolated by user, API key, and group. The stable key is stored only in the host’s encrypted plugin configuration and is preserved automatically; it is never displayed here. Save this configuration before enabling the plugin.</p>
     </section>
     <section aria-labelledby="status-title">
       <h2 id="status-title">Runtime status</h2>

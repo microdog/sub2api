@@ -25,9 +25,44 @@ Both packages support rules without inference. The **External** package contains
 
 Both variants use the same plugin ID and replace one another. The host preserves the saved configuration and reapplies it before accepting changes. **Before replacing Native with External**, save and test an external or rules-only policy on Native. Disable the plugin, upload the other package, then test and enable it. If an internal policy was left in place, reinstall Native on a glibc gateway to change it first. Do not delete the installation or rotate the mapping key to switch variants.
 
+## What to mask
+
+Version 0.5.0 adds individual detector switches. A group switch turns the group off without forgetting its selections. Existing policies keep their previous behavior: Secrets starts on, Personal data starts off, Infrastructure follows Personal data unless set independently, and Custom is enabled. **All newly added pattern detectors start off**, including when upgrading a policy with personal detection enabled.
+
+| Group | Existing detection | Additional opt-in rules |
+| --- | --- | --- |
+| Secrets | API keys, private key blocks, JWTs, passwords and named credentials | Wallet private keys and recovery phrases |
+| Personal data | Emails, phones, US SSNs, Chinese ID numbers, payment cards; models can also find names, addresses, dates and accounts | Labeled passports and birthdays, IBANs and labeled Chinese unified social credit codes |
+| Infrastructure | Model-detected IP addresses and URLs | Usernames in home paths, usernames and hostnames in supported contexts, public or private/local IPs, MAC addresses, device serials, cloud buckets and HTTP(S) URLs |
+| Custom | Literal words and administrator-defined prefixes or regular expressions | Optional whole-word matching and case-insensitive matching |
+
+**Choose an action for each kind:** Mask replaces and restores the value, Warn counts it without hiding it, and Block rejects the whole request. Disabling a detector is different from Warn. Independent rules may recognize overlapping text. For example, to leave all IPs alone, disable the model IP category and both IP pattern rules. If an address is inside a URL, the URL category can still mask it. Likewise, turning off the birthday rule does not turn off model detection of dates. A group or category switch controls which results are acted on, not which text a selected model can inspect.
+
+Wallet rules recognize supported prefix and checksum formats, not every possible export. A hex private key needs nearby key context to distinguish it from a hash. Recovery phrases require a cue and a run of English BIP39 words; this is not a checksum test. The IP patterns deliberately exclude documentation ranges and well-known public DNS resolvers. The home-path and bucket rules replace the user or bucket component, not the entire path. The plugin includes the English wordlist notice in `LICENSE.bip39` and adapted Magpie rule notices in `LICENSE.magpie`.
+
+### Custom rules and exceptions
+
+Use one word per line. Whole-word matching avoids fragments of identifiers and numbers. A custom rule has a kind (for example, `internal_ticket`) and either a prefix followed by a nonempty value, or a bounded Go regular expression that cannot match an empty string. Actions and switches are by kind; use a distinct name for each independently managed rule family. A custom rule with a built-in kind shares its action and individual switch, but follows the Custom group rather than the built-in detector’s group. You can store up to 256 words, 64 rules, 256 whole-value exclusions and 64 exceptions in a 256 KiB configuration.
+
+An allowlist entry exempts an exact field or detected value. Case-insensitive comparisons are opt-in. For narrower exceptions, select a kind and enter a literal or a regular expression matching the **entire detected value**. A rule such as `ops@[a-z]+\.example` for `email` will not exempt other kinds in the same sentence. Exceptions don't guarantee that another overlapping detection will leave a value intact.
+
+### Preserve API key format
+
+`policy.keep_key_form` is off by default. When enabled, an unambiguous API key or named credential can be replaced with a deterministic alias of the same byte length, provider prefix and supported syntax. This exposes the provider, length and repeated use. Treat aliases as sensitive text, not working credentials. They can trigger secret scanners. The option does not preserve the original key’s permissions, checksums or every character class.
+
+Supported shapes include common `sk-`, `sk-proj-`, `sk-ant-api03-`, `ghp_`, `github_pat_`, `glpat-`, `AIza`, `hf_`, `sk_live_`, `npm_`, `pypi-` and `SG.` keys. Keys longer than 256 bytes, unsupported formats such as AWS access key IDs or Slack tokens, short keys and ambiguous overlaps use ordinary placeholders. A request with only key aliases does not receive the placeholder note. A mixed request still does.
+
+Aliases restore through the same scoped, encrypted mappings as ordinary placeholders, including across sessions or after disabling this option, until mappings expire. Reading an alias from conversation history does not extend its lifetime. An unrecognized lookalike is not trusted as a replacement in a new request. Do not downgrade a plugin that still needs to restore aliases: older versions recognize only ordinary placeholders.
+
+### Preview before saving
+
+Preview a sample or enter up to 16 KiB of your own text. This tests the **unsaved** policy on one plain-text field, not a full API request. It shows text and counts by kind and action; blocked previews return counts without a body. Warning-only and unmatched values can be visible. System notes are omitted. Preview placeholders use a fresh key, so do not copy them into conversations.
+
+The gateway runs one preview at a time per replica, with a 45-second deadline. A separate plugin process evaluates the draft without applying it, contacting an LLM provider, writing mappings or reusing detection caches. If no enabled category uses the selected models, choose **Rules only** instead. The sample goes to the gateway. External mode also requires confirmation in the parent admin page before remaining text can go to the configured inference worker. Use synthetic text when possible; keep request body capture off in reverse proxies, inference services and tracing tools. The updated host omits preview and plugin configuration request bodies from admin audits. Preview requires both the updated host and plugin; older hosts can still save settings but should be upgraded before entering sensitive rules. Back up the old configuration before enabling new controls: older plugins do not understand the added settings.
+
 ## Model detection (Linux)
 
-The plugin defaults to **Rules only**. Saved rule-only policies keep their mapping key, actions and format. Choose **Internal** or **External** in the plugin settings, select AstrLink Guard, OpenAI Privacy Filter, or both, and set a minimum score for each. The initial scores are 0.8 and 0.5 respectively. They are not interchangeable calibrations. Enable **Detect personal data** for names, addresses, dates, email, phones, accounts, payment cards, IPs and URLs. **Detect credentials and secrets** controls model secret detections. Higher thresholds sacrifice recall. Neither model recognizes every category.
+The plugin defaults to **Rules only**. Choose **Internal** or **External**, select AstrLink Guard, OpenAI Privacy Filter, or both, and set a minimum score for each. The initial scores are 0.8 and 0.5 respectively. They are not interchangeable calibrations. A category override replaces the selected models’ minimum for that kind, including on cache hits. A score exactly at the minimum qualifies. Clear the override to inherit model defaults. Higher thresholds sacrifice recall. Neither model recognizes every category.
 
 Both modes run exactly the same request selection, policy, threshold, overlap, allowlist and restoration logic. Rules run first. A rule block or invalid structure prevents any model call. The plugin omits excluded whole fields and conceals rule-masked spans and existing placeholders with byte-length-preserving spaces. Warning-only values and allowed substrings inside a larger field can still appear in detector input. Models scan each remaining field separately. Results are combined before replacements; overlapping masks form a single reversible value. Per-kind actions use `person`, `address`, `date`, `email`, `phone`, `account`, `bank_card`, `ip_address`, `url` and `named_secret`. A model block rejects the request before upstream transmission. Model version, quantization, device arithmetic and threshold choice can change detections.
 

@@ -147,6 +147,30 @@ export async function test(id: number): Promise<PluginTestResult> {
   return data
 }
 
+export interface PluginPreviewResult {
+  text: string
+  blocked: boolean
+  hits: { kind: string; action: string; count: number }[]
+}
+
+interface PluginPreviewRequest {
+  config: Record<string, unknown>
+  text: string
+  allow_external: boolean
+}
+
+export async function preview(
+  id: number,
+  request: PluginPreviewRequest,
+  signal: AbortSignal
+): Promise<PluginPreviewResult> {
+  const { data } = await apiClient.post<PluginPreviewResult>(`/admin/plugins/${id}/preview`, request, {
+    signal,
+    timeout: 50000
+  })
+  return data
+}
+
 export async function status(id: number): Promise<PluginStatusResult> {
   const { data } = await apiClient.get<PluginStatusResult>(`/admin/plugins/${id}/status`)
   return data
@@ -166,6 +190,7 @@ export default {
   getConfig,
   saveConfig,
   test,
+  preview,
   status,
   createUISession
 }

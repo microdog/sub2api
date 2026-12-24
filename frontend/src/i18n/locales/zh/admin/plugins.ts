@@ -43,6 +43,11 @@ export default {
     confirmUninstall: '确定卸载此插件吗？插件必须先停用。此操作会移除安装文件和配置。',
     confirmUntested: '该插件兼容当前版本范围，但未声明已测试当前 Sub2API 版本。确定承担风险并启用吗？',
     fileRequired: '请选择 .s2plugin 文件',
+    previewExternalTitle: '使用外部推理服务进行预览？',
+    previewExternalMessage: '已配置的外部推理服务可能收到包含个人数据或敏感信息的示例文本。',
+    previewExternalConfirm: '运行外部预览',
+    previewInvalid: '请输入不超过 16 KiB 的示例文本，并提供不超过 256 KiB 的配置对象。',
+    previewFailed: '无法运行内容预览。',
     bridgeRejected: '插件 UI 消息校验失败',
     onlyOpenAI: '传输作用范围：OpenAI OAuth。内容处理使用独立的网关级能力。',
     noAccountCoupling: '传输作用域为平台和账号类型；内容处理应用于受支持的网关文本请求，无需逐个账号设置。'

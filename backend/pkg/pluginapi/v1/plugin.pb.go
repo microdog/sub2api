@@ -2603,6 +2603,128 @@ func (x *ResolveOutboundIdentityResponse) GetHeaders() map[string]*HeaderValues 
 	return nil
 }
 
+type ContentPreviewRequest struct {
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	ConfigJson []byte                 `protobuf:"bytes,1,opt,name=config_json,json=configJson,proto3" json:"config_json,omitempty"`
+	Text       string                 `protobuf:"bytes,2,opt,name=text,proto3" json:"text,omitempty"`
+	// Granted per preview by the authenticated parent UI, never by the iframe.
+	AllowExternal bool `protobuf:"varint,3,opt,name=allow_external,json=allowExternal,proto3" json:"allow_external,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ContentPreviewRequest) Reset() {
+	*x = ContentPreviewRequest{}
+	mi := &file_plugin_proto_msgTypes[38]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ContentPreviewRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ContentPreviewRequest) ProtoMessage() {}
+
+func (x *ContentPreviewRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_plugin_proto_msgTypes[38]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ContentPreviewRequest.ProtoReflect.Descriptor instead.
+func (*ContentPreviewRequest) Descriptor() ([]byte, []int) {
+	return file_plugin_proto_rawDescGZIP(), []int{38}
+}
+
+func (x *ContentPreviewRequest) GetConfigJson() []byte {
+	if x != nil {
+		return x.ConfigJson
+	}
+	return nil
+}
+
+func (x *ContentPreviewRequest) GetText() string {
+	if x != nil {
+		return x.Text
+	}
+	return ""
+}
+
+func (x *ContentPreviewRequest) GetAllowExternal() bool {
+	if x != nil {
+		return x.AllowExternal
+	}
+	return false
+}
+
+type ContentPreviewResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Potentially sensitive. Empty when blocked. Do not log, cache or broadcast.
+	Text          string        `protobuf:"bytes,1,opt,name=text,proto3" json:"text,omitempty"`
+	Blocked       bool          `protobuf:"varint,2,opt,name=blocked,proto3" json:"blocked,omitempty"`
+	Hits          []*ContentHit `protobuf:"bytes,3,rep,name=hits,proto3" json:"hits,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ContentPreviewResponse) Reset() {
+	*x = ContentPreviewResponse{}
+	mi := &file_plugin_proto_msgTypes[39]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ContentPreviewResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ContentPreviewResponse) ProtoMessage() {}
+
+func (x *ContentPreviewResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_plugin_proto_msgTypes[39]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ContentPreviewResponse.ProtoReflect.Descriptor instead.
+func (*ContentPreviewResponse) Descriptor() ([]byte, []int) {
+	return file_plugin_proto_rawDescGZIP(), []int{39}
+}
+
+func (x *ContentPreviewResponse) GetText() string {
+	if x != nil {
+		return x.Text
+	}
+	return ""
+}
+
+func (x *ContentPreviewResponse) GetBlocked() bool {
+	if x != nil {
+		return x.Blocked
+	}
+	return false
+}
+
+func (x *ContentPreviewResponse) GetHits() []*ContentHit {
+	if x != nil {
+		return x.Hits
+	}
+	return nil
+}
+
 var File_plugin_proto protoreflect.FileDescriptor
 
 const file_plugin_proto_rawDesc = "" +
@@ -2804,7 +2926,16 @@ const file_plugin_proto_rawDesc = "" +
 	"\aheaders\x18\a \x03(\v2?.sub2api.plugin.v1.ResolveOutboundIdentityResponse.HeadersEntryR\aheaders\x1a[\n" +
 	"\fHeadersEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x125\n" +
-	"\x05value\x18\x02 \x01(\v2\x1f.sub2api.plugin.v1.HeaderValuesR\x05value:\x028\x012\x95\x05\n" +
+	"\x05value\x18\x02 \x01(\v2\x1f.sub2api.plugin.v1.HeaderValuesR\x05value:\x028\x01\"s\n" +
+	"\x15ContentPreviewRequest\x12\x1f\n" +
+	"\vconfig_json\x18\x01 \x01(\fR\n" +
+	"configJson\x12\x12\n" +
+	"\x04text\x18\x02 \x01(\tR\x04text\x12%\n" +
+	"\x0eallow_external\x18\x03 \x01(\bR\rallowExternal\"y\n" +
+	"\x16ContentPreviewResponse\x12\x12\n" +
+	"\x04text\x18\x01 \x01(\tR\x04text\x12\x18\n" +
+	"\ablocked\x18\x02 \x01(\bR\ablocked\x121\n" +
+	"\x04hits\x18\x03 \x03(\v2\x1d.sub2api.plugin.v1.ContentHitR\x04hits2\x95\x05\n" +
 	"\x0fTransportPlugin\x12P\n" +
 	"\aGetInfo\x12!.sub2api.plugin.v1.GetInfoRequest\x1a\".sub2api.plugin.v1.GetInfoResponse\x12M\n" +
 	"\x06Health\x12 .sub2api.plugin.v1.HealthRequest\x1a!.sub2api.plugin.v1.HealthResponse\x12e\n" +
@@ -2813,7 +2944,7 @@ const file_plugin_proto_rawDesc = "" +
 	"\n" +
 	"TestConfig\x12$.sub2api.plugin.v1.TestConfigRequest\x1a%.sub2api.plugin.v1.TestConfigResponse\x12T\n" +
 	"\aForward\x12!.sub2api.plugin.v1.ForwardRequest\x1a\".sub2api.plugin.v1.ForwardResponse(\x010\x01\x12k\n" +
-	"\x10InitHostServices\x12*.sub2api.plugin.v1.InitHostServicesRequest\x1a+.sub2api.plugin.v1.InitHostServicesResponse2\xa1\x05\n" +
+	"\x10InitHostServices\x12*.sub2api.plugin.v1.InitHostServicesRequest\x1a+.sub2api.plugin.v1.InitHostServicesResponse2\x81\x06\n" +
 	"\rContentPlugin\x12P\n" +
 	"\aGetInfo\x12!.sub2api.plugin.v1.GetInfoRequest\x1a\".sub2api.plugin.v1.GetInfoResponse\x12M\n" +
 	"\x06Health\x12 .sub2api.plugin.v1.HealthRequest\x1a!.sub2api.plugin.v1.HealthResponse\x12e\n" +
@@ -2822,7 +2953,8 @@ const file_plugin_proto_rawDesc = "" +
 	"\n" +
 	"TestConfig\x12$.sub2api.plugin.v1.TestConfigRequest\x1a%.sub2api.plugin.v1.TestConfigResponse\x12k\n" +
 	"\x10InitHostServices\x12*.sub2api.plugin.v1.InitHostServicesRequest\x1a+.sub2api.plugin.v1.InitHostServicesResponse\x12b\n" +
-	"\aProcess\x12(.sub2api.plugin.v1.ContentProcessRequest\x1a).sub2api.plugin.v1.ContentProcessResponse(\x010\x012\xad\x04\n" +
+	"\aProcess\x12(.sub2api.plugin.v1.ContentProcessRequest\x1a).sub2api.plugin.v1.ContentProcessResponse(\x010\x01\x12^\n" +
+	"\aPreview\x12(.sub2api.plugin.v1.ContentPreviewRequest\x1a).sub2api.plugin.v1.ContentPreviewResponse2\xad\x04\n" +
 	"\vHostService\x12J\n" +
 	"\x05KVGet\x12\x1f.sub2api.plugin.v1.KVGetRequest\x1a .sub2api.plugin.v1.KVGetResponse\x12J\n" +
 	"\x05KVSet\x12\x1f.sub2api.plugin.v1.KVSetRequest\x1a .sub2api.plugin.v1.KVSetResponse\x12S\n" +
@@ -2843,7 +2975,7 @@ func file_plugin_proto_rawDescGZIP() []byte {
 	return file_plugin_proto_rawDescData
 }
 
-var file_plugin_proto_msgTypes = make([]protoimpl.MessageInfo, 42)
+var file_plugin_proto_msgTypes = make([]protoimpl.MessageInfo, 44)
 var file_plugin_proto_goTypes = []any{
 	(*ContentRequestStart)(nil),             // 0: sub2api.plugin.v1.ContentRequestStart
 	(*ContentResponseStart)(nil),            // 1: sub2api.plugin.v1.ContentResponseStart
@@ -2883,74 +3015,79 @@ var file_plugin_proto_goTypes = []any{
 	(*AccountInfo)(nil),                     // 35: sub2api.plugin.v1.AccountInfo
 	(*ResolveOutboundIdentityRequest)(nil),  // 36: sub2api.plugin.v1.ResolveOutboundIdentityRequest
 	(*ResolveOutboundIdentityResponse)(nil), // 37: sub2api.plugin.v1.ResolveOutboundIdentityResponse
-	nil,                                     // 38: sub2api.plugin.v1.ContentResponseStart.HeadersEntry
-	nil,                                     // 39: sub2api.plugin.v1.ForwardRequestStart.HeadersEntry
-	nil,                                     // 40: sub2api.plugin.v1.ForwardResponseStart.HeadersEntry
-	nil,                                     // 41: sub2api.plugin.v1.ResolveOutboundIdentityResponse.HeadersEntry
+	(*ContentPreviewRequest)(nil),           // 38: sub2api.plugin.v1.ContentPreviewRequest
+	(*ContentPreviewResponse)(nil),          // 39: sub2api.plugin.v1.ContentPreviewResponse
+	nil,                                     // 40: sub2api.plugin.v1.ContentResponseStart.HeadersEntry
+	nil,                                     // 41: sub2api.plugin.v1.ForwardRequestStart.HeadersEntry
+	nil,                                     // 42: sub2api.plugin.v1.ForwardResponseStart.HeadersEntry
+	nil,                                     // 43: sub2api.plugin.v1.ResolveOutboundIdentityResponse.HeadersEntry
 }
 var file_plugin_proto_depIdxs = []int32{
-	38, // 0: sub2api.plugin.v1.ContentResponseStart.headers:type_name -> sub2api.plugin.v1.ContentResponseStart.HeadersEntry
+	40, // 0: sub2api.plugin.v1.ContentResponseStart.headers:type_name -> sub2api.plugin.v1.ContentResponseStart.HeadersEntry
 	0,  // 1: sub2api.plugin.v1.ContentProcessRequest.start:type_name -> sub2api.plugin.v1.ContentRequestStart
 	1,  // 2: sub2api.plugin.v1.ContentProcessRequest.response_start:type_name -> sub2api.plugin.v1.ContentResponseStart
 	3,  // 3: sub2api.plugin.v1.ContentDecision.hits:type_name -> sub2api.plugin.v1.ContentHit
 	4,  // 4: sub2api.plugin.v1.ContentProcessResponse.decision:type_name -> sub2api.plugin.v1.ContentDecision
-	39, // 5: sub2api.plugin.v1.ForwardRequestStart.headers:type_name -> sub2api.plugin.v1.ForwardRequestStart.HeadersEntry
+	41, // 5: sub2api.plugin.v1.ForwardRequestStart.headers:type_name -> sub2api.plugin.v1.ForwardRequestStart.HeadersEntry
 	17, // 6: sub2api.plugin.v1.ForwardRequest.start:type_name -> sub2api.plugin.v1.ForwardRequestStart
-	40, // 7: sub2api.plugin.v1.ForwardResponseStart.headers:type_name -> sub2api.plugin.v1.ForwardResponseStart.HeadersEntry
+	42, // 7: sub2api.plugin.v1.ForwardResponseStart.headers:type_name -> sub2api.plugin.v1.ForwardResponseStart.HeadersEntry
 	19, // 8: sub2api.plugin.v1.ForwardResponse.start:type_name -> sub2api.plugin.v1.ForwardResponseStart
 	20, // 9: sub2api.plugin.v1.ForwardResponse.end:type_name -> sub2api.plugin.v1.ForwardResponseEnd
 	21, // 10: sub2api.plugin.v1.ForwardResponse.error:type_name -> sub2api.plugin.v1.ForwardResponseError
 	35, // 11: sub2api.plugin.v1.ListAccountsResponse.accounts:type_name -> sub2api.plugin.v1.AccountInfo
-	41, // 12: sub2api.plugin.v1.ResolveOutboundIdentityResponse.headers:type_name -> sub2api.plugin.v1.ResolveOutboundIdentityResponse.HeadersEntry
-	16, // 13: sub2api.plugin.v1.ContentResponseStart.HeadersEntry.value:type_name -> sub2api.plugin.v1.HeaderValues
-	16, // 14: sub2api.plugin.v1.ForwardRequestStart.HeadersEntry.value:type_name -> sub2api.plugin.v1.HeaderValues
-	16, // 15: sub2api.plugin.v1.ForwardResponseStart.HeadersEntry.value:type_name -> sub2api.plugin.v1.HeaderValues
-	16, // 16: sub2api.plugin.v1.ResolveOutboundIdentityResponse.HeadersEntry.value:type_name -> sub2api.plugin.v1.HeaderValues
-	6,  // 17: sub2api.plugin.v1.TransportPlugin.GetInfo:input_type -> sub2api.plugin.v1.GetInfoRequest
-	8,  // 18: sub2api.plugin.v1.TransportPlugin.Health:input_type -> sub2api.plugin.v1.HealthRequest
-	10, // 19: sub2api.plugin.v1.TransportPlugin.ValidateConfig:input_type -> sub2api.plugin.v1.ValidateConfigRequest
-	12, // 20: sub2api.plugin.v1.TransportPlugin.ApplyConfig:input_type -> sub2api.plugin.v1.ApplyConfigRequest
-	14, // 21: sub2api.plugin.v1.TransportPlugin.TestConfig:input_type -> sub2api.plugin.v1.TestConfigRequest
-	18, // 22: sub2api.plugin.v1.TransportPlugin.Forward:input_type -> sub2api.plugin.v1.ForwardRequest
-	23, // 23: sub2api.plugin.v1.TransportPlugin.InitHostServices:input_type -> sub2api.plugin.v1.InitHostServicesRequest
-	6,  // 24: sub2api.plugin.v1.ContentPlugin.GetInfo:input_type -> sub2api.plugin.v1.GetInfoRequest
-	8,  // 25: sub2api.plugin.v1.ContentPlugin.Health:input_type -> sub2api.plugin.v1.HealthRequest
-	10, // 26: sub2api.plugin.v1.ContentPlugin.ValidateConfig:input_type -> sub2api.plugin.v1.ValidateConfigRequest
-	12, // 27: sub2api.plugin.v1.ContentPlugin.ApplyConfig:input_type -> sub2api.plugin.v1.ApplyConfigRequest
-	14, // 28: sub2api.plugin.v1.ContentPlugin.TestConfig:input_type -> sub2api.plugin.v1.TestConfigRequest
-	23, // 29: sub2api.plugin.v1.ContentPlugin.InitHostServices:input_type -> sub2api.plugin.v1.InitHostServicesRequest
-	2,  // 30: sub2api.plugin.v1.ContentPlugin.Process:input_type -> sub2api.plugin.v1.ContentProcessRequest
-	25, // 31: sub2api.plugin.v1.HostService.KVGet:input_type -> sub2api.plugin.v1.KVGetRequest
-	27, // 32: sub2api.plugin.v1.HostService.KVSet:input_type -> sub2api.plugin.v1.KVSetRequest
-	29, // 33: sub2api.plugin.v1.HostService.KVDelete:input_type -> sub2api.plugin.v1.KVDeleteRequest
-	31, // 34: sub2api.plugin.v1.HostService.KVList:input_type -> sub2api.plugin.v1.KVListRequest
-	33, // 35: sub2api.plugin.v1.HostService.ListAccounts:input_type -> sub2api.plugin.v1.ListAccountsRequest
-	36, // 36: sub2api.plugin.v1.HostService.ResolveOutboundIdentity:input_type -> sub2api.plugin.v1.ResolveOutboundIdentityRequest
-	7,  // 37: sub2api.plugin.v1.TransportPlugin.GetInfo:output_type -> sub2api.plugin.v1.GetInfoResponse
-	9,  // 38: sub2api.plugin.v1.TransportPlugin.Health:output_type -> sub2api.plugin.v1.HealthResponse
-	11, // 39: sub2api.plugin.v1.TransportPlugin.ValidateConfig:output_type -> sub2api.plugin.v1.ValidateConfigResponse
-	13, // 40: sub2api.plugin.v1.TransportPlugin.ApplyConfig:output_type -> sub2api.plugin.v1.ApplyConfigResponse
-	15, // 41: sub2api.plugin.v1.TransportPlugin.TestConfig:output_type -> sub2api.plugin.v1.TestConfigResponse
-	22, // 42: sub2api.plugin.v1.TransportPlugin.Forward:output_type -> sub2api.plugin.v1.ForwardResponse
-	24, // 43: sub2api.plugin.v1.TransportPlugin.InitHostServices:output_type -> sub2api.plugin.v1.InitHostServicesResponse
-	7,  // 44: sub2api.plugin.v1.ContentPlugin.GetInfo:output_type -> sub2api.plugin.v1.GetInfoResponse
-	9,  // 45: sub2api.plugin.v1.ContentPlugin.Health:output_type -> sub2api.plugin.v1.HealthResponse
-	11, // 46: sub2api.plugin.v1.ContentPlugin.ValidateConfig:output_type -> sub2api.plugin.v1.ValidateConfigResponse
-	13, // 47: sub2api.plugin.v1.ContentPlugin.ApplyConfig:output_type -> sub2api.plugin.v1.ApplyConfigResponse
-	15, // 48: sub2api.plugin.v1.ContentPlugin.TestConfig:output_type -> sub2api.plugin.v1.TestConfigResponse
-	24, // 49: sub2api.plugin.v1.ContentPlugin.InitHostServices:output_type -> sub2api.plugin.v1.InitHostServicesResponse
-	5,  // 50: sub2api.plugin.v1.ContentPlugin.Process:output_type -> sub2api.plugin.v1.ContentProcessResponse
-	26, // 51: sub2api.plugin.v1.HostService.KVGet:output_type -> sub2api.plugin.v1.KVGetResponse
-	28, // 52: sub2api.plugin.v1.HostService.KVSet:output_type -> sub2api.plugin.v1.KVSetResponse
-	30, // 53: sub2api.plugin.v1.HostService.KVDelete:output_type -> sub2api.plugin.v1.KVDeleteResponse
-	32, // 54: sub2api.plugin.v1.HostService.KVList:output_type -> sub2api.plugin.v1.KVListResponse
-	34, // 55: sub2api.plugin.v1.HostService.ListAccounts:output_type -> sub2api.plugin.v1.ListAccountsResponse
-	37, // 56: sub2api.plugin.v1.HostService.ResolveOutboundIdentity:output_type -> sub2api.plugin.v1.ResolveOutboundIdentityResponse
-	37, // [37:57] is the sub-list for method output_type
-	17, // [17:37] is the sub-list for method input_type
-	17, // [17:17] is the sub-list for extension type_name
-	17, // [17:17] is the sub-list for extension extendee
-	0,  // [0:17] is the sub-list for field type_name
+	43, // 12: sub2api.plugin.v1.ResolveOutboundIdentityResponse.headers:type_name -> sub2api.plugin.v1.ResolveOutboundIdentityResponse.HeadersEntry
+	3,  // 13: sub2api.plugin.v1.ContentPreviewResponse.hits:type_name -> sub2api.plugin.v1.ContentHit
+	16, // 14: sub2api.plugin.v1.ContentResponseStart.HeadersEntry.value:type_name -> sub2api.plugin.v1.HeaderValues
+	16, // 15: sub2api.plugin.v1.ForwardRequestStart.HeadersEntry.value:type_name -> sub2api.plugin.v1.HeaderValues
+	16, // 16: sub2api.plugin.v1.ForwardResponseStart.HeadersEntry.value:type_name -> sub2api.plugin.v1.HeaderValues
+	16, // 17: sub2api.plugin.v1.ResolveOutboundIdentityResponse.HeadersEntry.value:type_name -> sub2api.plugin.v1.HeaderValues
+	6,  // 18: sub2api.plugin.v1.TransportPlugin.GetInfo:input_type -> sub2api.plugin.v1.GetInfoRequest
+	8,  // 19: sub2api.plugin.v1.TransportPlugin.Health:input_type -> sub2api.plugin.v1.HealthRequest
+	10, // 20: sub2api.plugin.v1.TransportPlugin.ValidateConfig:input_type -> sub2api.plugin.v1.ValidateConfigRequest
+	12, // 21: sub2api.plugin.v1.TransportPlugin.ApplyConfig:input_type -> sub2api.plugin.v1.ApplyConfigRequest
+	14, // 22: sub2api.plugin.v1.TransportPlugin.TestConfig:input_type -> sub2api.plugin.v1.TestConfigRequest
+	18, // 23: sub2api.plugin.v1.TransportPlugin.Forward:input_type -> sub2api.plugin.v1.ForwardRequest
+	23, // 24: sub2api.plugin.v1.TransportPlugin.InitHostServices:input_type -> sub2api.plugin.v1.InitHostServicesRequest
+	6,  // 25: sub2api.plugin.v1.ContentPlugin.GetInfo:input_type -> sub2api.plugin.v1.GetInfoRequest
+	8,  // 26: sub2api.plugin.v1.ContentPlugin.Health:input_type -> sub2api.plugin.v1.HealthRequest
+	10, // 27: sub2api.plugin.v1.ContentPlugin.ValidateConfig:input_type -> sub2api.plugin.v1.ValidateConfigRequest
+	12, // 28: sub2api.plugin.v1.ContentPlugin.ApplyConfig:input_type -> sub2api.plugin.v1.ApplyConfigRequest
+	14, // 29: sub2api.plugin.v1.ContentPlugin.TestConfig:input_type -> sub2api.plugin.v1.TestConfigRequest
+	23, // 30: sub2api.plugin.v1.ContentPlugin.InitHostServices:input_type -> sub2api.plugin.v1.InitHostServicesRequest
+	2,  // 31: sub2api.plugin.v1.ContentPlugin.Process:input_type -> sub2api.plugin.v1.ContentProcessRequest
+	38, // 32: sub2api.plugin.v1.ContentPlugin.Preview:input_type -> sub2api.plugin.v1.ContentPreviewRequest
+	25, // 33: sub2api.plugin.v1.HostService.KVGet:input_type -> sub2api.plugin.v1.KVGetRequest
+	27, // 34: sub2api.plugin.v1.HostService.KVSet:input_type -> sub2api.plugin.v1.KVSetRequest
+	29, // 35: sub2api.plugin.v1.HostService.KVDelete:input_type -> sub2api.plugin.v1.KVDeleteRequest
+	31, // 36: sub2api.plugin.v1.HostService.KVList:input_type -> sub2api.plugin.v1.KVListRequest
+	33, // 37: sub2api.plugin.v1.HostService.ListAccounts:input_type -> sub2api.plugin.v1.ListAccountsRequest
+	36, // 38: sub2api.plugin.v1.HostService.ResolveOutboundIdentity:input_type -> sub2api.plugin.v1.ResolveOutboundIdentityRequest
+	7,  // 39: sub2api.plugin.v1.TransportPlugin.GetInfo:output_type -> sub2api.plugin.v1.GetInfoResponse
+	9,  // 40: sub2api.plugin.v1.TransportPlugin.Health:output_type -> sub2api.plugin.v1.HealthResponse
+	11, // 41: sub2api.plugin.v1.TransportPlugin.ValidateConfig:output_type -> sub2api.plugin.v1.ValidateConfigResponse
+	13, // 42: sub2api.plugin.v1.TransportPlugin.ApplyConfig:output_type -> sub2api.plugin.v1.ApplyConfigResponse
+	15, // 43: sub2api.plugin.v1.TransportPlugin.TestConfig:output_type -> sub2api.plugin.v1.TestConfigResponse
+	22, // 44: sub2api.plugin.v1.TransportPlugin.Forward:output_type -> sub2api.plugin.v1.ForwardResponse
+	24, // 45: sub2api.plugin.v1.TransportPlugin.InitHostServices:output_type -> sub2api.plugin.v1.InitHostServicesResponse
+	7,  // 46: sub2api.plugin.v1.ContentPlugin.GetInfo:output_type -> sub2api.plugin.v1.GetInfoResponse
+	9,  // 47: sub2api.plugin.v1.ContentPlugin.Health:output_type -> sub2api.plugin.v1.HealthResponse
+	11, // 48: sub2api.plugin.v1.ContentPlugin.ValidateConfig:output_type -> sub2api.plugin.v1.ValidateConfigResponse
+	13, // 49: sub2api.plugin.v1.ContentPlugin.ApplyConfig:output_type -> sub2api.plugin.v1.ApplyConfigResponse
+	15, // 50: sub2api.plugin.v1.ContentPlugin.TestConfig:output_type -> sub2api.plugin.v1.TestConfigResponse
+	24, // 51: sub2api.plugin.v1.ContentPlugin.InitHostServices:output_type -> sub2api.plugin.v1.InitHostServicesResponse
+	5,  // 52: sub2api.plugin.v1.ContentPlugin.Process:output_type -> sub2api.plugin.v1.ContentProcessResponse
+	39, // 53: sub2api.plugin.v1.ContentPlugin.Preview:output_type -> sub2api.plugin.v1.ContentPreviewResponse
+	26, // 54: sub2api.plugin.v1.HostService.KVGet:output_type -> sub2api.plugin.v1.KVGetResponse
+	28, // 55: sub2api.plugin.v1.HostService.KVSet:output_type -> sub2api.plugin.v1.KVSetResponse
+	30, // 56: sub2api.plugin.v1.HostService.KVDelete:output_type -> sub2api.plugin.v1.KVDeleteResponse
+	32, // 57: sub2api.plugin.v1.HostService.KVList:output_type -> sub2api.plugin.v1.KVListResponse
+	34, // 58: sub2api.plugin.v1.HostService.ListAccounts:output_type -> sub2api.plugin.v1.ListAccountsResponse
+	37, // 59: sub2api.plugin.v1.HostService.ResolveOutboundIdentity:output_type -> sub2api.plugin.v1.ResolveOutboundIdentityResponse
+	39, // [39:60] is the sub-list for method output_type
+	18, // [18:39] is the sub-list for method input_type
+	18, // [18:18] is the sub-list for extension type_name
+	18, // [18:18] is the sub-list for extension extendee
+	0,  // [0:18] is the sub-list for field type_name
 }
 
 func init() { file_plugin_proto_init() }
@@ -2991,7 +3128,7 @@ func file_plugin_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_plugin_proto_rawDesc), len(file_plugin_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   42,
+			NumMessages:   44,
 			NumExtensions: 0,
 			NumServices:   3,
 		},

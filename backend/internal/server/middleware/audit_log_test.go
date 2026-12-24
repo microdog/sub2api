@@ -3,8 +3,11 @@ package middleware
 import (
 	"bytes"
 	"context"
+	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -13,6 +16,42 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 )
+
+func TestPluginPreviewAndConfigAuditOmitSensitivePayloads(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	repository := &auditCaptureRepository{}
+	auditService := service.NewAuditLogService(repository, nil)
+	auditService.Start()
+	router := gin.New()
+	router.Use(gin.HandlerFunc(NewAuditLogMiddleware(auditService)))
+	for _, method := range []string{http.MethodPost, http.MethodPut} {
+		path := "/api/v1/admin/plugins/:id/preview"
+		if method == http.MethodPut {
+			path = "/api/v1/admin/plugins/:id/config"
+		}
+		router.Handle(method, path, func(c *gin.Context) {
+			body, err := io.ReadAll(c.Request.Body)
+			require.NoError(t, err)
+			require.Contains(t, string(body), "plugin-audit-sensitive-canary")
+			c.JSON(http.StatusBadRequest, gin.H{"message": "static error"})
+		})
+		requestPath := strings.Replace(path, ":id", "plugin-audit-sensitive-canary", 1)
+		request := httptest.NewRequest(method, requestPath+"?sample=plugin-audit-sensitive-canary", bytes.NewBufferString(`{"text":"plugin-audit-sensitive-canary","config":{"words":["plugin-audit-sensitive-canary"]}}`))
+		request.Header.Set("Content-Type", "application/json")
+		recorder := httptest.NewRecorder()
+		router.ServeHTTP(recorder, request)
+		require.Equal(t, http.StatusBadRequest, recorder.Code)
+	}
+	auditService.Stop()
+	require.Len(t, repository.logs, 2)
+	for _, entry := range repository.logs {
+		require.Equal(t, "<credential-bearing body omitted>", entry.RequestBody)
+		encoded, err := json.Marshal(entry)
+		require.NoError(t, err)
+		require.NotContains(t, string(encoded), "plugin-audit-sensitive-canary")
+		require.Equal(t, http.StatusBadRequest, entry.StatusCode)
+	}
+}
 
 func TestDeriveAuditAction(t *testing.T) {
 	cases := []struct {

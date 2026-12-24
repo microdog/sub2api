@@ -51,6 +51,7 @@ func packageFixture(t *testing.T, native bool) (options, ed25519.PublicKey) {
 		"LICENSE":                            "Privacy Mask license fixture\n",
 		"COPYING":                            "GNU General Public License fixture\n",
 		"backend/pkg/masking/LICENSE.magpie": "Magpie MIT license fixture\n",
+		"backend/pkg/masking/LICENSE.bip39":  "BIP39 MIT license fixture\n",
 	} {
 		path := filepath.Join(root, filepath.FromSlash(name))
 		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
@@ -114,13 +115,17 @@ func TestPackagerSignsManifestAndHashesEveryPackageFile(t *testing.T) {
 			if value.Name != "Privacy Mask ("+variant.name+")" || !strings.Contains(value.Description, variant.description) {
 				t.Fatalf("incorrect variant metadata: %#v", value)
 			}
-			if string(entries["ui/build.js"]) != variant.script {
-				t.Fatalf("capability script does not match variant: %q", entries["ui/build.js"])
+			payload, variantOK := bytes.CutPrefix(entries["ui/build.js"], []byte(variant.script+"globalThis.privacyMaskCategories = "))
+			payload, suffixOK := bytes.CutSuffix(payload, []byte(";\n"))
+			var categories []struct{ Kind string }
+			if !variantOK || !suffixOK || json.Unmarshal(payload, &categories) != nil || len(categories) == 0 {
+				t.Fatalf("missing or invalid packaged detector catalog for %s", variant.name)
 			}
 			for name, source := range map[string]string{
 				"LICENSE":        "LICENSE",
 				"COPYING":        "COPYING",
 				"LICENSE.magpie": "backend/pkg/masking/LICENSE.magpie",
+				"LICENSE.bip39":  "backend/pkg/masking/LICENSE.bip39",
 			} {
 				want, err := os.ReadFile(filepath.Join(config.root, filepath.FromSlash(source)))
 				if err != nil {
@@ -189,7 +194,7 @@ func TestGeneratedArchiveInstallsThroughHostVerifier(t *testing.T) {
 			if installed.State != service.PluginStateDisabled || installed.SignatureStatus != service.PluginSignatureTrusted || !installed.Compatibility.Compatible {
 				t.Fatalf("host install state/verification mismatch: state=%s signature=%s compatible=%v", installed.State, installed.SignatureStatus, installed.Compatibility.Compatible)
 			}
-			for _, name := range []string{"manifest.json", "ui/build.js", "LICENSE", "COPYING", "LICENSE.magpie"} {
+			for _, name := range []string{"manifest.json", "ui/build.js", "LICENSE", "COPYING", "LICENSE.magpie", "LICENSE.bip39"} {
 				t.Run("tampered "+name, func(t *testing.T) {
 					reader, err := zip.NewReader(bytes.NewReader(archive.Bytes()), int64(archive.Len()))
 					if err != nil {

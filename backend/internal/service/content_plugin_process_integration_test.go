@@ -140,6 +140,33 @@ func TestContentPluginRealProcessIntegration(t *testing.T) {
 		return manager, runtime
 	}
 	manager, runtime := start()
+	// The candidate is intentionally different from the active policy. A
+	// preview must neither publish it nor put its sample in the mapping store.
+	draft := map[string]any{"policy": map[string]any{"personal": true, "words": []string{"preview-only"}}, "cache_mode": "shared"}
+	if mode != "" {
+		draft["inference"] = initial["inference"]
+	}
+	previewJSON, err := json.Marshal(draft)
+	require.NoError(t, err)
+	before := installation.ConfigEncrypted
+	if mode == "external" {
+		_, err = manager.Preview(ctx, installation.ID, previewJSON, "preview-only", false)
+		require.Error(t, err)
+	}
+	preview, err := manager.Preview(ctx, installation.ID, previewJSON, "My name is Jane Doe. preview-only", mode == "external")
+	require.NoError(t, err)
+	require.False(t, preview.Blocked)
+	require.NotContains(t, preview.Text, "preview-only")
+	if mode != "" {
+		require.NotContains(t, preview.Text, "Jane Doe")
+	} else {
+		require.Contains(t, preview.Text, "Jane Doe")
+	}
+	require.Contains(t, preview.Text, "__S2API_MASK_")
+	require.NotEmpty(t, preview.Hits)
+	require.Empty(t, store.values)
+	require.Equal(t, before, installation.ConfigEncrypted)
+	require.Same(t, runtime, manager.contentRoute.Load().runtime)
 	info := contentTestInfo()
 	probeDetector := func() {
 		t.Helper()

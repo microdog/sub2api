@@ -43,6 +43,24 @@ func (r *complianceGuardRepoStub) GetAll(ctx context.Context) (map[string]string
 }
 func (r *complianceGuardRepoStub) Delete(ctx context.Context, key string) error { return nil }
 
+func TestPluginPreviewRequiresAdminCompliance(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	svc := service.NewSettingService(&complianceGuardRepoStub{}, &config.Config{})
+	router := gin.New()
+	router.Use(func(c *gin.Context) {
+		c.Set(string(ContextKeyUser), AuthSubject{UserID: 1})
+		c.Next()
+	})
+	router.Use(AdminComplianceGuard(svc))
+	router.POST("/api/v1/admin/plugins/:id/preview", func(c *gin.Context) {
+		c.Status(http.StatusOK)
+	})
+	recorder := httptest.NewRecorder()
+	router.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/api/v1/admin/plugins/7/preview", nil))
+	require.Equal(t, http.StatusLocked, recorder.Code)
+	require.Contains(t, recorder.Body.String(), "ADMIN_COMPLIANCE_ACK_REQUIRED")
+}
+
 func TestAdminComplianceGuardBlocksAdminRouteWhenMissing(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	svc := service.NewSettingService(&complianceGuardRepoStub{}, &config.Config{})

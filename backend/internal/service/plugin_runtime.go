@@ -60,7 +60,11 @@ func pluginRuntimeInfoMatches(installation *PluginInstallation, info *pluginv1.G
 	return info.TransportApiVersion == pluginv1.TransportAPIVersion
 }
 
-func startPluginRuntime(ctx context.Context, installation *PluginInstallation, startTimeout time.Duration, socketDir string, hostServices pluginv1.HostServiceServer) (_ *pluginRuntime, err error) {
+func startPluginRuntime(ctx context.Context, installation *PluginInstallation, startTimeout time.Duration, socketDir string, hostServices pluginv1.HostServiceServer) (*pluginRuntime, error) {
+	return startPluginRuntimeWithProcessContext(ctx, context.WithoutCancel(ctx), installation, startTimeout, socketDir, hostServices)
+}
+
+func startPluginRuntimeWithProcessContext(ctx, processCtx context.Context, installation *PluginInstallation, startTimeout time.Duration, socketDir string, hostServices pluginv1.HostServiceServer) (_ *pluginRuntime, err error) {
 	defer func() {
 		if err != nil && installation != nil && installation.Manifest.capabilityID() == PluginCapabilityContentProcessor {
 			err = errors.New("内容插件运行时启动失败")
@@ -73,7 +77,7 @@ func startPluginRuntime(ctx context.Context, installation *PluginInstallation, s
 	if err != nil || len(checksum) != sha256.Size {
 		return nil, errors.New("插件二进制哈希无效")
 	}
-	cmd := exec.CommandContext(context.WithoutCancel(ctx), installation.BinaryPath)
+	cmd := exec.CommandContext(processCtx, installation.BinaryPath)
 	client := hcplugin.NewClient(&hcplugin.ClientConfig{
 		HandshakeConfig:  pluginv1.HandshakeConfig,
 		Plugins:          pluginv1.ClientPluginMap(),
