@@ -2,6 +2,7 @@ package httputil
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"io"
 	"net"
@@ -20,6 +21,8 @@ func WithBodyReadTimeout(next http.Handler, timeout time.Duration) http.Handler 
 		if r.Body != nil && r.Body != http.NoBody {
 			body := &bodyReadTimeout{ReadCloser: r.Body, controller: http.NewResponseController(w), timeout: timeout}
 			r.Body = body
+			// Other middleware can wrap Body (for example http.MaxBytesHandler).
+			r = r.WithContext(context.WithValue(r.Context(), bodyReadTimeoutKey{}, body))
 			if r.ProtoMajor == 1 {
 				writer := &bodyDrainTimeoutWriter{ResponseWriter: w, body: body}
 				defer func() {
@@ -37,16 +40,49 @@ func WithBodyReadTimeout(next http.Handler, timeout time.Duration) http.Handler 
 	})
 }
 
+// ReadBodyWithDeadline reads a size-limited body with an absolute deadline for
+// both the read and any HTTP/1 drain. The idle timeout, when configured, still
+// applies to each socket read.
+func ReadBodyWithDeadline(w http.ResponseWriter, r *http.Request, maxBytes int64, deadline time.Time) ([]byte, error) {
+	if body, _ := r.Context().Value(bodyReadTimeoutKey{}).(*bodyReadTimeout); body != nil {
+		if body.deadline.IsZero() || deadline.Before(body.deadline) {
+			body.deadline = deadline
+		}
+		return io.ReadAll(http.MaxBytesReader(w, r.Body, maxBytes))
+	}
+	controller := http.NewResponseController(w)
+	deadlineErr := controller.SetReadDeadline(deadline)
+	if deadlineErr != nil && !errors.Is(deadlineErr, http.ErrNotSupported) {
+		return nil, deadlineErr
+	}
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBytes))
+	if err == nil && deadlineErr == nil {
+		_ = controller.SetReadDeadline(time.Time{})
+	}
+	return raw, err
+}
+
+type bodyReadTimeoutKey struct{}
+
 type bodyReadTimeout struct {
 	io.ReadCloser
 	controller *http.ResponseController
 	timeout    time.Duration
+	deadline   time.Time
 	finished   atomic.Bool
 	failed     atomic.Bool
 }
 
+func (r *bodyReadTimeout) nextDeadline() time.Time {
+	idle := time.Now().Add(r.timeout)
+	if !r.deadline.IsZero() && r.deadline.Before(idle) {
+		return r.deadline
+	}
+	return idle
+}
+
 func (r *bodyReadTimeout) Read(p []byte) (int, error) {
-	err := r.controller.SetReadDeadline(time.Now().Add(r.timeout))
+	err := r.controller.SetReadDeadline(r.nextDeadline())
 	if err != nil && !errors.Is(err, http.ErrNotSupported) {
 		return 0, err
 	}
@@ -80,7 +116,7 @@ func (r *bodyReadTimeout) startDrain() bool {
 	if r.finished.Load() || r.failed.Load() {
 		return false
 	}
-	return r.controller.SetReadDeadline(time.Now().Add(r.timeout)) == nil
+	return r.controller.SetReadDeadline(r.nextDeadline()) == nil
 }
 
 func (r *bodyReadTimeout) finishDrain(armed bool) {

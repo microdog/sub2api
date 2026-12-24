@@ -25,6 +25,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/Wei-Shaw/sub2api/pkg/masking"
 	"github.com/Wei-Shaw/sub2api/plugins/privacy-mask/internal/plugin"
 )
 
@@ -247,6 +248,7 @@ func packageTo(destination io.Writer, config options) error {
 		"LICENSE":        filepath.Join(config.root, "LICENSE"),
 		"COPYING":        filepath.Join(config.root, "COPYING"),
 		"LICENSE.magpie": filepath.Join(config.root, "backend", "pkg", "masking", "LICENSE.magpie"),
+		"LICENSE.bip39":  filepath.Join(config.root, "backend", "pkg", "masking", "LICENSE.bip39"),
 	}
 	archive := zip.NewWriter(destination)
 	files := make(map[string]string, len(inputs)+1)
@@ -276,6 +278,13 @@ func packageTo(destination io.Writer, config options) error {
 		description = "Reversible text masking with rules, internal CPU and external privacy models, and encrypted scoped mappings. Requires Linux amd64 with system glibc"
 		buildScript = []byte("globalThis.privacyMaskNative = true;\n")
 	}
+	categories, err := json.Marshal(masking.Categories())
+	if err != nil {
+		return err
+	}
+	buildScript = append(buildScript, "globalThis.privacyMaskCategories = "...)
+	buildScript = append(buildScript, categories...)
+	buildScript = append(buildScript, ';', '\n')
 	if err := addBytes(archive, "ui/build.js", buildScript); err != nil {
 		return err
 	}

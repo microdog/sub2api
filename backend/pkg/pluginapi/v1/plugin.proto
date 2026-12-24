@@ -26,6 +26,8 @@ service ContentPlugin {
   rpc TestConfig(TestConfigRequest) returns (TestConfigResponse);
   rpc InitHostServices(InitHostServicesRequest) returns (InitHostServicesResponse);
   rpc Process(stream ContentProcessRequest) returns (stream ContentProcessResponse);
+  // Optional, transient admin preview. Never apply the draft or forward to a provider.
+  rpc Preview(ContentPreviewRequest) returns (ContentPreviewResponse);
 }
 
 // Each chunk is at most 64 KiB. Request preparation must complete before the
@@ -337,4 +339,18 @@ message ResolveOutboundIdentityResponse {
   string proxy_url = 5;
   string token = 6;
   map<string, HeaderValues> headers = 7;
+}
+
+message ContentPreviewRequest {
+  bytes config_json = 1;
+  string text = 2;
+  // Granted per preview by the authenticated parent UI, never by the iframe.
+  bool allow_external = 3;
+}
+
+message ContentPreviewResponse {
+  // Potentially sensitive. Empty when blocked. Do not log, cache or broadcast.
+  string text = 1;
+  bool blocked = 2;
+  repeated ContentHit hits = 3;
 }

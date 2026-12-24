@@ -31,6 +31,7 @@ plugin/
 | `ValidateConfig` | 严格解析并返回完整规范化 JSON |
 | `ApplyConfig` | 原子应用配置；失败时保留旧配置 |
 | `TestConfig` | 验证当前环境和已保存配置，返回简短诊断 |
+| `Preview` | 内容插件可选。使用配置草稿处理单段样本文本，不保存配置或映射；不支持时返回 `Unimplemented` |
 | `Forward` | 双向流式传输请求与原始 HTTP 响应 |
 
 请求帧顺序：`start`、零到多个 `body_chunk`、`body_end`。响应帧顺序：`start`、零到多个 `body_chunk`、`end`。不能继续处理的错误使用 `error` 帧。
@@ -44,6 +45,8 @@ plugin/
 请求顺序为 `start`、`body_chunk*`、`body_end`，插件完整转换后发送 `prepared_body_chunk*` 和 `decision`。每个块最大 64 KiB，转换结果受 `max_body_bytes` 限制。随后每次 `response_start`、`response_chunk`、`response_flush` 都以 `response_ack` 应答，响应结束时通过 `finished` 完成。详细帧及会话规则见 SDK README 的内容处理能力一节。
 
 将请求状态绑定 stream context。认证用户、API Key 和组共同构成映射隔离范围。命中摘要仅包含分类及次数。错误描述使用固定安全文本。
+
+预览与处理真实请求相互独立。宿主在临时进程中核验 `GetInfo` 后直接调用 `Preview`，不初始化宿主服务，也不调用 `ApplyConfig`。插件须自行校验草稿，不得复用生产映射密钥或缓存样本；仅在 `allow_external` 为真时才可将样本交给外部检测服务。阻断时只返回命中摘要。接口限额与前端确认流程见 [UI Bridge](ui-bridge.md)。
 
 ## 配置
 

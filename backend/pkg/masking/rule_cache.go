@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"hash"
+	"sort"
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/detectioncache"
@@ -38,9 +39,6 @@ func (c *RuleCache) put(key [sha256.Size]byte, matches []ruleMatch) {
 	c.entries.Put(key, matches, cap(matches)*ruleCacheMatchBytes)
 }
 
-// A request builds its rule fingerprint once, on the first eligible field.
-// Allow and Actions do not affect matching; maskText reapplies them to replayed
-// offsets. Detector order is significant because cached IDs index that order.
 type ruleCacheKey struct {
 	mac    hash.Hash
 	prefix [len(ruleCacheDomain) + sha256.Size + 8 + 1]byte
@@ -60,6 +58,15 @@ func newRuleCacheKey(secret []byte, policy Policy, year int) *ruleCacheKey {
 	if policy.WordsAnyCase {
 		flags |= 4
 	}
+	if policy.WordsWhole {
+		flags |= 8
+	}
+	if policy.Custom == nil || *policy.Custom {
+		flags |= 16
+	}
+	if policy.infrastructureEnabled() {
+		flags |= 32
+	}
 	k.buffer[0] = flags
 	_, _ = h.Write(k.buffer[:1])
 	writeLength := func(n int) {
@@ -69,6 +76,20 @@ func newRuleCacheKey(secret []byte, policy Policy, year int) *ruleCacheKey {
 	writeString := func(s string) {
 		writeLength(len(s))
 		k.writeString(h, s)
+	}
+	kinds := make([]string, 0, len(policy.Kinds))
+	for kind := range policy.Kinds {
+		kinds = append(kinds, kind)
+	}
+	sort.Strings(kinds)
+	writeLength(len(kinds))
+	for _, kind := range kinds {
+		writeString(kind)
+		if policy.Kinds[kind] {
+			_, _ = h.Write([]byte{1})
+		} else {
+			_, _ = h.Write([]byte{0})
+		}
 	}
 	writeLength(len(policy.Words))
 	for _, word := range policy.Words {
@@ -95,7 +116,6 @@ func (k *ruleCacheKey) sum(forced ruleKind, text string) (key [sha256.Size]byte)
 	return key
 }
 
-// Hash long fields without allocating a byte slice the size of the field.
 func (k *ruleCacheKey) writeString(h hash.Hash, text string) {
 	for len(text) != 0 {
 		n := copy(k.buffer[:], text)
@@ -104,6 +124,9 @@ func (k *ruleCacheKey) writeString(h hash.Hash, text string) {
 	}
 }
 
+// A request builds its rule fingerprint once, on the first eligible field.
+// Allow and Actions do not affect matching; maskText reapplies them to replayed
+// offsets. Detector order is significant because cached IDs index that order.
 func (r *requestMasker) memoizedRules(text string, forced ruleKind, add func(int, int, ruleKind) error) error {
 	cache := r.engine.ruleCache
 	if cache == nil || cache.entries == nil || len(text) < ruleCacheMinBytes || len(r.policy.detectors) == 0 {
@@ -129,8 +152,6 @@ func (r *requestMasker) memoizedRules(text string, forced ruleKind, add func(int
 		}
 		if !overflow && start < end {
 			if len(matches) == maxMatches {
-				// Filtered-out matches don't count toward the request's
-				// limits, but don't retain an unbounded unfiltered result.
 				overflow, matches = true, nil
 			} else {
 				matches = append(matches, ruleMatch{uint32(start), uint32(end), kind})

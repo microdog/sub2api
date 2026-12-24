@@ -10,15 +10,9 @@ import (
 )
 
 func TestLegacyConfigRetainsPlaceholderDefaultsAndCanonicalJSON(t *testing.T) {
-	config := Config{
-		MappingKey:        "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
-		Policy:            masking.Policy{Secrets: true},
-		MappingTTLSeconds: defaultTTL,
-	}
-	raw, err := json.Marshal(config)
-	if err != nil {
-		t.Fatal(err)
-	}
+	// A host rejects saved policies that require a rewrite on activation.
+	// Use the bytes from a pre-category installation, not today's struct.
+	raw := []byte(`{"mapping_key":"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=","policy":{"secrets":true,"personal":false,"words":null,"words_any_case":false,"rules":null,"allow":null,"actions":null},"mapping_ttl_seconds":86400}`)
 	parsed, err := parseConfig(raw, nil, false)
 	if err != nil {
 		t.Fatal(err)

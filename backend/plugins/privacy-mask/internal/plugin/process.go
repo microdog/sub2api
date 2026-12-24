@@ -93,6 +93,10 @@ func (s *Server) prepareResponse(stream pluginv1.ContentPlugin_ProcessServer, st
 		})
 	}
 	masked, err := engine.MaskJSON(body, start.Protocol, config.config.Policy)
+	if errors.Is(err, errStore) {
+		s.failed.Add(1)
+		return sendDenied(stream, 503, "privacy_unavailable", "Privacy mapping storage is unavailable", nil)
+	}
 	if errors.Is(err, masking.ErrDetection) {
 		s.failed.Add(1)
 		return sendDenied(stream, 503, "privacy_unavailable", "Privacy model inference is unavailable", nil)
@@ -100,10 +104,9 @@ func (s *Server) prepareResponse(stream pluginv1.ContentPlugin_ProcessServer, st
 	if err != nil {
 		return sendDenied(stream, 400, "privacy_unsupported_content", "Text privacy processing requires a supported bounded JSON request without unsupported attachments", nil)
 	}
-	hits := make([]*pluginv1.ContentHit, 0, len(masked.Hits))
-	for _, hit := range masked.Hits {
-		hits = append(hits, &pluginv1.ContentHit{Kind: hit.Kind, Action: hit.Action, Count: int64(hit.Count)})
-		s.hits.Add(int64(hit.Count))
+	hits := contentHits(masked.Hits)
+	for _, hit := range hits {
+		s.hits.Add(hit.Count)
 	}
 	if masked.Blocked {
 		s.blocked.Add(1)

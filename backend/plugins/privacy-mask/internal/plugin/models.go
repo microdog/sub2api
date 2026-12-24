@@ -34,11 +34,16 @@ func (m *modelConfig) normalize(policy masking.Policy) error {
 	if m.Mode == "internal" && !detectors.NativeSupported {
 		return errors.New("internal inference is unavailable in this external-only build")
 	}
-	if !policy.Secrets && !policy.Personal {
-		return errors.New("enable secrets or personal data detection when using a model")
-	}
 	if err := inference.ValidateModels(slices.Sorted(maps.Keys(m.Models))); err != nil {
 		return errors.New("select AstrLink Guard, Privacy Filter or both")
+	}
+	if !slices.ContainsFunc(masking.Categories(), func(category masking.Category) bool {
+		return policy.Enabled(category.Kind) && slices.ContainsFunc(category.Models, func(model string) bool {
+			_, selected := m.Models[model]
+			return selected
+		})
+	}) {
+		return errors.New("enable a category supported by the selected models or choose rules only")
 	}
 	for _, score := range m.Models {
 		if !(score > 0 && score <= 1) {
@@ -90,7 +95,7 @@ func newSession(m *modelConfig) *modelSession {
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &modelSession{
 		names: slices.Sorted(maps.Keys(m.Models)), ready: make(chan struct{}), ctx: ctx, cancel: cancel,
-		cache: detectioncache.New[*predictionSet](32<<20, 10*time.Minute),
+		cache:   detectioncache.New[*predictionSet](32<<20, 10*time.Minute),
 		flights: make(map[[32]byte]*predictionFlight), slots: make(chan struct{}, maxPredictionWorkers),
 	}
 	s.setState("untested")
@@ -205,11 +210,12 @@ func (c *settings) detect(parent context.Context, texts []string, store *mapping
 		for model, modelSpans := range spans {
 			name := session.names[model]
 			for _, span := range modelSpans {
-				if span.Score < m.Models[name] {
-					continue
-				}
 				kind := inference.Kind(name, span.Label)
-				if kind == "named_secret" && !c.config.Policy.Secrets || kind != "named_secret" && !c.config.Policy.Personal {
+				minimum, ok := c.config.Policy.Thresholds[kind]
+				if !ok {
+					minimum = m.Models[name]
+				}
+				if span.Score < minimum || !c.config.Policy.Enabled(kind) {
 					continue
 				}
 				detections[i] = append(detections[i], masking.Detection{Start: span.Start, End: span.End, Kind: kind})

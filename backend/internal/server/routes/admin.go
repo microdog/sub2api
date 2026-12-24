@@ -24,6 +24,12 @@ func RegisterAdminRoutes(
 	v1.GET("/plugin-ui/:token/*path", h.Admin.Plugin.ServeUIAsset)
 
 	admin := v1.Group("/admin")
+	admin.Use(func(c *gin.Context) {
+		if c.Request.Method == "POST" && c.FullPath() == "/api/v1/admin/plugins/:id/preview" {
+			c.Header("Cache-Control", "no-store")
+		}
+		c.Next()
+	})
 	admin.Use(gin.HandlerFunc(adminAuth))
 	// 面板全局按用户限流（默认管理员豁免，可在系统设置中关闭豁免）
 	admin.Use(panelRateLimiter.Global())
@@ -783,6 +789,7 @@ func registerPluginRoutes(admin *gin.RouterGroup, h *handler.Handlers, stepUpAut
 		plugins.GET("/:id/status", h.Admin.Plugin.Status)
 		plugins.PUT("/:id/config", gin.HandlerFunc(stepUpAuth), h.Admin.Plugin.SaveConfig)
 		plugins.POST("/:id/test", gin.HandlerFunc(stepUpAuth), h.Admin.Plugin.Test)
+		plugins.POST("/:id/preview", gin.HandlerFunc(stepUpAuth), h.Admin.Plugin.Preview)
 		plugins.POST("/:id/ui-session", h.Admin.Plugin.CreateUISession)
 	}
 }

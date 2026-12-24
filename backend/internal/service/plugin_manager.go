@@ -54,6 +54,7 @@ type PluginManager struct {
 	accountDirectory PluginAccountDirectory
 
 	operationMu        sync.Mutex
+	previewMu          sync.Mutex
 	mu                 sync.Mutex
 	runtimes           map[int64]*pluginRuntime
 	localInstallations map[int64]*PluginInstallation
@@ -721,6 +722,36 @@ func (m *PluginManager) GetConfig(ctx context.Context, id int64) (json.RawMessag
 	return m.decryptConfig(installation)
 }
 
+// DecodePluginConfig parses one submitted JSON value, preserving numbers for
+// the manager's canonicalization after duplicate keys have been resolved.
+func DecodePluginConfig(reader io.Reader) (json.RawMessage, error) {
+	decoder := json.NewDecoder(reader)
+	decoder.UseNumber()
+	var value any
+	if err := decoder.Decode(&value); err != nil {
+		return nil, errors.New("插件配置必须是有效 JSON")
+	}
+	if err := decoder.Decode(&struct{}{}); err != io.EOF {
+		return nil, errors.New("插件配置只能包含一个 JSON 值")
+	}
+	raw, err := json.Marshal(value)
+	if err != nil {
+		return nil, errors.New("插件配置无法序列化")
+	}
+	return raw, nil
+}
+
+func canonicalPluginConfig(raw []byte) ([]byte, error) {
+	var normalized any
+	if err := json.Unmarshal(raw, &normalized); err != nil {
+		return nil, err
+	}
+	if _, ok := normalized.(map[string]any); !ok {
+		return nil, errors.New("插件配置 JSON 根节点必须是对象")
+	}
+	return json.Marshal(normalized)
+}
+
 func (m *PluginManager) SaveConfig(ctx context.Context, id int64, raw json.RawMessage) (json.RawMessage, error) {
 	m.operationMu.Lock()
 	defer m.operationMu.Unlock()
@@ -735,17 +766,7 @@ func (m *PluginManager) SaveConfig(ctx context.Context, id int64, raw json.RawMe
 	if err != nil {
 		return nil, err
 	}
-	var normalized any
-	if err := json.Unmarshal(raw, &normalized); err != nil {
-		return nil, err
-	}
-	if normalized == nil {
-		return nil, errors.New("插件配置 JSON 根节点必须是对象")
-	}
-	if _, ok := normalized.(map[string]any); !ok {
-		return nil, errors.New("插件配置 JSON 根节点必须是对象")
-	}
-	canonical, err := json.Marshal(normalized)
+	canonical, err := canonicalPluginConfig(raw)
 	if err != nil {
 		return nil, err
 	}

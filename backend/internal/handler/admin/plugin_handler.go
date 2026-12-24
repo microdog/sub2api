@@ -1,6 +1,8 @@
 package admin
 
 import (
+	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -14,7 +16,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/httputil"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/response"
 	"github.com/Wei-Shaw/sub2api/internal/server/middleware"
 	"github.com/Wei-Shaw/sub2api/internal/service"
@@ -146,20 +150,9 @@ func (h *PluginHandler) SaveConfig(c *gin.Context) {
 	if !ok {
 		return
 	}
-	decoder := json.NewDecoder(http.MaxBytesReader(c.Writer, c.Request.Body, 4*1024*1024))
-	decoder.UseNumber()
-	var value any
-	if err := decoder.Decode(&value); err != nil {
-		response.BadRequest(c, "插件配置必须是有效 JSON")
-		return
-	}
-	if err := decoder.Decode(&struct{}{}); err != io.EOF {
-		response.BadRequest(c, "插件配置只能包含一个 JSON 值")
-		return
-	}
-	raw, err := json.Marshal(value)
+	raw, err := service.DecodePluginConfig(http.MaxBytesReader(c.Writer, c.Request.Body, 4*1024*1024))
 	if err != nil {
-		response.BadRequest(c, "插件配置无法序列化")
+		response.BadRequest(c, err.Error())
 		return
 	}
 	saved, err := h.manager.SaveConfig(c.Request.Context(), id, raw)
@@ -181,6 +174,49 @@ func (h *PluginHandler) Test(c *gin.Context) {
 		return
 	}
 	response.Success(c, result)
+}
+
+type pluginPreviewRequest struct {
+	Config        json.RawMessage `json:"config"`
+	Text          string          `json:"text"`
+	AllowExternal bool            `json:"allow_external"`
+}
+
+func (h *PluginHandler) Preview(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	ctx, cancel := context.WithTimeout(c.Request.Context(), service.ContentPreviewTimeout)
+	defer cancel()
+	id, ok := pluginIDParam(c)
+	if !ok {
+		return
+	}
+	deadline, _ := ctx.Deadline()
+	raw, err := httputil.ReadBodyWithDeadline(c.Writer, c.Request, service.ContentPreviewBodyMaxBytes, deadline)
+	if err != nil || !utf8.Valid(raw) {
+		response.BadRequest(c, "内容预览请求无效或超过大小限制")
+		return
+	}
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	var request pluginPreviewRequest
+	if err := decoder.Decode(&request); err != nil {
+		response.BadRequest(c, "内容预览参数无效")
+		return
+	}
+	if err := decoder.Decode(&struct{}{}); err != io.EOF {
+		response.BadRequest(c, "内容预览请求只能包含一个 JSON 对象")
+		return
+	}
+	result, err := h.manager.Preview(ctx, id, request.Config, request.Text, request.AllowExternal)
+	if errors.Is(err, service.ErrContentPreviewUnsupported) {
+		response.Error(c, http.StatusNotImplemented, service.ErrContentPreviewUnsupported.Error())
+		return
+	}
+	if err != nil {
+		response.BadRequest(c, err.Error())
+		return
+	}
+	response.Success(c, gin.H{"text": result.Text, "blocked": result.Blocked, "hits": result.Hits})
 }
 
 // Status returns the plugin's passive runtime status for the config UI. It is

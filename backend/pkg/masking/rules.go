@@ -9,23 +9,31 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 )
 
 // Policy selects heuristic rule families and custom detectors. Allow excludes
 // exact field or matched values. Actions are keyed by detector kind and may
 // be mask (default), warn (unchanged), or block (reject the entire request).
-// Built-in kinds are api_key, private_key, jwt, password, named_secret,
-// email, phone, ssn, cn_id, bank_card, and word. Models may also supply
-// person, address, date, account, ip_address and url.
+// Categories lists built-in kinds, sources and defaults. Infrastructure
+// inherits Personal when unset; Custom is enabled unless explicitly disabled.
 type Policy struct {
-	Secrets      bool              `json:"secrets"`
-	Personal     bool              `json:"personal"`
-	Words        []string          `json:"words"`
-	WordsAnyCase bool              `json:"words_any_case"`
-	Rules        []Rule            `json:"rules"`
-	Allow        []string          `json:"allow"`
-	Actions      map[string]string `json:"actions"`
+	Secrets        bool               `json:"secrets"`
+	Personal       bool               `json:"personal"`
+	Words          []string           `json:"words"`
+	WordsAnyCase   bool               `json:"words_any_case"`
+	Rules          []Rule             `json:"rules"`
+	Allow          []string           `json:"allow"`
+	Actions        map[string]string  `json:"actions"`
+	Infrastructure *bool              `json:"infrastructure,omitempty"`
+	Custom         *bool              `json:"custom,omitempty"`
+	Kinds          map[string]bool    `json:"kinds,omitempty"`
+	Thresholds     map[string]float64 `json:"thresholds,omitempty"`
+	WordsWhole     bool               `json:"words_whole,omitempty"`
+	AllowAnyCase   bool               `json:"allow_any_case,omitempty"`
+	KeepKeyForm    bool               `json:"keep_key_form,omitempty"`
+	Exceptions     []Exception        `json:"exceptions,omitempty"`
 }
 
 // Rule supplies exactly one RE2 pattern or literal prefix. A prefix rule
@@ -58,6 +66,8 @@ type detector struct {
 	literal string
 	prefix  bool
 	check   func(string, int) bool
+	scan    ruleScanner
+	whole   bool
 }
 
 // Selected patterns adapted from Magpie (internal/redact/redact.go).
@@ -78,9 +88,17 @@ var personal = []detector{
 
 type compiledPolicy struct {
 	Policy
-	allow     map[string]struct{}
-	actions   map[string]string
-	detectors []detector
+	allow      map[string]struct{}
+	actions    map[string]string
+	detectors  []detector
+	exceptions []compiledException
+}
+
+type compiledException struct {
+	kind    string
+	value   string
+	anyCase bool
+	re      *regexp.Regexp
 }
 
 // ValidatePolicy checks action names, custom rule syntax, and resource limits.
@@ -88,21 +106,41 @@ func ValidatePolicy(policy Policy) error { _, err := compilePolicy(policy); retu
 
 func compilePolicy(p Policy) (compiledPolicy, error) {
 	var c compiledPolicy
-	if len(p.Words) > maxWords || len(p.Rules) > maxRules || len(p.Actions) > maxRules+17 || len(p.Allow) > maxWords {
+	if len(p.Words) > maxWords || len(p.Rules) > maxRules || len(p.Actions) > maxRules+len(categoryCatalog) || len(p.Allow) > maxWords || len(p.Exceptions) > maxRules {
 		return c, errPolicy
 	}
+	if err := p.validateCategories(); err != nil {
+		return c, err
+	}
 	c.Policy = p
-	if p.Secrets {
-		c.detectors = append(c.detectors, secrets...)
+	for _, family := range [][]detector{secrets, personal} {
+		for _, d := range family {
+			if p.Enabled(d.kind) {
+				c.detectors = append(c.detectors, d)
+			}
+		}
 	}
-	if p.Personal {
-		c.detectors = append(c.detectors, personal...)
+	for _, category := range categoryCatalog {
+		if !p.Enabled(category.Kind) {
+			continue
+		}
+		scan := extraScanners[category.Kind]
+		if scan == nil {
+			scan = walletScanners[category.Kind]
+		}
+		if scan != nil {
+			c.detectors = append(c.detectors, detector{kind: category.Kind, scan: scan})
+		}
 	}
+	custom := p.Custom == nil || *p.Custom
 	for _, word := range p.Words {
 		if !validPolicyText(word, 256) {
 			return c, errPolicy
 		}
-		d := detector{kind: "word", literal: word}
+		if !custom || !p.Enabled("word") {
+			continue
+		}
+		d := detector{kind: "word", literal: word, whole: p.WordsWhole}
 		if p.WordsAnyCase {
 			d.re = regexp.MustCompile(`(?i)` + regexp.QuoteMeta(word))
 		}
@@ -119,26 +157,45 @@ func compilePolicy(p Policy) (compiledPolicy, error) {
 				return c, errPolicy
 			}
 		} else {
-			if !validPolicyText(rule.Pattern, 256) {
-				return c, errPolicy
-			}
-			parsed, err := syntax.Parse(rule.Pattern, syntax.Perl)
-			if err != nil || patternWidth(parsed, 1) > 512 {
-				return c, errPolicy
-			}
-			d.re, err = regexp.Compile(rule.Pattern)
-			if err != nil || d.re.MatchString("") {
-				return c, errPolicy
+			var err error
+			d.re, err = compileBoundedPattern(rule.Pattern, false, false)
+			if err != nil {
+				return c, err
 			}
 		}
-		c.detectors = append(c.detectors, d)
+		enabled, specified := p.Kinds[kind]
+		if custom && (!specified || enabled) {
+			c.detectors = append(c.detectors, d)
+		}
 	}
 	c.allow = make(map[string]struct{}, len(p.Allow))
 	for _, value := range p.Allow {
 		if !validPolicyText(value, 4096) {
 			return c, errPolicy
 		}
+		if p.AllowAnyCase {
+			value = foldKey(value)
+		}
 		c.allow[value] = struct{}{}
+	}
+	for _, exception := range p.Exceptions {
+		kind := strings.ToLower(exception.Kind)
+		if (kind != "" && !kindPattern.MatchString(kind)) || (exception.Value == "") == (exception.Pattern == "") {
+			return c, errPolicy
+		}
+		e := compiledException{kind: kind, value: exception.Value, anyCase: exception.AnyCase}
+		if exception.Value != "" {
+			if !validPolicyText(exception.Value, 4096) {
+				return c, errPolicy
+			}
+		} else {
+			var err error
+			e.re, err = compileBoundedPattern(exception.Pattern, exception.AnyCase, true)
+			if err != nil {
+				return c, err
+			}
+		}
+		c.exceptions = append(c.exceptions, e)
 	}
 	c.actions = make(map[string]string, len(p.Actions))
 	for kind, action := range p.Actions {
@@ -152,6 +209,27 @@ func compilePolicy(p Policy) (compiledPolicy, error) {
 		c.actions[kind] = action
 	}
 	return c, nil
+}
+
+func compileBoundedPattern(pattern string, anyCase, whole bool) (*regexp.Regexp, error) {
+	if !validPolicyText(pattern, 256) {
+		return nil, errPolicy
+	}
+	parsed, err := syntax.Parse(pattern, syntax.Perl)
+	if err != nil || patternWidth(parsed, 1) > 512 {
+		return nil, errPolicy
+	}
+	if whole {
+		pattern = `\A(?:` + pattern + `)\z`
+	}
+	if anyCase {
+		pattern = "(?i)" + pattern
+	}
+	re, err := regexp.Compile(pattern)
+	if err != nil || re.MatchString("") {
+		return nil, errPolicy
+	}
+	return re, nil
 }
 
 func validPolicyText(value string, maxBytes int) bool {
@@ -222,32 +300,31 @@ type span struct {
 	kind, action string
 }
 
-func (r *requestMasker) maskText(text string, forcedKind ruleKind) (string, error) {
+func (r *requestMasker) maskText(text string, forcedKind ruleKind, label string) (string, error) {
 	if text == "" {
 		return text, nil
 	}
-	if _, ok := r.policy.allow[text]; ok {
+	if r.policy.allows(text) {
 		return text, nil
 	}
-	cost := len(text) * (len(r.policy.detectors) + 2)
-	if cost > maxScanBytes-r.scanBytes {
-		return "", errBodyTooLarge
+	if err := r.chargeScan(len(text), len(r.policy.detectors)+2); err != nil {
+		return "", err
 	}
-	r.scanBytes += cost
 	var candidates []span
-	var placeholders [][]int
-	if strings.Contains(text, "__") {
-		placeholders = placeholderRE.FindAllStringIndex(text, maxMatches+1)
-		if len(placeholders) > maxMatches {
-			return "", errBodyTooLarge
-		}
+	placeholders, err := r.protectedSpans(text)
+	if err != nil {
+		return "", err
 	}
 	add := func(start, end int, rule ruleKind) error {
 		if end <= start {
 			return nil
 		}
-		if _, ok := r.policy.allow[text[start:end]]; ok {
+		kind := r.policy.kindName(rule)
+		if rule < firstDetectorRule && !r.policy.Enabled(kind) {
 			return nil
+		}
+		if excluded, err := r.excluded(text[start:end], kind); err != nil || excluded {
+			return err
 		}
 		if len(placeholders) != 0 {
 			i := sort.Search(len(placeholders), func(i int) bool { return placeholders[i][1] > start })
@@ -258,7 +335,6 @@ func (r *requestMasker) maskText(text string, forcedKind ruleKind) (string, erro
 		if len(candidates) == maxMatches {
 			return errBodyTooLarge
 		}
-		kind := r.policy.kindName(rule)
 		action := r.policy.actions[kind]
 		if action == "" {
 			action = "mask"
@@ -268,6 +344,11 @@ func (r *requestMasker) maskText(text string, forcedKind ruleKind) (string, erro
 	}
 	if forcedKind != noRuleKind {
 		if err := add(0, len(text), forcedKind); err != nil {
+			return "", err
+		}
+	}
+	if label != "" {
+		if err := r.scanLabelled(label, text, add); err != nil {
 			return "", err
 		}
 	}
@@ -289,13 +370,115 @@ func (r *requestMasker) maskText(text string, forcedKind ruleKind) (string, erro
 		r.fields = append(r.fields, &modelText{original: text, candidates: candidates, placeholders: placeholders})
 		return text, nil
 	}
-	return r.applyText(text, candidates, nil)
+	return r.applyText(text, candidates, placeholders)
+}
+
+func foldKey(value string) string {
+	var folded strings.Builder
+	folded.Grow(len(value))
+	for _, r := range value {
+		lowest := r
+		for next := unicode.SimpleFold(r); next != r; next = unicode.SimpleFold(next) {
+			if next < lowest {
+				lowest = next
+			}
+		}
+		_, _ = folded.WriteRune(lowest)
+	}
+	return folded.String()
+}
+
+func (r *compiledPolicy) allows(value string) bool {
+	// A case fold preserves rune count; a longer field cannot equal any
+	// bounded allowlist entry. Never normalize an entire long history here.
+	if len(r.allow) == 0 || len(value) > 4096*utf8.UTFMax {
+		return false
+	}
+	if r.AllowAnyCase {
+		value = foldKey(value)
+	}
+	_, ok := r.allow[value]
+	return ok
+}
+
+func (r *requestMasker) excluded(value, kind string) (bool, error) {
+	if r.policy.allows(value) {
+		return true, nil
+	}
+	for _, exception := range r.policy.exceptions {
+		if exception.kind != "" && exception.kind != kind {
+			continue
+		}
+		if err := r.chargeScan(len(value), 1); err != nil {
+			return false, err
+		}
+		if exception.value != "" {
+			if value == exception.value || exception.anyCase && strings.EqualFold(value, exception.value) {
+				return true, nil
+			}
+		} else if exception.re.MatchString(value) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (r *requestMasker) chargeScan(bytes, detectors int) error {
+	if bytes != 0 && detectors > (maxScanBytes-r.scanBytes)/bytes {
+		return errBodyTooLarge
+	}
+	r.scanBytes += bytes * detectors
+	return nil
+}
+
+func wholeWordBoundary(text string, start, end int) bool {
+	left, right := runeBefore(text, start), runeAt(text, end)
+	first, _ := utf8.DecodeRuneInString(text[start:end])
+	last, _ := utf8.DecodeLastRuneInString(text[start:end])
+	if wordRune(left) && wordRune(first) || wordRune(right) && wordRune(last) {
+		return false
+	}
+	// A separator between digits is not a boundary (1.5, 1,234).
+	if (left == '.' || left == ',') && unicode.IsDigit(first) && unicode.IsDigit(runeBefore(text, start-1)) {
+		return false
+	}
+	return right != '.' && right != ',' || !unicode.IsDigit(last) || !unicode.IsDigit(runeAt(text, end+1))
+}
+
+func runeBefore(text string, at int) rune {
+	if at == 0 {
+		return 0
+	}
+	r, _ := utf8.DecodeLastRuneInString(text[:at])
+	return r
+}
+
+func runeAt(text string, at int) rune {
+	if at == len(text) {
+		return 0
+	}
+	r, _ := utf8.DecodeRuneInString(text[at:])
+	return r
+}
+
+func wordRune(r rune) bool {
+	// Han and kana need no separating space, including at a script change.
+	if unicode.IsLetter(r) {
+		return !unicode.In(r, unicode.Han, unicode.Hiragana, unicode.Katakana)
+	}
+	return unicode.IsNumber(r) || unicode.IsMark(r) || unicode.Is(unicode.Pc, r)
 }
 
 func (r *requestMasker) scanRules(text string, add func(int, int, ruleKind) error) error {
 	for i, d := range r.policy.detectors {
 		kind := firstDetectorRule + ruleKind(i)
-		if d.re != nil {
+		if d.scan != nil {
+			if err := d.scan(text, r.year, func(start, end int) error { return add(start, end, kind) }); err != nil {
+				return err
+			}
+			continue
+		}
+		if d.re != nil && !d.whole {
 			spans := d.re.FindAllStringIndex(text, maxMatches+1)
 			if len(spans) > maxMatches {
 				return errBodyTooLarge
@@ -313,13 +496,36 @@ func (r *requestMasker) scanRules(text string, add func(int, int, ruleKind) erro
 			}
 			continue
 		}
-		for position := 0; position < len(text); {
-			i := strings.Index(text[position:], d.literal)
-			if i < 0 {
-				break
+		for position, matches := 0, 0; position < len(text); {
+			var start, end int
+			if d.re != nil {
+				// Case folding can change the byte length of a literal.
+				match := d.re.FindStringIndex(text[position:])
+				if match == nil {
+					break
+				}
+				start, end = position+match[0], position+match[1]
+			} else {
+				offset := strings.Index(text[position:], d.literal)
+				if offset < 0 {
+					break
+				}
+				start = position + offset
+				end = start + len(d.literal)
 			}
-			start := position + i
-			end := start + len(d.literal)
+			if d.whole {
+				// A rejected fragment can overlap a complete word (ab-ab in
+				// xab-ab-ab). Bound work even for repeated rejected prefixes.
+				matches++
+				if matches > maxMatches {
+					return errBodyTooLarge
+				}
+				if !wholeWordBoundary(text, start, end) {
+					_, width := utf8.DecodeRuneInString(text[start:])
+					position = start + width
+					continue
+				}
+			}
 			if d.prefix {
 				for end < len(text) && !strings.ContainsRune(" \t\r\n\"'`,;}]&", rune(text[end])) {
 					end++
@@ -342,7 +548,7 @@ func (r *requestMasker) scanRules(text string, add func(int, int, ruleKind) erro
 		}
 		for _, m := range matches {
 			kind := namedKind(text[m[2]:m[3]])
-			if kind == noRuleKind {
+			if kind == noRuleKind || !r.policy.Enabled(r.policy.kindName(kind)) {
 				continue
 			}
 			for i := 4; i < len(m); i += 2 {
@@ -354,7 +560,9 @@ func (r *requestMasker) scanRules(text string, add func(int, int, ruleKind) erro
 				}
 			}
 		}
-		matches = urlPasswordRE.FindAllStringSubmatchIndex(text, maxMatches+1)
+	}
+	if r.policy.Enabled("password") {
+		matches := urlPasswordRE.FindAllStringSubmatchIndex(text, maxMatches+1)
 		if len(matches) > maxMatches {
 			return errBodyTooLarge
 		}
@@ -405,7 +613,11 @@ func (r *requestMasker) applyText(text string, candidates []span, placeholders [
 	for i := 0; i < len(masks); {
 		start, end := masks[i].start, masks[i].end
 		i++
+		keyEligible := masks[i-1].kind == "api_key" || masks[i-1].kind == "named_secret"
 		for i < len(masks) && masks[i].start < end {
+			if masks[i].start != start || masks[i].end != end || masks[i].kind != "api_key" && masks[i].kind != "named_secret" {
+				keyEligible = false
+			}
 			end = max(end, masks[i].end)
 			i++
 		}
@@ -416,10 +628,13 @@ func (r *requestMasker) applyText(text string, candidates []span, placeholders [
 		for len(placeholders) != 0 && placeholders[0][0] < end {
 			protected := placeholders[0]
 			if start < protected[0] {
-				if err := r.writeMask(&b, text, cursor, start, protected[0]); err != nil {
+				if err := r.writeMask(&b, text, cursor, start, protected[0], false); err != nil {
 					return "", err
 				}
 				cursor = protected[0]
+			}
+			if start < protected[0] || protected[1] < end {
+				keyEligible = false
 			}
 			start = max(start, protected[1])
 			if protected[1] > end {
@@ -428,7 +643,7 @@ func (r *requestMasker) applyText(text string, candidates []span, placeholders [
 			placeholders = placeholders[1:]
 		}
 		if start < end {
-			if err := r.writeMask(&b, text, cursor, start, end); err != nil {
+			if err := r.writeMask(&b, text, cursor, start, end, keyEligible); err != nil {
 				return "", err
 			}
 			cursor = end
@@ -438,8 +653,8 @@ func (r *requestMasker) applyText(text string, candidates []span, placeholders [
 	return b.String(), nil
 }
 
-func (r *requestMasker) writeMask(b *strings.Builder, text string, cursor, start, end int) error {
-	placeholder, err := r.placeholder(text[start:end])
+func (r *requestMasker) writeMask(b *strings.Builder, text string, cursor, start, end int, keyEligible bool) error {
+	placeholder, err := r.placeholder(text[start:end], keyEligible)
 	if err != nil {
 		return err
 	}

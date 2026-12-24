@@ -359,6 +359,7 @@ const (
 	ContentPlugin_TestConfig_FullMethodName       = "/sub2api.plugin.v1.ContentPlugin/TestConfig"
 	ContentPlugin_InitHostServices_FullMethodName = "/sub2api.plugin.v1.ContentPlugin/InitHostServices"
 	ContentPlugin_Process_FullMethodName          = "/sub2api.plugin.v1.ContentPlugin/Process"
+	ContentPlugin_Preview_FullMethodName          = "/sub2api.plugin.v1.ContentPlugin/Preview"
 )
 
 // ContentPluginClient is the client API for ContentPlugin service.
@@ -372,6 +373,8 @@ type ContentPluginClient interface {
 	TestConfig(ctx context.Context, in *TestConfigRequest, opts ...grpc.CallOption) (*TestConfigResponse, error)
 	InitHostServices(ctx context.Context, in *InitHostServicesRequest, opts ...grpc.CallOption) (*InitHostServicesResponse, error)
 	Process(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[ContentProcessRequest, ContentProcessResponse], error)
+	// Optional, transient admin preview. Never apply the draft or forward to a provider.
+	Preview(ctx context.Context, in *ContentPreviewRequest, opts ...grpc.CallOption) (*ContentPreviewResponse, error)
 }
 
 type contentPluginClient struct {
@@ -455,6 +458,16 @@ func (c *contentPluginClient) Process(ctx context.Context, opts ...grpc.CallOpti
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type ContentPlugin_ProcessClient = grpc.BidiStreamingClient[ContentProcessRequest, ContentProcessResponse]
 
+func (c *contentPluginClient) Preview(ctx context.Context, in *ContentPreviewRequest, opts ...grpc.CallOption) (*ContentPreviewResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ContentPreviewResponse)
+	err := c.cc.Invoke(ctx, ContentPlugin_Preview_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // ContentPluginServer is the server API for ContentPlugin service.
 // All implementations must embed UnimplementedContentPluginServer
 // for forward compatibility.
@@ -466,6 +479,8 @@ type ContentPluginServer interface {
 	TestConfig(context.Context, *TestConfigRequest) (*TestConfigResponse, error)
 	InitHostServices(context.Context, *InitHostServicesRequest) (*InitHostServicesResponse, error)
 	Process(grpc.BidiStreamingServer[ContentProcessRequest, ContentProcessResponse]) error
+	// Optional, transient admin preview. Never apply the draft or forward to a provider.
+	Preview(context.Context, *ContentPreviewRequest) (*ContentPreviewResponse, error)
 	mustEmbedUnimplementedContentPluginServer()
 }
 
@@ -496,6 +511,9 @@ func (UnimplementedContentPluginServer) InitHostServices(context.Context, *InitH
 }
 func (UnimplementedContentPluginServer) Process(grpc.BidiStreamingServer[ContentProcessRequest, ContentProcessResponse]) error {
 	return status.Errorf(codes.Unimplemented, "method Process not implemented")
+}
+func (UnimplementedContentPluginServer) Preview(context.Context, *ContentPreviewRequest) (*ContentPreviewResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method Preview not implemented")
 }
 func (UnimplementedContentPluginServer) mustEmbedUnimplementedContentPluginServer() {}
 func (UnimplementedContentPluginServer) testEmbeddedByValue()                       {}
@@ -633,6 +651,24 @@ func _ContentPlugin_Process_Handler(srv interface{}, stream grpc.ServerStream) e
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type ContentPlugin_ProcessServer = grpc.BidiStreamingServer[ContentProcessRequest, ContentProcessResponse]
 
+func _ContentPlugin_Preview_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ContentPreviewRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ContentPluginServer).Preview(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ContentPlugin_Preview_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ContentPluginServer).Preview(ctx, req.(*ContentPreviewRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // ContentPlugin_ServiceDesc is the grpc.ServiceDesc for ContentPlugin service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -663,6 +699,10 @@ var ContentPlugin_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "InitHostServices",
 			Handler:    _ContentPlugin_InitHostServices_Handler,
+		},
+		{
+			MethodName: "Preview",
+			Handler:    _ContentPlugin_Preview_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{

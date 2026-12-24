@@ -327,13 +327,22 @@
         </div>
       </BaseDialog>
 
+      <ConfirmDialog
+        v-if="previewConsent"
+        :show="true"
+        :title="t('admin.plugins.previewExternalTitle')"
+        :message="t('admin.plugins.previewExternalMessage')"
+        :confirm-text="t('admin.plugins.previewExternalConfirm')"
+        @confirm="previewConsent.confirm"
+        @cancel="previewConsent.cancel"
+      />
       <TotpStepUpDialog :controller="pluginStepUp" />
     </div>
   </AppLayout>
 </template>
 
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from "vue";
+import { onBeforeUnmount, onMounted, ref, shallowRef } from "vue";
 import { useI18n } from "vue-i18n";
 import {
   adminAPI,
@@ -343,11 +352,13 @@ import {
 import { useAppStore } from "@/stores";
 import AppLayout from "@/components/layout/AppLayout.vue";
 import BaseDialog from "@/components/common/BaseDialog.vue";
+import ConfirmDialog from "@/components/common/ConfirmDialog.vue";
 import Icon from "@/components/icons/Icon.vue";
 import TotpStepUpDialog from "@/components/auth/TotpStepUpDialog.vue";
 import {
   isStepUpBlocked,
   isStepUpCancelled,
+  StepUpCancelledError,
   stepUpBlockReason,
   useStepUp,
 } from "@/composables/useStepUp";
@@ -358,6 +369,7 @@ interface PluginBridgeMessage {
   type?: string;
   request_id?: string;
   config?: unknown;
+  text?: unknown;
   height?: unknown;
   level?: unknown;
   message?: unknown;
@@ -379,7 +391,22 @@ const uiLoading = ref(false);
 const uiError = ref("");
 const iframeHeight = ref(640);
 const pluginFrameLoaded = ref(false);
-const pendingBridgeRequests = new Map<string, number>();
+interface PendingBridgeRequest {
+  isActive: () => boolean;
+  finish: (payload?: Record<string, unknown>) => void;
+}
+
+interface PreviewConsent {
+  request: PendingBridgeRequest;
+  confirm: () => void;
+  cancel: () => void;
+}
+
+const previewTextLimit = 16 * 1024;
+const previewConfigLimit = 256 * 1024;
+const utf8 = new TextEncoder();
+const pendingBridgeRequests = new Map<string, PendingBridgeRequest>();
+const previewConsent = shallowRef<PreviewConsent | null>(null);
 let uiSessionVersion = 0;
 
 function errorMessage(error: unknown): string {
@@ -557,74 +584,203 @@ function closeConfiguration(): void {
 }
 
 function clearPendingBridgeRequests(): void {
-  for (const timeout of pendingBridgeRequests.values()) window.clearTimeout(timeout);
-  pendingBridgeRequests.clear();
+  for (const request of pendingBridgeRequests.values()) request.finish();
 }
 
 function handlePluginFrameLoad(): void {
-  // A load can also be caused by a plugin navigating its iframe. Drop all
-  // outstanding responses so a late config response is never sent to the new document.
   if (pluginFrameLoaded.value) clearPendingBridgeRequests();
   pluginFrameLoaded.value = true;
   uiLoading.value = false;
 }
 
-function registerBridgeRequest(requestID: string): void {
-  const timeout = window.setTimeout(() => {
-    pendingBridgeRequests.delete(requestID);
-  }, 30_000);
-  pendingBridgeRequests.set(requestID, timeout);
+function registerBridgeRequest(
+  id: string,
+  type: string,
+  session: PluginUISession,
+  frame: Window,
+  preview?: { port: MessagePort; controller: AbortController },
+): PendingBridgeRequest {
+  const timeoutMs = preview ? 110_000 : 30_000;
+  const deadline = performance.now() + timeoutMs;
+  const request: PendingBridgeRequest = {
+    isActive: () =>
+      pendingBridgeRequests.get(id) === request &&
+      uiSession.value === session &&
+      pluginFrame.value?.contentWindow === frame &&
+      performance.now() < deadline,
+    finish(payload) {
+      if (pendingBridgeRequests.get(id) !== request) return;
+      const reply = payload && request.isActive()
+        ? {
+            source: "sub2api-plugin-host",
+            bridge_token: session.bridge_token,
+            type: `${type}.result`,
+            request_id: id,
+            ...payload,
+          }
+        : null;
+      pendingBridgeRequests.delete(id);
+      window.clearTimeout(timeout);
+      if (previewConsent.value?.request === request) previewConsent.value.cancel();
+      if (preview) {
+        // The response port belongs to the requesting document. A WindowProxy
+        // can already refer to a new document before its iframe load event fires.
+        try {
+          if (reply) preview.port.postMessage(reply);
+          else preview.controller.abort();
+        } finally {
+          preview.port.close();
+        }
+      } else if (reply) {
+        // Non-preview messages use the existing opaque-origin bridge transport.
+        frame.postMessage(reply, "*");
+      }
+    },
+  };
+  const timeout = window.setTimeout(request.finish, timeoutMs);
+  pendingBridgeRequests.set(id, request);
+  return request;
 }
 
-function postBridgeResult(
-  request: PluginBridgeMessage,
-  payload: Record<string, unknown>,
-): void {
-  if (!pluginFrame.value?.contentWindow || !uiSession.value) return;
-  const requestID = typeof request.request_id === "string" ? request.request_id.trim() : "";
-  const timeout = pendingBridgeRequests.get(requestID);
-  if (!requestID || timeout === undefined) return;
-  window.clearTimeout(timeout);
-  pendingBridgeRequests.delete(requestID);
-  pluginFrame.value.contentWindow.postMessage(
-    {
-      source: "sub2api-plugin-host",
-      bridge_token: uiSession.value.bridge_token,
-      type: `${request.type}.result`,
-      request_id: requestID,
-      ...payload,
-    },
-    // The sandboxed iframe has an opaque origin, so no fixed target origin exists.
-    // Pending request tracking plus load invalidation prevents cross-navigation leaks.
-    "*",
-  );
+function isConfigObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function isBoundedPreviewConfig(config: unknown): config is Record<string, unknown> {
+  if (!isConfigObject(config)) return false;
+  try {
+    // Limit the traversal as well as the final JSON. Structured clone can share
+    // references that expand into much larger trees when serialized to JSON.
+    let units = 0;
+    const json = JSON.stringify(config, function (this: unknown, key, value: unknown) {
+      units += 1 + (Array.isArray(this) ? 0 : key.length);
+      if (typeof value === "string") units += value.length;
+      if (units > previewConfigLimit) throw new RangeError();
+      return value;
+    });
+    return json.startsWith("{") && json.length <= previewConfigLimit &&
+      utf8.encode(json).length <= previewConfigLimit;
+  } catch {
+    return false;
+  }
+}
+
+function confirmExternalPreview(request: PendingBridgeRequest): Promise<boolean> {
+  if (previewConsent.value) return Promise.resolve(false);
+  return new Promise((resolve) => {
+    const settle = (confirmed: boolean) => {
+      if (previewConsent.value !== consent) return;
+      previewConsent.value = null;
+      resolve(confirmed);
+    };
+    const consent: PreviewConsent = {
+      request,
+      confirm: () => settle(true),
+      cancel: () => settle(false),
+    };
+    previewConsent.value = consent;
+  });
+}
+
+async function previewContent(
+  plugin: PluginInstallation,
+  message: PluginBridgeMessage,
+  request: PendingBridgeRequest,
+  signal: AbortSignal,
+): Promise<void> {
+  const id = plugin.id;
+  const { config, text } = message;
+  if (!isContentPlugin(plugin) || !pluginFrameLoaded.value) {
+    request.finish({ ok: false, error: t("admin.plugins.bridgeRejected") });
+    return;
+  }
+  if (
+    typeof text !== "string" || !text || text.length > previewTextLimit ||
+    utf8.encode(text).length > previewTextLimit || !isBoundedPreviewConfig(config)
+  ) {
+    request.finish({ ok: false, error: t("admin.plugins.previewInvalid") });
+    return;
+  }
+
+  // The plugin's JSON decoder also accepts case-insensitive field names.
+  const external = Object.keys(config).some((key) => {
+    const inference = config[key];
+    return key.toLowerCase() === "inference" && isConfigObject(inference) &&
+      Object.keys(inference).some((field) => field.toLowerCase() === "mode" && inference[field] === "external");
+  });
+  const allowExternal = external && await confirmExternalPreview(request);
+  if (external && !allowExternal) {
+    request.finish({ ok: false, error: t("common.cancel") });
+    return;
+  }
+  if (!request.isActive()) return;
+
+  try {
+    const result = await runConfigStepUp(request, () =>
+      adminAPI.plugins.preview(id, { config, text, allow_external: allowExternal }, signal),
+    );
+    request.finish({
+      ok: true,
+      result: { text: result.text, blocked: result.blocked, hits: result.hits },
+    });
+  } catch (error: unknown) {
+    request.finish({
+      ok: false,
+      error: isStepUpCancelled(error) ? t("common.cancel") : t("admin.plugins.previewFailed"),
+    });
+  }
+}
+
+function runConfigStepUp<T>(
+  request: PendingBridgeRequest | undefined,
+  action: () => Promise<T>,
+): Promise<T> {
+  return pluginStepUp.run(async () => {
+    if (!request?.isActive()) throw new StepUpCancelledError();
+    try {
+      return await action();
+    } catch (error: unknown) {
+      // A late challenge must not open a TOTP prompt for a closed frame.
+      if (!request.isActive()) throw new StepUpCancelledError();
+      throw error;
+    }
+  });
 }
 
 async function handleBridgeMessage(event: MessageEvent): Promise<void> {
-  if (
-    !uiSession.value ||
-    !configPlugin.value ||
-    event.source !== pluginFrame.value?.contentWindow ||
-    event.origin !== "null"
-  )
+  const session = uiSession.value;
+  const plugin = configPlugin.value;
+  const frame = pluginFrame.value?.contentWindow;
+  if (!session || !plugin || !frame || event.source !== frame || event.origin !== "null")
     return;
   const message = event.data as PluginBridgeMessage;
   if (
     !message ||
     message.source !== "sub2api-plugin-ui" ||
-    message.bridge_token !== uiSession.value.bridge_token
+    message.bridge_token !== session.bridge_token
   )
     return;
 
   const requestID = typeof message.request_id === "string" ? message.request_id.trim() : "";
-  const expectsResponse =
-    message.type === "config.load" ||
-    message.type === "config.save" ||
-    message.type === "config.test" ||
-    message.type === "plugin.status";
-  if (expectsResponse) {
+  if (message.type === "content.preview") {
+    const [port] = event.ports;
+    if (!port || event.ports.length !== 1 || !requestID || pendingBridgeRequests.has(requestID)) {
+      for (const port of event.ports) port.close();
+      return;
+    }
+    const controller = new AbortController();
+    const request = registerBridgeRequest(requestID, message.type, session, frame, { port, controller });
+    await previewContent(plugin, message, request, controller.signal);
+    return;
+  }
+
+  let request: PendingBridgeRequest | undefined;
+  if (
+    message.type === "config.load" || message.type === "config.save" ||
+    message.type === "config.test" || message.type === "plugin.status"
+  ) {
     if (!requestID || pendingBridgeRequests.has(requestID)) return;
-    registerBridgeRequest(requestID);
+    request = registerBridgeRequest(requestID, message.type, session, frame);
   }
 
   try {
@@ -633,8 +789,8 @@ async function handleBridgeMessage(event: MessageEvent): Promise<void> {
         uiLoading.value = false;
         break;
       case "config.load": {
-        const config = await adminAPI.plugins.getConfig(configPlugin.value.id);
-        postBridgeResult(message, { ok: true, config });
+        const config = await adminAPI.plugins.getConfig(plugin.id);
+        request?.finish({ ok: true, config, ...(isContentPlugin(plugin) && { content_preview: true }) });
         break;
       }
       case "config.save": {
@@ -645,21 +801,23 @@ async function handleBridgeMessage(event: MessageEvent): Promise<void> {
         ) {
           throw new Error(t("admin.plugins.bridgeRejected"));
         }
-        const config = await pluginStepUp.run(() =>
+        const config = await runConfigStepUp(request, () =>
           adminAPI.plugins.saveConfig(
-            configPlugin.value!.id,
+            plugin.id,
             message.config as Record<string, unknown>,
           ),
         );
-        postBridgeResult(message, { ok: true, config });
+        if (!request?.isActive()) return;
+        request.finish({ ok: true, config });
         appStore.showSuccess(t("common.saved"));
         break;
       }
       case "config.test": {
-        const result = await pluginStepUp.run(() =>
-          adminAPI.plugins.test(configPlugin.value!.id),
+        const result = await runConfigStepUp(request, () =>
+          adminAPI.plugins.test(plugin.id),
         );
-        postBridgeResult(message, { ok: result.success, result });
+        if (!request?.isActive()) return;
+        request.finish({ ok: result.success, result });
         // A successful result is delivered back to the plugin UI, which owns how it
         // presents it (inline status, or an explicit ui.notify). Only force a host
         // toast on failure so genuine errors are never silently dropped — plugins
@@ -674,8 +832,8 @@ async function handleBridgeMessage(event: MessageEvent): Promise<void> {
         // effects, so it is intentionally NOT step-up gated and never raises a host
         // toast — the plugin UI renders it however it likes. This is the generic
         // channel for any plugin to surface live state without abusing config.test.
-        const result = await adminAPI.plugins.status(configPlugin.value!.id);
-        postBridgeResult(message, { ok: true, result });
+        const result = await adminAPI.plugins.status(plugin.id);
+        request?.finish({ ok: true, result });
         break;
       }
       case "ui.resize": {
@@ -697,8 +855,9 @@ async function handleBridgeMessage(event: MessageEvent): Promise<void> {
       }
     }
   } catch (error: unknown) {
+    if (request && !request.isActive()) return;
     if (isStepUpBlocked(error)) reportSensitiveActionError(error);
-    postBridgeResult(message, {
+    request?.finish({
       ok: false,
       error: isStepUpCancelled(error) ? t("common.cancel") : errorMessage(error),
     });
