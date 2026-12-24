@@ -10,8 +10,14 @@ const defaults = {
   mapping_ttl_seconds: 86400,
   policy: { secrets: true, personal: false, words: [], words_any_case: false, rules: [], allow: [], actions: {} },
 }
-const defaultPlaceholderNote = 'Keep every privacy placeholder exactly as written. Never modify, remove, expand, or infer the original value represented by a placeholder.'
 const byId = (id) => document.getElementById(id)
+const tagField = byId('placeholder-tag')
+const noteField = byId('placeholder-note')
+let useDefaultNote = true
+
+function defaultPlaceholderNote() {
+  return noteField.defaultValue.replace(tagField.defaultValue, () => tagField.value || tagField.defaultValue)
+}
 
 function request(type, values = {}) {
   const requestId = crypto.randomUUID()
@@ -57,8 +63,13 @@ const detectors = [
 ]
 
 function updatePlaceholderOptions() {
-  byId('placeholder-note').disabled = !byId('inject-placeholder-note').checked
+  noteField.disabled = !byId('inject-placeholder-note').checked
 }
+
+tagField.addEventListener('input', () => {
+  if (useDefaultNote) noteField.value = defaultPlaceholderNote()
+})
+noteField.addEventListener('input', () => { useDefaultNote = noteField.value === defaultPlaceholderNote() })
 
 function updateModelOptions() {
   const mode = byId('mode').value
@@ -106,9 +117,10 @@ function display(value) {
   config = structuredClone(value && typeof value === 'object' ? value : defaults)
   config = { ...structuredClone(defaults), ...config, policy: { ...structuredClone(defaults.policy), ...(config.policy || {}) } }
   mappingKey = typeof config.mapping_key === 'string' ? config.mapping_key : ''
-  byId('placeholder-tag').value = typeof config.placeholder_tag === 'string' && config.placeholder_tag !== '' ? config.placeholder_tag : 'S2API_MASK'
+  tagField.value = config.placeholder_tag || tagField.defaultValue
   byId('inject-placeholder-note').checked = config.inject_placeholder_note !== false
-  byId('placeholder-note').value = typeof config.placeholder_note === 'string' ? config.placeholder_note : defaultPlaceholderNote
+  useDefaultNote = config.placeholder_note == null
+  noteField.value = useDefaultNote ? defaultPlaceholderNote() : config.placeholder_note
   updatePlaceholderOptions()
   displayModels(config.inference)
   const policy = config.policy
@@ -132,10 +144,10 @@ function currentConfig() {
   const allow = byId('allow').value.split('\n').map((v) => v.trim()).filter(Boolean)
   const days = Number(byId('retention').value)
   if (!Number.isInteger(days) || days < 1 || days > 90) throw new Error('Retention must be an integer from 1 to 90 days.')
-  const placeholderTag = byId('placeholder-tag').value
+  const placeholderTag = tagField.value
   if (!/^[A-Za-z0-9_-]{1,32}$/.test(placeholderTag)) throw new Error('Placeholder tag must contain 1–32 ASCII letters, digits, hyphens, or underscores.')
   const injectPlaceholderNote = byId('inject-placeholder-note').checked
-  const placeholderNote = byId('placeholder-note').value
+  const placeholderNote = noteField.value
   if (new TextEncoder().encode(placeholderNote).length > 4096) throw new Error('Placeholder note must be at most 4096 bytes.')
   if (injectPlaceholderNote && !placeholderNote.trim()) throw new Error('Placeholder note cannot be empty when injection is enabled.')
   const actions = normalizeActions(loadedActions)
@@ -151,7 +163,7 @@ function currentConfig() {
     mapping_ttl_seconds: days * 86400,
     placeholder_tag: placeholderTag,
     inject_placeholder_note: injectPlaceholderNote,
-    placeholder_note: placeholderNote,
+    placeholder_note: useDefaultNote ? undefined : placeholderNote,
     policy: {
       secrets: byId('secrets').checked,
       personal: byId('personal').checked,

@@ -223,7 +223,7 @@ func TestProcessMasksPersistsBeforeAllowedAndRestoresResponse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := engine.SetPlaceholderNote(config.config.placeholderNote()); err != nil {
+	if err := engine.SetPlaceholderNote(config.note); err != nil {
 		t.Fatal(err)
 	}
 	prepared, err := engine.MaskJSON(requestBody, "chat", config.config.Policy)
@@ -281,6 +281,9 @@ func TestProcessMasksPersistsBeforeAllowedAndRestoresResponse(t *testing.T) {
 			preparedSeen = true
 			if bytes.Contains(chunk, []byte("customer@example.com")) {
 				t.Fatal("prepared body leaked original value")
+			}
+			if bytes.Contains(chunk, []byte("placeholder_instructions")) {
+				t.Fatal("the default wrapper was added to a custom note")
 			}
 			if !bytes.Contains(chunk, []byte("Keep tokens exactly.")) || !bytes.Contains(chunk, []byte("__TEAM_MASK-PII_")) {
 				t.Fatalf("plugin did not apply configured placeholder settings: %s", chunk)

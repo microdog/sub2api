@@ -30,11 +30,34 @@ func TestLegacyConfigRetainsPlaceholderDefaultsAndCanonicalJSON(t *testing.T) {
 	if !bytes.Equal(canonical, raw) {
 		t.Fatalf("legacy normalized config changed:\n got %s\nwant %s", canonical, raw)
 	}
-	if parsed.config.placeholderTag() != masking.DefaultPlaceholderTag || parsed.config.placeholderNote() != defaultPlaceholderNote {
+	if parsed.config.placeholderTag() != masking.DefaultPlaceholderTag || !strings.Contains(parsed.note, "__"+masking.DefaultPlaceholderTag+"_") {
 		t.Fatal("legacy config did not use the enabled default note and tag")
 	}
 	if parsed.config.InjectPlaceholderNote != nil || parsed.config.PlaceholderNote != nil || parsed.config.PlaceholderTag != "" {
 		t.Fatal("default-only settings were serialized into legacy configuration")
+	}
+}
+
+func TestDefaultNoteUsesTagWithoutRepeatingRealTokens(t *testing.T) {
+	server := New()
+	server.host = newMemoryHost()
+	server.config.Store(fixtureConfig(t, `{"placeholder_tag":"TEAM-PII","policy":{"personal":true}}`))
+	stream := processText(t, server, "customer@example.org")
+	var input struct {
+		Messages []struct{ Role, Content string }
+	}
+	if err := json.Unmarshal(stream.prepared.Bytes(), &input); err != nil {
+		t.Fatal(err)
+	}
+	if len(input.Messages) != 2 || input.Messages[0].Role != "system" {
+		t.Fatal("expected a system note before the masked user message")
+	}
+	note, token := input.Messages[0].Content, input.Messages[1].Content
+	if !strings.HasPrefix(note, "<placeholder_instructions>\n") || !strings.HasSuffix(note, "\n</placeholder_instructions>") {
+		t.Fatal("the default note must be enclosed in a placeholder_instructions block")
+	}
+	if !strings.HasPrefix(token, "__TEAM-PII_") || !strings.Contains(note, "__TEAM-PII_") || strings.Contains(note, token) {
+		t.Fatal("the example should use the configured tag, not the user's actual token")
 	}
 }
 

@@ -17,10 +17,12 @@
       <h2 id="placeholder-title">Placeholder handling</h2>
       <label for="placeholder-tag">Placeholder tag</label>
       <input id="placeholder-tag" type="text" maxlength="32" value="S2API_MASK" spellcheck="false" autocomplete="off">
-      <p class="help">Tokens use this tag, for example <code>__S2API_MASK_…__</code>. Existing tokens from earlier tags remain restorable.</p>
+      <p class="help">Use 1–32 letters (A–Z, a–z), digits, hyphens, or underscores. The default note uses this tag. Older tokens remain restorable.</p>
       <label class="check"><input id="inject-placeholder-note" type="checkbox" checked> Inject a placeholder note into the system instructions</label>
       <label for="placeholder-note">Injected note (only when a value is actually masked)</label>
-      <textarea id="placeholder-note" rows="3" maxlength="4096" spellcheck="false">Keep every privacy placeholder exactly as written. Never modify, remove, expand, or infer the original value represented by a placeholder.</textarea>
+      <textarea id="placeholder-note" rows="7" maxlength="4096" spellcheck="false">&lt;placeholder_instructions&gt;
+A placeholder like __S2API_MASK_ab12cd34…__ (shortened here) stands for a real value. Use the full placeholder exactly as written in replies and tool calls. The original value is restored automatically before your response reaches the client. Do not guess the value, substitute an example, or ask for confirmation just because it is masked.
+&lt;/placeholder_instructions&gt;</textarea>
       <p class="help">The note is sent upstream only when at least one value is replaced by a placeholder. It is not added for unchanged requests or warn-only matches.</p>
     </section>
     <section aria-labelledby="models-title">

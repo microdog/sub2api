@@ -13,13 +13,12 @@ import (
 )
 
 const (
-	ID                     = "microdog.privacy-mask"
-	Version                = "0.3.0"
-	capability             = "gateway.content_processor.v1"
-	defaultTTL             = int64(86400)
-	maxTTL                 = int64(90 * 86400)
-	maxConfigBytes         = 256 << 10
-	defaultPlaceholderNote = "Keep every privacy placeholder exactly as written. Never modify, remove, expand, or infer the original value represented by a placeholder."
+	ID             = "microdog.privacy-mask"
+	Version        = "0.3.0"
+	capability     = "gateway.content_processor.v1"
+	defaultTTL     = int64(86400)
+	maxTTL         = int64(90 * 86400)
+	maxConfigBytes = 256 << 10
 )
 
 // Config is persisted by the host's encrypted configuration service.
@@ -44,15 +43,22 @@ func (c Config) placeholderNote() string {
 	if c.InjectPlaceholderNote != nil && !*c.InjectPlaceholderNote {
 		return ""
 	}
-	if c.PlaceholderNote == nil {
-		return defaultPlaceholderNote
+	if c.PlaceholderNote != nil {
+		return *c.PlaceholderNote
 	}
-	return *c.PlaceholderNote
+	// Keep the example stable and too short to resolve as a real placeholder.
+	return "<placeholder_instructions>\n" +
+		"A placeholder like __" + c.placeholderTag() + "_ab12cd34…__ (shortened here) stands for a real value. " +
+		"Use the full placeholder exactly as written in replies and tool calls. " +
+		"The original value is restored automatically before your response reaches the client. " +
+		"Do not guess the value, substitute an example, or ask for confirmation just because it is masked.\n" +
+		"</placeholder_instructions>"
 }
 
 type settings struct {
 	config Config
 	key    []byte
+	note   string
 	models *modelSession
 }
 
@@ -88,7 +94,8 @@ func parseConfig(raw []byte, current *settings, generate bool) (*settings, error
 			return nil, errors.New("Placeholder note must be valid UTF-8, contain no NULs, and be at most 4096 bytes")
 		}
 	}
-	if (config.InjectPlaceholderNote == nil || *config.InjectPlaceholderNote) && strings.TrimSpace(config.placeholderNote()) == "" {
+	note := config.placeholderNote()
+	if (config.InjectPlaceholderNote == nil || *config.InjectPlaceholderNote) && strings.TrimSpace(note) == "" {
 		return nil, errors.New("Placeholder note cannot be empty when injection is enabled")
 	}
 	if err := config.Inference.normalize(config.Policy); err != nil {
@@ -116,5 +123,5 @@ func parseConfig(raw []byte, current *settings, generate bool) (*settings, error
 	if current != nil && !bytes.Equal(key, current.key) {
 		return nil, errors.New("The existing mapping key must be preserved when updating policy")
 	}
-	return &settings{config: config, key: key}, nil
+	return &settings{config: config, key: key, note: note}, nil
 }

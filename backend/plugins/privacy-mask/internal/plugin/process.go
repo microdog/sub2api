@@ -78,7 +78,7 @@ func (s *Server) prepareResponse(stream pluginv1.ContentPlugin_ProcessServer, st
 	if err != nil {
 		return sendDenied(stream, 503, "privacy_unavailable", "Privacy engine is unavailable", nil)
 	}
-	if note := config.config.placeholderNote(); note != "" {
+	if note := config.note; note != "" {
 		if err := engine.SetPlaceholderNote(note); err != nil {
 			return sendDenied(stream, 503, "privacy_unavailable", "Privacy engine is unavailable", nil)
 		}
