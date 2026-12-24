@@ -211,7 +211,7 @@ func (r *requestMasker) maskText(text, forcedKind string) (string, error) {
 	r.scanBytes += cost
 	var candidates []span
 	var placeholders [][]int
-	if strings.Contains(text, marker) {
+	if strings.Contains(text, "__") {
 		placeholders = placeholderRE.FindAllStringIndex(text, maxMatches+1)
 		if len(placeholders) > maxMatches {
 			return "", errBodyTooLarge

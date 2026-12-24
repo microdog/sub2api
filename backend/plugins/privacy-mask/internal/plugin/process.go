@@ -74,9 +74,14 @@ func (s *Server) Process(stream pluginv1.ContentPlugin_ProcessServer) (resultErr
 }
 
 func (s *Server) prepareResponse(stream pluginv1.ContentPlugin_ProcessServer, start *pluginv1.ContentRequestStart, config *settings, store *mappingStore, scopeKey, body []byte) error {
-	engine, err := masking.NewEngine(scopeKey, nil)
+	engine, err := masking.NewEngineWithPlaceholderTag(scopeKey, nil, config.config.placeholderTag())
 	if err != nil {
 		return sendDenied(stream, 503, "privacy_unavailable", "Privacy engine is unavailable", nil)
+	}
+	if note := config.config.placeholderNote(); note != "" {
+		if err := engine.SetPlaceholderNote(note); err != nil {
+			return sendDenied(stream, 503, "privacy_unavailable", "Privacy engine is unavailable", nil)
+		}
 	}
 	engine.SetResolver(store.resolve)
 	if config.config.Inference != nil {

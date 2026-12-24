@@ -13,6 +13,16 @@
       <p>Protect text with rules and optional privacy models before forwarding it to the model provider.</p>
     </header>
     <aside class="notice"><strong>Coverage:</strong> selected text in supported JSON chat, messages, Responses, Gemini, and text requests. This does not inspect images, audio, files, media, or unsupported operations. Detection is heuristic; it is not a guarantee that every sensitive value is found. “Warn” records counts but does not redact. Sub2API and this plugin are trusted with request content.</aside>
+    <section aria-labelledby="placeholder-title">
+      <h2 id="placeholder-title">Placeholder handling</h2>
+      <label for="placeholder-tag">Placeholder tag</label>
+      <input id="placeholder-tag" type="text" maxlength="32" value="S2API_MASK" spellcheck="false" autocomplete="off">
+      <p class="help">Tokens use this tag, for example <code>__S2API_MASK_…__</code>. Existing tokens from earlier tags remain restorable.</p>
+      <label class="check"><input id="inject-placeholder-note" type="checkbox" checked> Inject a placeholder note into the system instructions</label>
+      <label for="placeholder-note">Injected note (only when a value is actually masked)</label>
+      <textarea id="placeholder-note" rows="3" maxlength="4096" spellcheck="false">Keep every privacy placeholder exactly as written. Never modify, remove, expand, or infer the original value represented by a placeholder.</textarea>
+      <p class="help">The note is sent upstream only when at least one value is replaced by a placeholder. It is not added for unchanged requests or warn-only matches.</p>
+    </section>
     <section aria-labelledby="models-title">
       <h2 id="models-title">Model detection</h2>
       <label for="mode">Where to run the detectors</label>

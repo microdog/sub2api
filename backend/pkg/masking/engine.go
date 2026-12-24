@@ -18,15 +18,15 @@ import (
 )
 
 const (
-	maxRequestBytes      = 8 << 20
-	maxResponseBytes     = 8 << 20
-	maxEventBytes        = 256 << 10
-	maxMappingEntries    = 8192
-	maxMappingValueBytes = (256 << 10) - 64 // room for authenticated storage overhead
-	maxMappingTotalBytes = 4 << 20
-	maxUnresolved        = 1000
-	marker               = "__S2API_MASK_"
-	placeholderLen       = len(marker) + 64 + 2
+	maxRequestBytes       = 8 << 20
+	maxResponseBytes      = 8 << 20
+	maxEventBytes         = 256 << 10
+	maxMappingEntries     = 8192
+	maxMappingValueBytes  = (256 << 10) - 64 // room for authenticated storage overhead
+	maxMappingTotalBytes  = 4 << 20
+	maxUnresolved         = 1000
+	DefaultPlaceholderTag = "S2API_MASK"
+	marker                = "__S2API_MASK_" // Default format retained for package tests and fixtures.
 )
 
 var (
@@ -39,7 +39,8 @@ var (
 	errBodyTooLarge     = errors.New("masking: body exceeds resource limit")
 	errMappings         = errors.New("masking: mapping resource limit exceeded")
 	errInvalidMapping   = errors.New("masking: invalid scope mapping")
-	placeholderRE       = regexp.MustCompile(marker + `[a-f0-9]{64}__`)
+	placeholderRE       = regexp.MustCompile(`__[A-Za-z0-9_-]{1,32}_[a-f0-9]{64}__`)
+	placeholderTagRE    = regexp.MustCompile(`^[A-Za-z0-9_-]{1,32}$`)
 )
 
 // Detection identifies a half-open UTF-8 byte range in one input field.
@@ -70,30 +71,53 @@ type Result struct {
 // Engine owns a single request's scope and mapping snapshot. It and its writer
 // must only be used serially within that request.
 type Engine struct {
-	key          []byte
-	mappings     map[string]string
-	mappingBytes int
-	resolve      func(string) (string, error)
-	detect       Detector
-	missing      map[string]struct{}
+	key            []byte
+	mappings       map[string]string
+	mappingBytes   int
+	resolve        func(string) (string, error)
+	detect         Detector
+	missing        map[string]struct{}
+	placeholderTag string
+	systemNote     string
 }
 
 // NewEngine takes a scope key and optional trusted, scope-local mappings
 // previously returned by Mappings. The key is copied.
 func NewEngine(scopeKey []byte, mappings map[string]string) (*Engine, error) {
+	return NewEngineWithPlaceholderTag(scopeKey, mappings, DefaultPlaceholderTag)
+}
+
+// ValidatePlaceholderTag checks the configurable text between the placeholder
+// delimiters. Existing tags remain valid for restoring earlier conversations.
+func ValidatePlaceholderTag(tag string) error {
+	if !placeholderTagRE.MatchString(tag) {
+		return errors.New("masking: invalid placeholder tag")
+	}
+	return nil
+}
+
+// NewEngineWithPlaceholderTag prepares placeholders with tag while accepting
+// authenticated mappings created with any previously configured tag.
+func NewEngineWithPlaceholderTag(scopeKey []byte, mappings map[string]string, tag string) (*Engine, error) {
 	if len(scopeKey) < 16 || len(scopeKey) > 128 {
 		return nil, errInvalidMapping
+	}
+	if err := ValidatePlaceholderTag(tag); err != nil {
+		return nil, err
 	}
 	if len(mappings) > maxMappingEntries {
 		return nil, errMappings
 	}
-	e := &Engine{key: bytes.Clone(scopeKey), mappings: make(map[string]string, len(mappings))}
+	engine := &Engine{
+		key: bytes.Clone(scopeKey), mappings: make(map[string]string, len(mappings)),
+		placeholderTag: tag,
+	}
 	for key, value := range mappings {
-		if err := e.importMapping(key, value); err != nil {
+		if err := engine.importMapping(key, value); err != nil {
 			return nil, err
 		}
 	}
-	return e, nil
+	return engine, nil
 }
 
 // SetResolver sets an optional lookup for a missing response placeholder. It
@@ -105,6 +129,24 @@ func (e *Engine) SetResolver(resolve func(string) (string, error)) { e.resolve =
 // SetDetector enables per-request model detection. A nil detector selects
 // rules-only masking. Detector failures reject the request with ErrDetection.
 func (e *Engine) SetDetector(d Detector) { e.detect = d }
+
+// ValidatePlaceholderNote accepts bounded UTF-8 instruction text without NULs.
+func ValidatePlaceholderNote(note string) error {
+	if len(note) > 4096 || !utf8.ValidString(note) || strings.ContainsRune(note, '\x00') {
+		return errors.New("masking: invalid placeholder note")
+	}
+	return nil
+}
+
+// SetPlaceholderNote enables conditional system-instruction injection. The note
+// is added only when this request actually replaces a value.
+func (e *Engine) SetPlaceholderNote(note string) error {
+	if err := ValidatePlaceholderNote(note); err != nil {
+		return err
+	}
+	e.systemNote = note
+	return nil
+}
 
 // Mappings returns a snapshot from placeholder to original text. Values are
 // sensitive and should only be persisted encrypted in the same scope.
@@ -123,23 +165,36 @@ func (e *Engine) NewResponseWriter(dst http.ResponseWriter) *Writer {
 }
 
 func (e *Engine) token(value string, attempt int) string {
+	return e.tokenWithTag(e.placeholderTag, value, attempt)
+}
+
+func (e *Engine) tokenWithTag(tag, value string, attempt int) string {
 	mac := hmac.New(sha256.New, e.key)
 	io.WriteString(mac, "sub2api-mask-v1\x00")
 	io.WriteString(mac, strconv.Itoa(attempt))
 	io.WriteString(mac, "\x00")
 	io.WriteString(mac, value)
 	var digest [sha256.Size]byte
-	return marker + hex.EncodeToString(mac.Sum(digest[:0])) + "__"
+	return "__" + tag + "_" + hex.EncodeToString(mac.Sum(digest[:0])) + "__"
+}
+
+func placeholderTagOf(key string) (string, bool) {
+	if !validPlaceholder(key) {
+		return "", false
+	}
+	tagEnd := len(key) - 67
+	return key[2:tagEnd], true
 }
 
 func (e *Engine) importMapping(key, value string) error {
-	if !validPlaceholder(key) || value == "" || len(value) > maxMappingValueBytes || !utf8.ValidString(value) {
+	tag, valid := placeholderTagOf(key)
+	if !valid || value == "" || len(value) > maxMappingValueBytes || !utf8.ValidString(value) {
 		return errInvalidMapping
 	}
 	// Only accept values bound to this key and scope. This also rejects an
 	// accidentally cross-scoped resolver result or seeded snapshot.
 	for i := range 4 {
-		if e.token(value, i) == key {
+		if e.tokenWithTag(tag, value, i) == key {
 			return e.addMapping(key, value)
 		}
 	}
@@ -192,13 +247,16 @@ func (e *Engine) resolveValue(key string) (string, error) {
 
 func (e *Engine) unresolvedCount() int { return len(e.missing) }
 
-func validPlaceholder(s string) bool { return len(s) == placeholderLen && placeholderRE.MatchString(s) }
+func validPlaceholder(s string) bool {
+	match := placeholderRE.FindStringIndex(s)
+	return match != nil && match[0] == 0 && match[1] == len(s)
+}
 
 func incompleteSuffix(s string) int {
-	// A complete placeholder already has both closing underscores; do not
-	// mistake those for the start of another token in an adjacent delta.
-	start := max(0, len(s)-placeholderLen+1)
-	if len(s) >= placeholderLen && validPlaceholder(s[len(s)-placeholderLen:]) {
+	// Delay a possible placeholder split across SSE events, regardless of the
+	// tag that was used to create it. A complete trailing token is not pending.
+	start := max(0, len(s)-100)
+	if match := placeholderRE.FindStringIndex(s); match != nil && match[1] == len(s) {
 		return 0
 	}
 	for i := start; i < len(s); i++ {
@@ -206,32 +264,38 @@ func incompleteSuffix(s string) int {
 			continue
 		}
 		tail := s[i:]
-		if len(tail) <= len(marker) {
-			if strings.HasPrefix(marker, tail) {
-				return len(tail)
-			}
+		if len(tail) <= 2 && strings.HasPrefix("__", tail) {
+			return len(tail)
+		}
+		if !strings.HasPrefix(tail, "__") {
 			continue
 		}
-		if !strings.HasPrefix(tail, marker) {
-			continue
+		rest := tail[2:]
+		if len(rest) > 0 && len(rest) <= 32 && placeholderTagRE.MatchString(rest) {
+			return len(tail)
 		}
-		hexPart := tail[len(marker):]
-		if len(hexPart) > 64 {
-			if hexPart[64] != '_' {
+		for delimiter := 1; delimiter < len(rest) && delimiter <= 32; delimiter++ {
+			if rest[delimiter] != '_' || !placeholderTagRE.MatchString(rest[:delimiter]) {
 				continue
 			}
-			hexPart = hexPart[:64]
-		}
-		valid := true
-		for j := range len(hexPart) {
-			c := hexPart[j]
-			if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
-				valid = false
-				break
+			hexPart := rest[delimiter+1:]
+			if len(hexPart) == 65 && strings.HasSuffix(hexPart, "_") {
+				hexPart = hexPart[:64]
 			}
-		}
-		if valid {
-			return len(tail)
+			if len(hexPart) > 64 {
+				continue
+			}
+			valid := true
+			for j := range len(hexPart) {
+				c := hexPart[j]
+				if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+					valid = false
+					break
+				}
+			}
+			if valid {
+				return len(tail)
+			}
 		}
 	}
 	return 0
@@ -241,16 +305,13 @@ func (e *Engine) restoreTextWithLimit(text string, embedded bool, limit int) (st
 	var b strings.Builder
 	cursor := 0
 	for cursor < len(text) {
-		index := strings.Index(text[cursor:], marker)
+		index := strings.Index(text[cursor:], "__")
 		if index < 0 {
 			break
 		}
 		start := cursor + index
-		end := start + placeholderLen
-		if end > len(text) {
-			break
-		}
-		if !validPlaceholder(text[start:end]) {
+		match := placeholderRE.FindStringIndex(text[start:])
+		if match == nil || match[0] != 0 {
 			if b.Len()+start+1-cursor > limit {
 				return "", errBodyTooLarge
 			}
@@ -258,6 +319,7 @@ func (e *Engine) restoreTextWithLimit(text string, embedded bool, limit int) (st
 			cursor = start + 1
 			continue
 		}
+		end := start + match[1]
 		value, err := e.resolveValue(text[start:end])
 		if err != nil {
 			return "", err
@@ -342,6 +404,12 @@ func (e *Engine) MaskJSON(body []byte, protocol string, policy Policy) (Result, 
 	if request.blocked {
 		result.Body = nil
 		return result, nil
+	}
+	if changed && e.systemNote != "" {
+		value, err = injectPlaceholderNote(value, protocol, e.systemNote)
+		if err != nil {
+			return Result{}, err
+		}
 	}
 	if changed {
 		result.Body, err = json.Marshal(value)

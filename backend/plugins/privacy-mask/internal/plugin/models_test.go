@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -65,16 +66,30 @@ func (s *echoStream) Send(response *pluginv1.ContentProcessResponse) error {
 		s.decision = d
 		if d.Allowed {
 			var input struct {
-				Messages []struct{ Content string }
+				Messages []struct {
+					Role    string
+					Content string
+				}
 			}
 			if err := json.Unmarshal(s.prepared.Bytes(), &input); err != nil {
 				return err
 			}
-			text, err := json.Marshal(input.Messages[0].Content)
+			var text string
+			found := false
+			for _, message := range input.Messages {
+				if message.Role == "user" {
+					text, found = message.Content, true
+					break
+				}
+			}
+			if !found {
+				return errors.New("prepared request has no user message")
+			}
+			encoded, err := json.Marshal(text)
 			if err != nil {
 				return err
 			}
-			body := []byte(`{"choices":[{"message":{"content":` + string(text) + `}}]}`)
+			body := []byte(`{"choices":[{"message":{"content":` + string(encoded) + `}}]}`)
 			s.requests = append(s.requests,
 				&pluginv1.ContentProcessRequest{Frame: &pluginv1.ContentProcessRequest_ResponseStart{ResponseStart: &pluginv1.ContentResponseStart{StatusCode: 200, Headers: map[string]*pluginv1.HeaderValues{"Content-Type": {Values: []string{"application/json"}}}}}},
 				&pluginv1.ContentProcessRequest{Frame: &pluginv1.ContentProcessRequest_ResponseChunk{ResponseChunk: body}},

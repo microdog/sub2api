@@ -7,25 +7,47 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"strings"
 
 	"github.com/Wei-Shaw/sub2api/pkg/masking"
 )
 
 const (
-	ID             = "microdog.privacy-mask"
-	Version        = "0.2.0"
-	capability     = "gateway.content_processor.v1"
-	defaultTTL     = int64(86400)
-	maxTTL         = int64(90 * 86400)
-	maxConfigBytes = 256 << 10
+	ID                     = "microdog.privacy-mask"
+	Version                = "0.3.0"
+	capability             = "gateway.content_processor.v1"
+	defaultTTL             = int64(86400)
+	maxTTL                 = int64(90 * 86400)
+	maxConfigBytes         = 256 << 10
+	defaultPlaceholderNote = "Keep every privacy placeholder exactly as written. Never modify, remove, expand, or infer the original value represented by a placeholder."
 )
 
 // Config is persisted by the host's encrypted configuration service.
 type Config struct {
-	MappingKey        string         `json:"mapping_key"`
-	Policy            masking.Policy `json:"policy"`
-	MappingTTLSeconds int64          `json:"mapping_ttl_seconds"`
-	Inference         *modelConfig   `json:"inference,omitempty"`
+	MappingKey            string         `json:"mapping_key"`
+	Policy                masking.Policy `json:"policy"`
+	MappingTTLSeconds     int64          `json:"mapping_ttl_seconds"`
+	Inference             *modelConfig   `json:"inference,omitempty"`
+	PlaceholderTag        string         `json:"placeholder_tag,omitempty"`
+	InjectPlaceholderNote *bool          `json:"inject_placeholder_note,omitempty"`
+	PlaceholderNote       *string        `json:"placeholder_note,omitempty"`
+}
+
+func (c Config) placeholderTag() string {
+	if c.PlaceholderTag == "" {
+		return masking.DefaultPlaceholderTag
+	}
+	return c.PlaceholderTag
+}
+
+func (c Config) placeholderNote() string {
+	if c.InjectPlaceholderNote != nil && !*c.InjectPlaceholderNote {
+		return ""
+	}
+	if c.PlaceholderNote == nil {
+		return defaultPlaceholderNote
+	}
+	return *c.PlaceholderNote
 }
 
 type settings struct {
@@ -55,6 +77,19 @@ func parseConfig(raw []byte, current *settings, generate bool) (*settings, error
 	}
 	if err := masking.ValidatePolicy(config.Policy); err != nil {
 		return nil, errors.New("Policy is invalid or exceeds a detector, word, rule, or exclusion limit")
+	}
+	if config.PlaceholderTag != "" {
+		if err := masking.ValidatePlaceholderTag(config.PlaceholderTag); err != nil {
+			return nil, errors.New("Placeholder tag must contain 1–32 ASCII letters, digits, hyphens, or underscores")
+		}
+	}
+	if config.PlaceholderNote != nil {
+		if err := masking.ValidatePlaceholderNote(*config.PlaceholderNote); err != nil {
+			return nil, errors.New("Placeholder note must be valid UTF-8, contain no NULs, and be at most 4096 bytes")
+		}
+	}
+	if (config.InjectPlaceholderNote == nil || *config.InjectPlaceholderNote) && strings.TrimSpace(config.placeholderNote()) == "" {
+		return nil, errors.New("Placeholder note cannot be empty when injection is enabled")
 	}
 	if err := config.Inference.normalize(config.Policy); err != nil {
 		return nil, err

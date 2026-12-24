@@ -213,14 +213,17 @@ func TestMappingStoreConcurrentEntriesAndTTL(t *testing.T) {
 }
 
 func TestProcessMasksPersistsBeforeAllowedAndRestoresResponse(t *testing.T) {
-	config, err := parseConfig([]byte(`{"mapping_key":"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=","mapping_ttl_seconds":86400,"policy":{"personal":true}}`), nil, false)
+	config, err := parseConfig([]byte(`{"mapping_key":"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=","mapping_ttl_seconds":86400,"policy":{"personal":true},"placeholder_tag":"TEAM_MASK-PII","inject_placeholder_note":true,"placeholder_note":"Keep tokens exactly."}`), nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	identity := &pluginv1.ContentRequestStart{UserId: 5, ApiKeyId: 9, GroupId: 13, Protocol: "chat", Path: "/v1/chat/completions", MaxBodyBytes: 1 << 20}
 	requestBody := []byte(`{"messages":[{"role":"user","content":"contact customer@example.com"}]}`)
-	engine, err := masking.NewEngine(deriveKey(config.key, "placeholder", identity), nil)
+	engine, err := masking.NewEngineWithPlaceholderTag(deriveKey(config.key, "placeholder", identity), nil, config.config.placeholderTag())
 	if err != nil {
+		t.Fatal(err)
+	}
+	if err := engine.SetPlaceholderNote(config.config.placeholderNote()); err != nil {
 		t.Fatal(err)
 	}
 	prepared, err := engine.MaskJSON(requestBody, "chat", config.config.Policy)
@@ -236,6 +239,9 @@ func TestProcessMasksPersistsBeforeAllowedAndRestoresResponse(t *testing.T) {
 	}
 	if bytes.Contains(prepared.Body, []byte("customer@example.com")) {
 		t.Fatal("request was not masked")
+	}
+	if !bytes.Contains(prepared.Body, []byte("Keep tokens exactly.")) || !bytes.Contains(prepared.Body, []byte("__TEAM_MASK-PII_")) {
+		t.Fatalf("configured note or placeholder tag missing: %s", prepared.Body)
 	}
 	responseBody := []byte(`{"choices":[{"message":{"content":"Use ` + placeholder + ` only here"}}]}`)
 	frames := []*pluginv1.ContentProcessRequest{
@@ -276,6 +282,9 @@ func TestProcessMasksPersistsBeforeAllowedAndRestoresResponse(t *testing.T) {
 			if bytes.Contains(chunk, []byte("customer@example.com")) {
 				t.Fatal("prepared body leaked original value")
 			}
+			if !bytes.Contains(chunk, []byte("Keep tokens exactly.")) || !bytes.Contains(chunk, []byte("__TEAM_MASK-PII_")) {
+				t.Fatalf("plugin did not apply configured placeholder settings: %s", chunk)
+			}
 		}
 		if chunk := response.GetResponseChunk(); len(chunk) > 0 {
 			responseRestored = true
@@ -300,7 +309,7 @@ type testProcessStream struct {
 }
 
 func TestProcessRestoresPriorContextThroughScopedResolver(t *testing.T) {
-	config, err := parseConfig([]byte(`{"mapping_key":"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=","mapping_ttl_seconds":86400,"policy":{"personal":true}}`), nil, false)
+	config, err := parseConfig([]byte(`{"mapping_key":"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=","mapping_ttl_seconds":86400,"policy":{"personal":true},"placeholder_tag":"TEAM_MASK"}`), nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}

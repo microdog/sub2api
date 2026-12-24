@@ -24,7 +24,7 @@ const (
 	storeTimeout       = 5 * time.Second
 )
 
-var placeholderPattern = regexp.MustCompile(`^__S2API_MASK_[a-f0-9]{64}__$`)
+var placeholderPattern = regexp.MustCompile(`^__[A-Za-z0-9_-]{1,32}_[a-f0-9]{64}__$`)
 var errStore = errors.New("Mapping storage is unavailable or invalid")
 
 type mappingStore struct {
