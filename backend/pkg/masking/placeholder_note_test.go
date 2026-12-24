@@ -89,9 +89,12 @@ func TestCustomPlaceholderTagRestoresLegacyAndStreams(t *testing.T) {
 		t.Fatalf("legacy or configured token was not restored: %s", restored.Body)
 	}
 
-	for split := 1; split < len(customToken); split++ {
-		left := streamEvent(map[string]any{"type": "response.output_text.delta", "delta": "prefix " + customToken[:split]})
-		right := streamEvent(map[string]any{"type": "response.output_text.delta", "delta": customToken[split:] + " suffix"})
+	// A closing delimiter must not be held back as the next opening, even
+	// when a delta contains multiple complete tokens or adjacent tokens.
+	sequence := legacyToken + " and " + customToken + legacyToken
+	for split := 1; split < len(sequence); split++ {
+		left := streamEvent(map[string]any{"type": "response.output_text.delta", "delta": "prefix " + sequence[:split]})
+		right := streamEvent(map[string]any{"type": "response.output_text.delta", "delta": sequence[split:]})
 		out, _ := reply(t, current, "text/event-stream", left+right+"data: [DONE]\r\n\r\n")
 		var text strings.Builder
 		for _, line := range strings.Split(out.Body.String(), "\r\n") {
@@ -107,8 +110,8 @@ func TestCustomPlaceholderTagRestoresLegacyAndStreams(t *testing.T) {
 			}
 			text.WriteString(event.Delta)
 		}
-		if text.String() != "prefix new-secret suffix" || strings.Contains(out.Body.String(), customToken) {
-			t.Fatalf("custom token split at %d was not restored: %s", split, out.Body)
+		if text.String() != "prefix old-secret and new-secretold-secret" {
+			t.Fatalf("mixed tokens split at %d were not restored: %s", split, out.Body)
 		}
 	}
 }

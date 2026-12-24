@@ -253,11 +253,18 @@ func validPlaceholder(s string) bool {
 }
 
 func incompleteSuffix(s string) int {
-	// Delay a possible placeholder split across SSE events, regardless of the
-	// tag that was used to create it. A complete trailing token is not pending.
-	start := max(0, len(s)-100)
-	if match := placeholderRE.FindStringIndex(s); match != nil && match[1] == len(s) {
-		return 0
+	// A pending suffix is shorter than a token. Include one preceding token
+	// in the scan so its closing "__" cannot become a new opening, even when
+	// several complete placeholders arrive in the same delta.
+	const maxTokenLen = len("__") + 32 + len("_") + 2*sha256.Size + len("__")
+	start := max(0, len(s)-maxTokenLen+1)
+	for pos := max(0, start-maxTokenLen); pos < len(s); {
+		match := placeholderRE.FindStringIndex(s[pos:])
+		if match == nil {
+			break
+		}
+		pos += match[1]
+		start = max(start, pos)
 	}
 	for i := start; i < len(s); i++ {
 		if s[i] != '_' {
