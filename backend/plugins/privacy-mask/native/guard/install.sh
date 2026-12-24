@@ -3,12 +3,16 @@ set -euo pipefail
 
 usage() {
   cat <<'EOF'
-Usage: plugins/privacy-mask/native/guard/install.sh ROOT cpu|nvidia|intel
-       Run from backend. Each invocation stages one device under ROOT/guard;
-       the same ROOT can hold all three. No Python or system installation.
+Usage: plugins/privacy-mask/native/guard/install.sh [--runtime-only|--weights-only] ROOT cpu|nvidia|intel
+       Default installs both pinned weights and one device runtime under ROOT/guard.
+       --runtime-only installs native libraries and their license notices.
+       --weights-only installs verified model files, tokenizer and model license.
+       The same ROOT can hold all three devices. No Python or system installation.
 
-Requires Linux x86-64 with glibc 2.28+ and libstdc++ providing GLIBCXX_3.4.22;
-the installer needs curl, sha256sum, tar, and (for Intel) unzip. Own the trusted ROOT.
+Runtime provisioning requires Linux x86-64 with glibc 2.28+ and libstdc++
+providing GLIBCXX_3.4.22. Weights-only provisioning needs Bash, curl, sha256sum,
+realpath and install. Runtime provisioning also needs tar and (for Intel) unzip.
+Own the trusted ROOT.
   cpu:    CPU ONNX Runtime with runtime instruction dispatch. No GPU libraries.
           A configured thread count is capped by GOMAXPROCS; the automatic
           default is half of GOMAXPROCS, clamped to 1–4.
@@ -25,17 +29,22 @@ EOF
 }
 
 if [[ $# == 1 && $1 == --help ]]; then usage; exit 0; fi
-if [[ $# != 2 || -z $1 || ! $2 =~ ^(cpu|nvidia|intel)$ ]]; then usage >&2; exit 2; fi
-if [[ $(uname -s) != Linux || $(uname -m) != x86_64 ]]; then
+mode=all
+case "${1:-}" in
+  --runtime-only) mode=runtime; shift ;;
+  --weights-only) mode=weights; shift ;;
+esac
+if [[ $# != 2 || -z $1 || $1 == -* || ! $2 =~ ^(cpu|nvidia|intel)$ ]]; then usage >&2; exit 2; fi
+if [[ $mode != weights && ( $(uname -s) != Linux || $(uname -m) != x86_64 ) ]]; then
   echo 'AstrLink Guard native assets require Linux x86-64' >&2; exit 2
 fi
-root=$1/guard
+root=$(realpath -m -- "$1")/guard
 device=$2
 cache=${PRIVACY_GUARD_DOWNLOAD_CACHE:-}
 scratch=$(mktemp -d)
 stage=
 trap 'rm -rf -- "$scratch"; if [[ -n $stage ]]; then rm -rf -- "$stage"; fi' EXIT
-mkdir -p -- "$root/$device"
+mkdir -p -- "$root"
 stage=$(mktemp -d "$root/.install.XXXXXXXX")
 
 valid() { [[ -f $1 ]] && printf '%s  %s\n' "$2" "$1" | sha256sum --check --status; }
@@ -62,15 +71,21 @@ model_asset() {
     mv -fT -- "$stage/$kind" "$root/$kind"
   fi
 }
-model_asset int8/tokenizer.json 0cf3b235ef125658015a6c8026a5fe6f28088bf825101a990ec18a10200feef4
-model_asset LICENSE c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4 astrlink-LICENSE
-
-if [[ $device == cpu ]]; then
-  model_asset int8/model_int8.onnx 0a070d3113615e33ba3b84d6bd486f663a377c04c4b056e7381732179f51832a
-  model_asset int8/model_int8.onnx_data 0ba34216ceead01e0ae2dfd8e46d52b67e7aee80b04f722d9b758613a91c0067
-else
-  model_asset fp16/model_fp16_static512.onnx ade35d3d5dbec10860d3cea5b25ad0facb27fa59c0e6547d91598afaa0012af6
+if [[ $mode != runtime ]]; then
+  model_asset int8/tokenizer.json 0cf3b235ef125658015a6c8026a5fe6f28088bf825101a990ec18a10200feef4
+  model_asset LICENSE c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4 astrlink-LICENSE
+  if [[ $device == cpu ]]; then
+    model_asset int8/model_int8.onnx 0a070d3113615e33ba3b84d6bd486f663a377c04c4b056e7381732179f51832a
+    model_asset int8/model_int8.onnx_data 0ba34216ceead01e0ae2dfd8e46d52b67e7aee80b04f722d9b758613a91c0067
+  else
+    model_asset fp16/model_fp16_static512.onnx ade35d3d5dbec10860d3cea5b25ad0facb27fa59c0e6547d91598afaa0012af6
+  fi
 fi
+if [[ $mode == weights ]]; then
+  printf 'Installed verified AstrLink Guard weights (%s) under %s\n' "$device" "$root"
+  exit 0
+fi
+mkdir -p -- "$root/$device"
 
 case "$device" in
   cpu|nvidia)

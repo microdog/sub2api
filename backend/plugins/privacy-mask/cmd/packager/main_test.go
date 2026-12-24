@@ -47,11 +47,24 @@ func packageFixture(t *testing.T, native bool) (options, ed25519.PublicKey) {
 			t.Fatal(err)
 		}
 	}
+	for name, body := range map[string]string{
+		"LICENSE":                            "Privacy Mask license fixture\n",
+		"COPYING":                            "GNU General Public License fixture\n",
+		"backend/pkg/masking/LICENSE.magpie": "Magpie MIT license fixture\n",
+	} {
+		path := filepath.Join(root, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	keyFile := filepath.Join(root, "publisher.key")
 	if err := os.WriteFile(keyFile, []byte(base64.StdEncoding.EncodeToString(privateKey)), 0600); err != nil {
 		t.Fatal(err)
 	}
-	return options{binary: binary, ui: ui, target: "linux-amd64", keyFile: keyFile, keyID: "fixture-publisher", native: native}, publicKey
+	return options{binary: binary, ui: ui, root: root, target: "linux-amd64", keyFile: keyFile, keyID: "fixture-publisher", native: native}, publicKey
 }
 
 func TestPackagerSignsManifestAndHashesEveryPackageFile(t *testing.T) {
@@ -76,6 +89,13 @@ func TestPackagerSignsManifestAndHashesEveryPackageFile(t *testing.T) {
 			}
 			entries := make(map[string][]byte)
 			for _, file := range reader.File {
+				wantMode := os.FileMode(0644)
+				if file.Name == "runtimes/"+config.target+"/privacy-mask" {
+					wantMode = 0755
+				}
+				if file.Mode() != wantMode {
+					t.Fatalf("package file %s has mode %v, want %v", file.Name, file.Mode(), wantMode)
+				}
 				input, err := file.Open()
 				if err != nil {
 					t.Fatal(err)
@@ -96,6 +116,19 @@ func TestPackagerSignsManifestAndHashesEveryPackageFile(t *testing.T) {
 			}
 			if string(entries["ui/build.js"]) != variant.script {
 				t.Fatalf("capability script does not match variant: %q", entries["ui/build.js"])
+			}
+			for name, source := range map[string]string{
+				"LICENSE":        "LICENSE",
+				"COPYING":        "COPYING",
+				"LICENSE.magpie": "backend/pkg/masking/LICENSE.magpie",
+			} {
+				want, err := os.ReadFile(filepath.Join(config.root, filepath.FromSlash(source)))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !bytes.Equal(entries[name], want) {
+					t.Fatalf("package notice %s differs from its source", name)
+				}
 			}
 			for name, content := range entries {
 				if name == "manifest.json" || name == "signature.json" {
@@ -156,7 +189,7 @@ func TestGeneratedArchiveInstallsThroughHostVerifier(t *testing.T) {
 			if installed.State != service.PluginStateDisabled || installed.SignatureStatus != service.PluginSignatureTrusted || !installed.Compatibility.Compatible {
 				t.Fatalf("host install state/verification mismatch: state=%s signature=%s compatible=%v", installed.State, installed.SignatureStatus, installed.Compatibility.Compatible)
 			}
-			for _, name := range []string{"manifest.json", "ui/build.js"} {
+			for _, name := range []string{"manifest.json", "ui/build.js", "LICENSE", "COPYING", "LICENSE.magpie"} {
 				t.Run("tampered "+name, func(t *testing.T) {
 					reader, err := zip.NewReader(bytes.NewReader(archive.Bytes()), int64(archive.Len()))
 					if err != nil {
