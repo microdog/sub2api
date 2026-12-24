@@ -57,7 +57,7 @@ type detector struct {
 	re      *regexp.Regexp
 	literal string
 	prefix  bool
-	check   func(string) bool
+	check   func(string, int) bool
 }
 
 // Selected patterns adapted from Magpie (internal/redact/redact.go).
@@ -177,19 +177,44 @@ func patternWidth(re *syntax.Regexp, multiplier int) int {
 	return width
 }
 
-func namedKind(key string) string {
+// Rule kinds index the request's compiled detectors or identify a named
+// secret. Cache entries never retain strings, including custom kind names.
+type ruleKind uint16
+
+const (
+	noRuleKind ruleKind = iota
+	passwordRule
+	privateKeyRule
+	namedSecretRule
+	firstDetectorRule
+)
+
+func (p *compiledPolicy) kindName(kind ruleKind) string {
+	switch kind {
+	case passwordRule:
+		return "password"
+	case privateKeyRule:
+		return "private_key"
+	case namedSecretRule:
+		return "named_secret"
+	default:
+		return p.detectors[kind-firstDetectorRule].kind
+	}
+}
+
+func namedKind(key string) ruleKind {
 	key = nameSeparators.Replace(strings.ToLower(key))
 	switch {
 	case strings.HasSuffix(key, "password"), strings.HasSuffix(key, "passwd"), strings.HasSuffix(key, "passphrase"):
-		return "password"
+		return passwordRule
 	case strings.HasSuffix(key, "privatekey"):
-		return "private_key"
+		return privateKeyRule
 	case strings.HasSuffix(key, "secret"), strings.HasSuffix(key, "apikey"), strings.HasSuffix(key, "accesstoken"), strings.HasSuffix(key, "refreshtoken"), strings.HasSuffix(key, "authtoken"), strings.HasSuffix(key, "clienttoken"), strings.HasSuffix(key, "bottoken"):
-		return "named_secret"
+		return namedSecretRule
 	case key == "token", key == "authorization", key == "credential", key == "credentials", key == "awssecretaccesskey":
-		return "named_secret"
+		return namedSecretRule
 	}
-	return ""
+	return noRuleKind
 }
 
 type span struct {
@@ -197,7 +222,7 @@ type span struct {
 	kind, action string
 }
 
-func (r *requestMasker) maskText(text, forcedKind string) (string, error) {
+func (r *requestMasker) maskText(text string, forcedKind ruleKind) (string, error) {
 	if text == "" {
 		return text, nil
 	}
@@ -217,7 +242,7 @@ func (r *requestMasker) maskText(text, forcedKind string) (string, error) {
 			return "", errBodyTooLarge
 		}
 	}
-	add := func(start, end int, kind string) error {
+	add := func(start, end int, rule ruleKind) error {
 		if end <= start {
 			return nil
 		}
@@ -233,6 +258,7 @@ func (r *requestMasker) maskText(text, forcedKind string) (string, error) {
 		if len(candidates) == maxMatches {
 			return errBodyTooLarge
 		}
+		kind := r.policy.kindName(rule)
 		action := r.policy.actions[kind]
 		if action == "" {
 			action = "mask"
@@ -240,26 +266,49 @@ func (r *requestMasker) maskText(text, forcedKind string) (string, error) {
 		candidates = append(candidates, span{start, end, kind, action})
 		return nil
 	}
-	if forcedKind != "" {
+	if forcedKind != noRuleKind {
 		if err := add(0, len(text), forcedKind); err != nil {
 			return "", err
 		}
 	}
-	for _, d := range r.policy.detectors {
+	if err := r.memoizedRules(text, forcedKind, add); err != nil {
+		return "", err
+	}
+	if r.engine.detect != nil {
+		// Unlike rules-only processing, candidates for every field stay live
+		// until the whole request has passed validation and inference.
+		if len(r.fields) == maxDeferredFields || len(candidates) > maxMatches-r.deferredMatches {
+			return "", errBodyTooLarge
+		}
+		r.deferredMatches += len(candidates)
+		for _, candidate := range candidates {
+			if candidate.action == "block" {
+				r.blocked = true
+			}
+		}
+		r.fields = append(r.fields, &modelText{original: text, candidates: candidates, placeholders: placeholders})
+		return text, nil
+	}
+	return r.applyText(text, candidates, nil)
+}
+
+func (r *requestMasker) scanRules(text string, add func(int, int, ruleKind) error) error {
+	for i, d := range r.policy.detectors {
+		kind := firstDetectorRule + ruleKind(i)
 		if d.re != nil {
 			spans := d.re.FindAllStringIndex(text, maxMatches+1)
 			if len(spans) > maxMatches {
-				return "", errBodyTooLarge
+				return errBodyTooLarge
 			}
 			for _, s := range spans {
-				if d.check != nil && !d.check(text[s[0]:s[1]]) {
+				if d.check != nil && !d.check(text[s[0]:s[1]], r.year) {
 					continue
 				}
 				if (d.kind == "bank_card" || d.kind == "phone") && splitsDigitRun(text, s[0], s[1]) {
 					continue
 				}
-				if err := add(s[0], s[1], d.kind); err != nil {
-					return "", err
+				if err := add(s[0], s[1], kind); err != nil {
+					return err
 				}
 			}
 			continue
@@ -280,8 +329,8 @@ func (r *requestMasker) maskText(text, forcedKind string) (string, error) {
 					continue
 				}
 			}
-			if err := add(start, end, d.kind); err != nil {
-				return "", err
+			if err := add(start, end, kind); err != nil {
+				return err
 			}
 			position = end
 		}
@@ -289,17 +338,17 @@ func (r *requestMasker) maskText(text, forcedKind string) (string, error) {
 	if r.policy.Secrets {
 		matches := assignmentRE.FindAllStringSubmatchIndex(text, maxMatches+1)
 		if len(matches) > maxMatches {
-			return "", errBodyTooLarge
+			return errBodyTooLarge
 		}
 		for _, m := range matches {
 			kind := namedKind(text[m[2]:m[3]])
-			if kind == "" {
+			if kind == noRuleKind {
 				continue
 			}
 			for i := 4; i < len(m); i += 2 {
 				if m[i] >= 0 {
 					if err := add(m[i], m[i+1], kind); err != nil {
-						return "", err
+						return err
 					}
 					break
 				}
@@ -307,30 +356,15 @@ func (r *requestMasker) maskText(text, forcedKind string) (string, error) {
 		}
 		matches = urlPasswordRE.FindAllStringSubmatchIndex(text, maxMatches+1)
 		if len(matches) > maxMatches {
-			return "", errBodyTooLarge
+			return errBodyTooLarge
 		}
 		for _, m := range matches {
-			if err := add(m[2], m[3], "password"); err != nil {
-				return "", err
+			if err := add(m[2], m[3], passwordRule); err != nil {
+				return err
 			}
 		}
 	}
-	if r.engine.detect != nil {
-		// Unlike rules-only processing, candidates for every field stay live
-		// until the whole request has passed validation and inference.
-		if len(r.fields) == maxDeferredFields || len(candidates) > maxMatches-r.deferredMatches {
-			return "", errBodyTooLarge
-		}
-		r.deferredMatches += len(candidates)
-		for _, candidate := range candidates {
-			if candidate.action == "block" {
-				r.blocked = true
-			}
-		}
-		r.fields = append(r.fields, &modelText{original: text, candidates: candidates, placeholders: placeholders})
-		return text, nil
-	}
-	return r.applyText(text, candidates, nil)
+	return nil
 }
 
 func (r *requestMasker) applyText(text string, candidates []span, placeholders [][]int) (string, error) {
@@ -418,7 +452,7 @@ func (r *requestMasker) writeMask(b *strings.Builder, text string, cursor, start
 	return nil
 }
 
-func validJWT(token string) bool {
+func validJWT(token string, _ int) bool {
 	header, rest, _ := strings.Cut(token, ".")
 	payload, signature, _ := strings.Cut(rest, ".")
 	if len(header) > 4096 {
@@ -434,13 +468,13 @@ func validJWT(token string) bool {
 	return payload != "" && json.Unmarshal(decoded, &claims) == nil && claims.Alg != "" && (signature != "" || claims.Alg == "none")
 }
 
-func validSSN(s string) bool {
+func validSSN(s string, _ int) bool {
 	return s[:3] != "000" && s[:3] != "666" && s[0] != '9' && s[4:6] != "00" && s[7:] != "0000"
 }
 
-func validCNID(s string) bool {
+func validCNID(s string, year int) bool {
 	birth, err := time.Parse("20060102", s[6:14])
-	if err != nil || birth.Year() < 1900 || birth.Year() > time.Now().Year() {
+	if err != nil || birth.Year() < 1900 || birth.Year() > year {
 		return false
 	}
 	weights := [...]int{7, 9, 10, 5, 8, 4, 2, 1, 6, 3, 7, 9, 10, 5, 8, 4, 2}
@@ -451,7 +485,7 @@ func validCNID(s string) bool {
 	return s[17]&^32 == "10X98765432"[sum%11]&^32
 }
 
-func luhn(s string) bool {
+func luhn(s string, _ int) bool {
 	sum, n := 0, 0
 	for i := len(s) - 1; i >= 0; i-- {
 		if !digit(s[i]) {
@@ -470,7 +504,7 @@ func luhn(s string) bool {
 	return n >= 13 && n <= 19 && sum%10 == 0
 }
 
-func validPhone(s string) bool {
+func validPhone(s string, _ int) bool {
 	n := 0
 	for i := range len(s) {
 		if digit(s[i]) {
