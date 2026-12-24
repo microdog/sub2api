@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"log/slog"
 	"maps"
 	"sync"
 	"sync/atomic"
@@ -35,10 +36,11 @@ type Server struct {
 	hits       atomic.Int64
 	unresolved atomic.Int64
 	rules      *masking.RuleCache
+	logger     *slog.Logger
 }
 
 func New() *Server {
-	return &Server{sessions: make(chan struct{}, maxSessions), rules: masking.NewRuleCache()}
+	return &Server{sessions: make(chan struct{}, maxSessions), rules: masking.NewRuleCache(), logger: newLogger()}
 }
 
 func (s *Server) SetHostBroker(broker *hcplugin.GRPCBroker) {

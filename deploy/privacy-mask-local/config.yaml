@@ -1,0 +1,6 @@
+plugins:
+  data_dir: /app/data/plugins
+  allow_unsigned: true
+  max_upload_bytes: 134217728
+  max_uncompressed_bytes: 268435456
+  start_timeout_seconds: 15

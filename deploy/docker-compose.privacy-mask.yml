@@ -1,0 +1,31 @@
+# Local Privacy Mask stack on top of docker-compose.dev.yml.
+#
+# Usage:
+#   export POSTGRES_PASSWORD=localdev
+#   export ADMIN_EMAIL=admin@example.test
+#   export ADMIN_PASSWORD=localdev-password
+#   docker compose -f docker-compose.dev.yml -f docker-compose.privacy-mask.yml up --build
+#
+# Then open http://localhost:8080, upload the unsigned dev package built by
+# privacy-mask-local/run.sh, and follow privacy-mask-local/README.md.
+
+services:
+  sub2api:
+    environment:
+      - CONFIG_FILE=/app/privacy-mask-local/config.yaml
+      - NO_PROXY=${SUB2API_DEV_NO_PROXY:-127.0.0.1,localhost,::1,postgres,redis,sub2api,mock-upstream,192.168.0.0/16,10.0.0.0/8,172.16.0.0/12,.local}
+    volumes:
+      - ./privacy-mask-local/config.yaml:/app/privacy-mask-local/config.yaml:ro
+    depends_on:
+      mock-upstream:
+        condition: service_started
+
+  mock-upstream:
+    image: python:3-alpine
+    container_name: sub2api-mock-upstream
+    restart: unless-stopped
+    command: ["python3", "/app/mock_upstream.py", "9000"]
+    volumes:
+      - ./privacy-mask-local/mock_upstream.py:/app/mock_upstream.py:ro
+    networks:
+      - sub2api-network

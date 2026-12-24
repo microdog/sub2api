@@ -257,6 +257,21 @@ Root `LICENSE`, GPLv3 `COPYING`, and `backend/pkg/masking/LICENSE.magpie` are in
 
 Save and test on a disabled installation first. Saving writes the policy **before** the active test, which performs synthetic inference and an encrypted storage round trip. The host limits a configuration test to 30 seconds, including cold start. Passive status does not send text or start inference. On activation, the first real request may wait for warm-up. If a test fails, fix provisioning and retest, or explicitly save the previous working policy. A failed test does not roll back the save. Keep the original mapping key across upgrades and mode switches.
 
+### Diagnose failures
+
+The plugin writes structured JSON events to stderr; the host forwards them into
+the gateway log as `plugin_log` records with the `plugin`, `stream` and
+`message` fields. Failure events use `privacy_request_denied` with a `reason`
+such as `storage_unavailable`, `inference_unavailable`,
+`unsupported_content`, `body_limit`, `policy_blocked` or `config_missing`, and
+`privacy_process_failed` for stream or protocol errors. Logs contain metadata
+only; request text, originals and mapping values are never logged. Set
+`PRIVACY_MASK_LOG_LEVEL=debug` for debug events. The gateway also logs rejected
+requests as `content_processing_failed` with the path, status and error type.
+
+For a complete local gateway, mock upstream and unsigned development package,
+use the stack in `deploy/privacy-mask-local/` (see its README).
+
 ### Measure a deployment
 
 From `backend/`, use a private model root and the desired device. The opt-in test exercises real plugin streams and native models, checks restored output and compares cached masking with uncached results. It uses an in-memory host KV fixture, not production Redis. GPUs run through a local authenticated HTTPS service. Set `PRIVACY_HISTORY_EXTERNAL=1` to exercise that path on CPU too.

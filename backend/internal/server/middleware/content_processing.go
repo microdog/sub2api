@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"strings"
 
@@ -372,9 +373,16 @@ func writeContentProcessingError(c *gin.Context, err error) {
 		if message == "" {
 			message = "Content processing unavailable"
 		}
+		attrs := []any{"path", requestPath(c), "status", status, "error_type", processingErr.Type}
+		if status >= 500 {
+			slog.Warn("content_processing_failed", attrs...)
+		} else {
+			slog.Debug("content_processing_failed", attrs...)
+		}
 		writeContentError(c, status, message)
 		return
 	}
+	slog.Warn("content_processing_failed", "path", requestPath(c), "status", http.StatusServiceUnavailable, "error_type", "content_processing_unavailable")
 	writeContentError(c, http.StatusServiceUnavailable, "Content processing unavailable")
 }
 
