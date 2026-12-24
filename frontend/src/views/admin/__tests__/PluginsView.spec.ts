@@ -4,13 +4,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import PluginsView from '../PluginsView.vue'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
-import { StepUpCancelledError, type StepUpController } from '@/composables/useStepUp'
+import { StepUpCancelledError, useStepUp, type StepUpController } from '@/composables/useStepUp'
 import type { PluginUISession } from '@/api/admin'
 
 enableAutoUnmount(afterEach)
 
 const {
   listPlugins,
+  listPluginGroups,
+  setPluginGroupEnabled,
   uploadPlugin,
   enablePlugin,
   getPluginConfig,
@@ -24,6 +26,8 @@ const {
   showInfo,
 } = vi.hoisted(() => ({
   listPlugins: vi.fn(),
+  listPluginGroups: vi.fn(),
+  setPluginGroupEnabled: vi.fn(),
   uploadPlugin: vi.fn(),
   enablePlugin: vi.fn(),
   getPluginConfig: vi.fn(),
@@ -41,6 +45,8 @@ vi.mock('@/api/admin', () => ({
   adminAPI: {
     plugins: {
       list: listPlugins,
+      listGroups: listPluginGroups,
+      setGroupEnabled: setPluginGroupEnabled,
       upload: uploadPlugin,
       enable: enablePlugin,
       disable: vi.fn(),
@@ -62,10 +68,13 @@ vi.mock('@/stores', () => ({
   }),
 }))
 
-vi.mock('@/composables/useStepUp', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@/composables/useStepUp')>()),
-  useStepUp: () => ({ run: stepUpRun }),
-}))
+vi.mock('@/composables/useStepUp', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/composables/useStepUp')>()
+  return {
+    ...actual,
+    useStepUp: vi.fn(() => ({ ...actual.useStepUp(), run: stepUpRun })),
+  }
+})
 
 vi.mock('vue-i18n', async (importOriginal) => ({
   ...(await importOriginal<typeof import('vue-i18n')>()),
@@ -144,15 +153,19 @@ const contentPlugin = {
   ],
 }
 
-function mountView(attachTo?: HTMLElement) {
+function mountView(attachTo?: HTMLElement, renderDialogs = false) {
   return mount(PluginsView, {
     attachTo,
     global: {
       stubs: {
         AppLayout: { template: '<div><slot /></div>' },
-        BaseDialog: { template: '<div><slot /></div>' },
+        BaseDialog: renderDialogs ? false : { template: '<div><slot /></div>' },
+        Teleport: renderDialogs,
         Icon: true,
-        TotpStepUpDialog: true,
+        TotpStepUpDialog: renderDialogs ? {
+          props: ['controller'],
+          template: '<div v-if="controller.visible.value"><input aria-label="TOTP" /></div>',
+        } : true,
       },
     },
   })
@@ -272,6 +285,348 @@ describe('管理员插件页二次验证', () => {
 
     expect(stepUpRun).toHaveBeenCalledTimes(1)
     expect(uploadPlugin).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('content plugin groups', () => {
+  const protectedGroup = { id: 17, name: 'Engineering', platform: 'openai', status: 'active', enabled: true }
+  const excludedGroup = { id: 26, name: 'Archive', platform: 'anthropic', status: 'inactive', enabled: false }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    stepUpRun.mockImplementation((action: () => Promise<unknown>) => action())
+    listPlugins.mockResolvedValue([plugin, contentPlugin, { ...contentPlugin, id: 10, name: 'Other content plugin' }])
+    listPluginGroups.mockImplementation(async () => [{ ...protectedGroup }, { ...excludedGroup }])
+    setPluginGroupEnabled.mockImplementation(async (_id: number, groupId: number, enabled: boolean) => ({
+      group_id: groupId, enabled,
+    }))
+  })
+
+  async function openGroups() {
+    const wrapper = mountView(document.body, true)
+    await flushPromises()
+    const buttons = wrapper.findAll('article button').filter(button => button.text() === 'admin.plugins.groups')
+    await buttons[0].trigger('click')
+    await flushPromises()
+    const getButton = (label: string) => wrapper.findAll('button').find(button => button.text() === label)!
+    const getSwitches = () => wrapper.findAll('[role="switch"]')
+    const close = () => getButton('common.close').trigger('click')
+    return { wrapper, buttons, getButton, getSwitches, close }
+  }
+
+  async function useRealGroupStepUp() {
+    const actual = await vi.importActual<typeof import('@/composables/useStepUp')>('@/composables/useStepUp')
+    const controller = actual.useStepUp()
+    vi.mocked(useStepUp).mockReturnValueOnce(controller)
+    return controller
+  }
+
+  it('opens on a disabled content plugin and searches groups by name, ID and platform', async () => {
+    const { wrapper, buttons, getButton, getSwitches } = await openGroups()
+    expect(buttons.map(button => button.element.closest('article')?.querySelector('h3')?.textContent?.trim()))
+      .toEqual(['Privacy Mask', 'Other content plugin'])
+    expect(listPluginGroups).toHaveBeenCalledWith(9)
+    expect(wrapper.text()).toContain('admin.plugins.groupScope.masterOff')
+    expect(wrapper.text()).toContain('admin.plugins.groupScope.description')
+
+    const search = wrapper.get('input[type="search"]')
+    const closeButton = getButton('common.close')
+    expect(document.activeElement).toBe(search.element)
+    await search.trigger('keydown', { key: 'Tab', shiftKey: true })
+    expect(document.activeElement).toBe(closeButton.element)
+    await closeButton.trigger('keydown', { key: 'Tab' })
+    expect(document.activeElement).toBe(search.element)
+    expect(wrapper.get('label[for="plugin-group-search"]').text()).toBe('admin.plugins.groupScope.search')
+    expect(getSwitches().map(item => item.attributes('aria-checked'))).toEqual(['true', 'false'])
+    expect(wrapper.text()).toContain('admin.plugins.groupScope.inactive')
+
+    await search.setValue('  ENGINEERING  ')
+    expect(wrapper.get('[role="dialog"] li').text()).toContain('#17')
+    expect(getSwitches()).toHaveLength(1)
+    for (const term of ['#26', 'anthropic']) {
+      await search.setValue(term)
+      const row = wrapper.get('[role="dialog"] li')
+      expect(row.text()).toContain('Archive')
+      expect(row.text()).toContain('admin.groups.platforms.anthropic')
+      expect(getSwitches()).toHaveLength(1)
+    }
+    await search.setValue('missing')
+    expect(wrapper.get('[role="status"]').text()).toBe('admin.plugins.groupScope.noMatches')
+    expect(getSwitches()).toHaveLength(0)
+  })
+
+  it('keeps toggles absent on load failure and distinguishes an empty result after retry', async () => {
+    listPluginGroups.mockRejectedValueOnce(new Error('load failed')).mockResolvedValueOnce([])
+    const { wrapper, getButton, getSwitches } = await openGroups()
+    expect(wrapper.get('[role="alert"]').text()).toBe('admin.plugins.groupScope.loadFailed')
+    expect(getSwitches()).toHaveLength(0)
+
+    await getButton('admin.plugins.groupScope.retry').trigger('click')
+    await flushPromises()
+    expect(listPluginGroups.mock.calls).toEqual([[9], [9]])
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(wrapper.get('[role="status"]').text()).toBe('admin.plugins.groupScope.empty')
+    expect(getSwitches()).toHaveLength(0)
+  })
+
+  it('confirms turning off, waits for the PUT, and only changes the selected group', async () => {
+    let resolveWrite!: (result: { group_id: number; enabled: boolean }) => void
+    setPluginGroupEnabled.mockReturnValueOnce(new Promise(resolve => { resolveWrite = resolve }))
+    const { wrapper, getButton, getSwitches } = await openGroups()
+    await getSwitches()[0].trigger('click')
+    expect(wrapper.getComponent(ConfirmDialog).props('message')).toBe('admin.plugins.groupScope.confirmMessage')
+    expect(setPluginGroupEnabled).not.toHaveBeenCalled()
+    expect(stepUpRun).not.toHaveBeenCalled()
+    expect(getSwitches()[0].attributes('aria-checked')).toBe('true')
+
+    await getButton('common.cancel').trigger('click')
+    expect(setPluginGroupEnabled).not.toHaveBeenCalled()
+    await getSwitches()[0].trigger('click')
+    await getButton('admin.plugins.groupScope.confirmOff').trigger('click')
+    expect(stepUpRun).toHaveBeenCalledTimes(1)
+    expect(setPluginGroupEnabled.mock.calls).toEqual([[9, 17, false]])
+    expect(getSwitches()[0].attributes('aria-checked')).toBe('true')
+    expect(getSwitches()[0].attributes('aria-disabled')).toBe('true')
+    await getSwitches()[1].trigger('click')
+    expect(setPluginGroupEnabled).toHaveBeenCalledTimes(1)
+
+    resolveWrite({ group_id: 17, enabled: false })
+    await flushPromises()
+    expect(getSwitches().map(item => item.attributes('aria-checked'))).toEqual(['false', 'false'])
+    expect(listPluginGroups).toHaveBeenCalledTimes(1)
+  })
+
+  it('retains the saved state on a rejected write when turning on without confirmation', async () => {
+    setPluginGroupEnabled.mockRejectedValueOnce({ status: 403, message: 'write failed' })
+    const { wrapper, getSwitches } = await openGroups()
+    await getSwitches()[1].trigger('click')
+    await flushPromises()
+    expect(wrapper.getComponent(ConfirmDialog).props('show')).toBe(false)
+    expect(setPluginGroupEnabled.mock.calls).toEqual([[9, 26, true]])
+    expect(showError).toHaveBeenCalledWith('write failed')
+    expect(listPluginGroups.mock.calls).toEqual([[9]])
+    expect(getSwitches().map(item => item.attributes('aria-checked'))).toEqual(['true', 'false'])
+
+    await getSwitches()[1].trigger('click')
+    await flushPromises()
+    expect(stepUpRun).toHaveBeenCalledTimes(2)
+    expect(getSwitches().map(item => item.attributes('aria-checked'))).toEqual(['true', 'true'])
+  })
+
+  it.each([
+    ['network failure', { status: 0, message: 'Connection lost' }],
+    ['timeout', { status: 408, message: 'Request timed out' }],
+    ['conflict', { status: 409, message: 'Group changed' }],
+    ['server error', { status: 500, message: 'Server error' }],
+    ['lost response', new Error('Connection reset')],
+  ])('hides the switches after %s and displays the readback state', async (_reason, error) => {
+    let resolveReadback!: (groups: Array<typeof protectedGroup>) => void
+    listPluginGroups.mockResolvedValueOnce([{ ...protectedGroup }])
+      .mockReturnValueOnce(new Promise(resolve => { resolveReadback = resolve }))
+    setPluginGroupEnabled.mockRejectedValueOnce(error)
+    const { wrapper, getButton, getSwitches } = await openGroups()
+    expect(getSwitches()[0].attributes('aria-checked')).toBe('true')
+    await getSwitches()[0].trigger('click')
+    await getButton('admin.plugins.groupScope.confirmOff').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.get('[role="status"]').text()).toBe('common.loading')
+    expect(getSwitches()).toHaveLength(0)
+    expect(listPluginGroups.mock.calls).toEqual([[9], [9]])
+    expect(setPluginGroupEnabled.mock.calls).toEqual([[9, 17, false]])
+
+    resolveReadback([{ ...protectedGroup, enabled: false }])
+    await flushPromises()
+    expect(getSwitches()[0].attributes('aria-checked')).toBe('false')
+    expect(setPluginGroupEnabled.mock.calls).toEqual([[9, 17, false]])
+  })
+
+  it('shows a readback failure without preserving the old switches or retrying the write', async () => {
+    listPluginGroups.mockResolvedValueOnce([{ ...protectedGroup }])
+      .mockRejectedValueOnce(new Error('Readback failed'))
+      .mockResolvedValueOnce([{ ...protectedGroup, enabled: false }])
+    setPluginGroupEnabled.mockRejectedValueOnce({ status: 500, message: 'Server error' })
+    const { wrapper, getButton, getSwitches } = await openGroups()
+    await getSwitches()[0].trigger('click')
+    await getButton('admin.plugins.groupScope.confirmOff').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.get('[role="alert"]').text()).toBe('admin.plugins.groupScope.loadFailed')
+    expect(getSwitches()).toHaveLength(0)
+    await getButton('admin.plugins.groupScope.retry').trigger('click')
+    await flushPromises()
+
+    expect(listPluginGroups.mock.calls).toEqual([[9], [9], [9]])
+    expect(setPluginGroupEnabled.mock.calls).toEqual([[9, 17, false]])
+    expect(getSwitches()[0].attributes('aria-checked')).toBe('false')
+  })
+
+  it('reconciles a response that identifies a different group', async () => {
+    setPluginGroupEnabled.mockResolvedValueOnce({ group_id: 26, enabled: false })
+    const { getButton, getSwitches } = await openGroups()
+    await getSwitches()[0].trigger('click')
+    await getButton('admin.plugins.groupScope.confirmOff').trigger('click')
+    await flushPromises()
+
+    expect(listPluginGroups.mock.calls).toEqual([[9], [9]])
+    expect(getSwitches()[0].attributes('aria-checked')).toBe('true')
+  })
+
+  it.each(['result', 'error'])('ignores a late list %s for a different plugin', async (outcome) => {
+    let settleOld!: () => void
+    listPluginGroups.mockReturnValueOnce(new Promise((resolve, reject) => {
+      settleOld = () => outcome === 'result' ? resolve([protectedGroup]) : reject(new Error('stale failure'))
+    })).mockResolvedValueOnce([{ ...excludedGroup, name: 'Other plugin group' }])
+    const { wrapper, buttons, close } = await openGroups()
+    expect(wrapper.get('[role="status"]').text()).toBe('common.loading')
+    await close()
+    await buttons[1].trigger('click')
+    await flushPromises()
+    settleOld()
+    await flushPromises()
+
+    expect(listPluginGroups.mock.calls).toEqual([[9], [10]])
+    expect(wrapper.get('[role="dialog"] li').text()).toContain('Other plugin group')
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+  })
+
+  it('reads again after an already dispatched PUT when reopening the same plugin', async () => {
+    let resolveWrite!: (result: { group_id: number; enabled: boolean }) => void
+    setPluginGroupEnabled.mockReturnValueOnce(new Promise(resolve => { resolveWrite = resolve }))
+    listPluginGroups.mockResolvedValueOnce([{ ...excludedGroup }])
+      .mockResolvedValueOnce([{ ...excludedGroup, enabled: true }])
+    const { wrapper, buttons, getSwitches, close } = await openGroups()
+    await getSwitches()[0].trigger('click')
+    await close()
+    await buttons[0].trigger('click')
+    expect(wrapper.get('[role="status"]').text()).toBe('common.loading')
+    expect(listPluginGroups).toHaveBeenCalledTimes(1)
+    expect(getSwitches()).toHaveLength(0)
+
+    resolveWrite({ group_id: 26, enabled: true })
+    await flushPromises()
+    expect(listPluginGroups.mock.calls).toEqual([[9], [9]])
+    expect(getSwitches()[0].attributes('aria-checked')).toBe('true')
+  })
+
+  it('leaves another plugin’s group and pending action intact after a late PUT', async () => {
+    let resolveOld!: (result: { group_id: number; enabled: boolean }) => void
+    let resolveCurrent!: (result: { group_id: number; enabled: boolean }) => void
+    setPluginGroupEnabled
+      .mockReturnValueOnce(new Promise(resolve => { resolveOld = resolve }))
+      .mockReturnValueOnce(new Promise(resolve => { resolveCurrent = resolve }))
+    const { buttons, getButton, getSwitches, close } = await openGroups()
+    await getSwitches()[1].trigger('click')
+    await close()
+    await buttons[1].trigger('click')
+    await flushPromises()
+    await getSwitches()[0].trigger('click')
+    await getButton('admin.plugins.groupScope.confirmOff').trigger('click')
+    expect(setPluginGroupEnabled.mock.calls).toEqual([[9, 26, true], [10, 17, false]])
+
+    resolveOld({ group_id: 26, enabled: true })
+    await flushPromises()
+    expect(getSwitches().map(item => item.attributes('aria-checked'))).toEqual(['true', 'false'])
+    expect(getSwitches()[0].attributes('aria-disabled')).toBe('true')
+
+    resolveCurrent({ group_id: 17, enabled: false })
+    await flushPromises()
+    expect(getSwitches().map(item => item.attributes('aria-checked'))).toEqual(['false', 'false'])
+  })
+
+  it('cancels only the off confirmation when Escape is pressed', async () => {
+    const { wrapper, getButton, getSwitches } = await openGroups()
+    await getSwitches()[0].trigger('click')
+    await getButton('admin.plugins.groupScope.confirmOff').trigger('keydown', { key: 'Escape' })
+
+    expect(wrapper.getComponent(ConfirmDialog).props('show')).toBe(false)
+    expect(getSwitches()[0].attributes('aria-checked')).toBe('true')
+    expect(setPluginGroupEnabled).not.toHaveBeenCalled()
+  })
+
+  it('cancels only TOTP with Escape and ignores verification from the cancelled attempt', async () => {
+    const { wrapper, getButton, getSwitches } = await openGroups()
+    const cancelled = await useRealGroupStepUp()
+    setPluginGroupEnabled.mockRejectedValueOnce({ code: 'STEP_UP_REQUIRED' })
+    await getSwitches()[0].trigger('click')
+    await getButton('admin.plugins.groupScope.confirmOff').trigger('click')
+    await flushPromises()
+
+    await wrapper.get('input[aria-label="TOTP"]').trigger('keydown', { key: 'Escape' })
+    await flushPromises()
+    expect(wrapper.find('input[aria-label="TOTP"]').exists()).toBe(false)
+    expect(getSwitches()[0].attributes('aria-checked')).toBe('true')
+    expect(document.activeElement).toBe(wrapper.get('input[type="search"]').element)
+    expect(listPluginGroups.mock.calls).toEqual([[9]])
+    expect(setPluginGroupEnabled.mock.calls).toEqual([[9, 17, false]])
+    expect(showError).not.toHaveBeenCalled()
+
+    const current = await useRealGroupStepUp()
+    setPluginGroupEnabled.mockRejectedValueOnce({ code: 'STEP_UP_REQUIRED' })
+    await getSwitches()[1].trigger('click')
+    await flushPromises()
+    expect(wrapper.find('input[aria-label="TOTP"]').exists()).toBe(true)
+    cancelled.onVerified()
+    await flushPromises()
+    expect(wrapper.find('input[aria-label="TOTP"]').exists()).toBe(true)
+    expect(setPluginGroupEnabled.mock.calls).toEqual([[9, 17, false], [9, 26, true]])
+
+    current.onVerified()
+    await flushPromises()
+    expect(setPluginGroupEnabled.mock.calls).toEqual([[9, 17, false], [9, 26, true], [9, 26, true]])
+    expect(getSwitches().map(item => item.attributes('aria-checked'))).toEqual(['true', 'true'])
+  })
+
+  it('retries the confirmed change after TOTP and updates only after success', async () => {
+    const { getButton, getSwitches } = await openGroups()
+    const controller = await useRealGroupStepUp()
+    setPluginGroupEnabled.mockRejectedValueOnce({ code: 'STEP_UP_REQUIRED' })
+    await getSwitches()[0].trigger('click')
+    await getButton('admin.plugins.groupScope.confirmOff').trigger('click')
+    await flushPromises()
+    expect(controller.visible.value).toBe(true)
+    expect(getSwitches()[0].attributes('aria-checked')).toBe('true')
+    expect(setPluginGroupEnabled.mock.calls).toEqual([[9, 17, false]])
+
+    controller.onVerified()
+    await flushPromises()
+    expect(setPluginGroupEnabled.mock.calls).toEqual([[9, 17, false], [9, 17, false]])
+    expect(getSwitches()[0].attributes('aria-checked')).toBe('false')
+  })
+
+  it.each([0, 1])('does not retry after verification when reopened on card %s', async (card) => {
+    const { buttons, getButton, getSwitches, close } = await openGroups()
+    const controller = await useRealGroupStepUp()
+    setPluginGroupEnabled.mockRejectedValueOnce({ code: 'STEP_UP_REQUIRED' })
+    await getSwitches()[0].trigger('click')
+    await getButton('admin.plugins.groupScope.confirmOff').trigger('click')
+    await flushPromises()
+    expect(controller.visible.value).toBe(true)
+
+    await close()
+    await buttons[card].trigger('click')
+    await flushPromises()
+    controller.onVerified()
+    await flushPromises()
+
+    expect(setPluginGroupEnabled.mock.calls).toEqual([[9, 17, false]])
+    expect(getSwitches()[0].attributes('aria-checked')).toBe('true')
+    expect(showError).not.toHaveBeenCalled()
+  })
+
+  it('does not open a TOTP prompt for a challenge received after closing', async () => {
+    const { getSwitches, close } = await openGroups()
+    const controller = await useRealGroupStepUp()
+    let rejectWrite!: (error: { code: string }) => void
+    setPluginGroupEnabled.mockReturnValueOnce(new Promise((_, reject) => { rejectWrite = reject }))
+    await getSwitches()[1].trigger('click')
+    await close()
+    rejectWrite({ code: 'STEP_UP_REQUIRED' })
+    await flushPromises()
+
+    expect(controller.visible.value).toBe(false)
+    expect(setPluginGroupEnabled.mock.calls).toEqual([[9, 26, true]])
+    expect(showError).not.toHaveBeenCalled()
   })
 })
 

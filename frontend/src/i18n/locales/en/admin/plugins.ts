@@ -13,7 +13,26 @@ export default {
     disable: 'Disable',
     test: 'Test',
     uninstall: 'Uninstall',
-    rollout: 'Transport rollout percentage (content processing is always 100%)',
+    rollout: 'Transport rollout percentage',
+    contentRollout: 'Content processing rollout for eligible requests',
+    groups: 'Groups',
+    groupScope: {
+      title: '{name} groups',
+      description: 'When the plugin is enabled, all groups are protected unless you turn them off here. API keys without a group stay protected.',
+      masterOff: 'The plugin is currently disabled. Saved group settings take effect when it is enabled.',
+      search: 'Search groups by name, ID, or platform',
+      empty: 'No groups available.',
+      noMatches: 'No groups match your search.',
+      loadFailed: 'Unable to load groups.',
+      retry: 'Retry',
+      on: 'On',
+      off: 'Off',
+      inactive: 'Inactive group',
+      toggleLabel: 'Content processing for {name} (group {id})',
+      confirmTitle: 'Turn off content processing for {name} (#{id})?',
+      confirmMessage: 'Anyone who can use this group may send unmasked content upstream. New requests in this group will skip masking, inference, response restoration, and the plugin’s media restrictions.',
+      confirmOff: 'Turn off for this group'
+    },
     compatibility: 'Version compatibility',
     currentVersion: 'Current Sub2API',
     requiredVersion: 'Required range',
@@ -49,7 +68,7 @@ export default {
     previewInvalid: 'Enter sample text up to 16 KiB and provide a configuration object up to 256 KiB.',
     previewFailed: 'Unable to run the content preview.',
     bridgeRejected: 'Plugin UI message validation failed',
-    onlyOpenAI: 'Transport scope: OpenAI OAuth. Content processors use a separate gateway-wide capability.',
-    noAccountCoupling: 'Transport scope is platform and account type; content processors apply to supported gateway text requests and require no per-account toggle.'
+    onlyOpenAI: 'Transport scope: OpenAI OAuth.',
+    contentScope: 'Enabled content processors protect supported API key requests by default. Administrators can exclude individual groups.'
   }
 }

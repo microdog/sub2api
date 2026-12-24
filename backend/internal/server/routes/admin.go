@@ -790,6 +790,8 @@ func registerPluginRoutes(admin *gin.RouterGroup, h *handler.Handlers, stepUpAut
 		plugins.PUT("/:id/config", gin.HandlerFunc(stepUpAuth), h.Admin.Plugin.SaveConfig)
 		plugins.POST("/:id/test", gin.HandlerFunc(stepUpAuth), h.Admin.Plugin.Test)
 		plugins.POST("/:id/preview", gin.HandlerFunc(stepUpAuth), h.Admin.Plugin.Preview)
+		plugins.GET("/:id/groups", h.Admin.Plugin.ListGroups)
+		plugins.PUT("/:id/groups/:group_id", gin.HandlerFunc(stepUpAuth), h.Admin.Plugin.SetGroupEnabled)
 		plugins.POST("/:id/ui-session", h.Admin.Plugin.CreateUISession)
 	}
 }

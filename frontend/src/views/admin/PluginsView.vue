@@ -18,7 +18,7 @@
               t("admin.plugins.onlyOpenAI")
             }}</span>
             <span class="rounded bg-gray-100 px-2 py-1 dark:bg-dark-700">{{
-              t("admin.plugins.noAccountCoupling")
+              t("admin.plugins.contentScope")
             }}</span>
           </div>
         </div>
@@ -121,14 +121,25 @@
                 {{ plugin.description }}
               </p>
             </div>
-            <button
-              type="button"
-              class="btn btn-secondary btn-sm"
-              @click="openConfiguration(plugin)"
-            >
-              <Icon name="cog" size="sm" />
-              {{ t("admin.plugins.configure") }}
-            </button>
+            <div class="flex flex-wrap gap-2">
+              <button
+                v-if="isContentPlugin(plugin)"
+                type="button"
+                class="btn btn-secondary btn-sm"
+                aria-haspopup="dialog"
+                @click="openPluginGroups(plugin)"
+              >
+                {{ t("admin.plugins.groups") }}
+              </button>
+              <button
+                type="button"
+                class="btn btn-secondary btn-sm"
+                @click="openConfiguration(plugin)"
+              >
+                <Icon name="cog" size="sm" />
+                {{ t("admin.plugins.configure") }}
+              </button>
+            </div>
           </div>
 
           <div class="grid grid-cols-1 gap-x-6 gap-y-4 p-5 md:grid-cols-2">
@@ -215,7 +226,11 @@
               <label
                 class="flex items-center justify-between gap-4 text-xs font-medium text-gray-600 dark:text-gray-300"
               >
-                <span>{{ t("admin.plugins.rollout") }}</span>
+                <span>{{
+                  isContentPlugin(plugin)
+                    ? t("admin.plugins.contentRollout")
+                    : t("admin.plugins.rollout")
+                }}</span>
                 <span class="w-11 text-right font-mono"
                   >{{
                     rolloutValues[plugin.id] ?? currentRollout(plugin)
@@ -327,6 +342,109 @@
         </div>
       </BaseDialog>
 
+      <BaseDialog
+        :show="groupPlugin !== null"
+        :title="t('admin.plugins.groupScope.title', { name: groupPlugin?.name || '' })"
+        :close-on-escape="groupToDisable === null && !groupUpdate?.stepUp.visible.value"
+        :show-close-button="false"
+        @close="closePluginGroups"
+      >
+        <div class="space-y-4">
+          <p class="text-sm text-gray-600 dark:text-gray-300">
+            {{ t("admin.plugins.groupScope.description") }}
+          </p>
+          <p
+            v-if="groupPlugin && !hasEnabledBinding(groupPlugin)"
+            class="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:bg-amber-900/20 dark:text-amber-300"
+          >
+            {{ t("admin.plugins.groupScope.masterOff") }}
+          </p>
+          <div>
+            <label for="plugin-group-search" class="mb-1 block text-sm font-medium">
+              {{ t("admin.plugins.groupScope.search") }}
+            </label>
+            <input
+              id="plugin-group-search"
+              ref="groupSearchInput"
+              v-model="groupSearch"
+              type="search"
+              class="input w-full"
+              @keydown.shift.tab.exact.prevent="groupCloseButton?.focus()"
+            />
+          </div>
+          <div v-if="groupLoadFailed" class="flex flex-wrap items-center justify-between gap-2">
+            <p role="alert" class="text-sm text-red-600 dark:text-red-400">
+              {{ t("admin.plugins.groupScope.loadFailed") }}
+            </p>
+            <button type="button" class="btn btn-secondary btn-sm" @click="loadPluginGroups">
+              {{ t("admin.plugins.groupScope.retry") }}
+            </button>
+          </div>
+          <p v-else-if="groupList === null" role="status" class="text-sm text-gray-500 dark:text-gray-400">
+            {{ t("common.loading") }}
+          </p>
+          <p v-else-if="filteredGroups.length === 0" role="status" class="text-sm text-gray-500 dark:text-gray-400">
+            {{ groupList.length === 0 ? t("admin.plugins.groupScope.empty") : t("admin.plugins.groupScope.noMatches") }}
+          </p>
+          <ul v-else class="max-h-80 divide-y divide-gray-200 overflow-y-auto rounded-md border border-gray-200 dark:divide-dark-600 dark:border-dark-600">
+            <li v-for="group in filteredGroups" :key="group.id" class="flex items-center justify-between gap-3 p-3">
+              <div class="min-w-0">
+                <p class="break-words text-sm font-medium text-gray-900 dark:text-white">
+                  {{ group.name }}
+                </p>
+                <p
+                  :id="`plugin-group-details-${group.id}`"
+                  class="mt-1 flex flex-wrap items-center gap-2 text-xs text-gray-500 dark:text-gray-400"
+                >
+                  <span>#{{ group.id }}</span>
+                  <span>{{ groupPlatformLabel(group.platform) }}</span>
+                  <span v-if="group.status !== 'active'" class="rounded bg-gray-100 px-1.5 py-0.5 dark:bg-dark-700">
+                    {{ t("admin.plugins.groupScope.inactive") }}
+                  </span>
+                </p>
+              </div>
+              <div class="flex shrink-0 items-center gap-2">
+                <span aria-hidden="true" class="text-xs text-gray-600 dark:text-gray-300">
+                  {{ group.enabled ? t("admin.plugins.groupScope.on") : t("admin.plugins.groupScope.off") }}
+                </span>
+                <Toggle
+                  :model-value="group.enabled"
+                  :aria-label="t('admin.plugins.groupScope.toggleLabel', { name: group.name, id: group.id })"
+                  :aria-describedby="`plugin-group-details-${group.id}`"
+                  :aria-disabled="groupUpdate !== null || groupToDisable !== null"
+                  @update:model-value="changeGroupEnabled(group, $event)"
+                />
+              </div>
+            </li>
+          </ul>
+        </div>
+        <template #footer>
+          <div class="flex items-center justify-end gap-3">
+            <p v-if="groupUpdate && groupList !== null" role="status" class="text-sm text-gray-500 dark:text-gray-400">
+              {{ t("common.processing") }}
+            </p>
+            <button
+              ref="groupCloseButton"
+              type="button"
+              class="btn btn-secondary"
+              @click="closePluginGroups"
+              @keydown.tab.exact.prevent="groupSearchInput?.focus()"
+            >
+              {{ t("common.close") }}
+            </button>
+          </div>
+        </template>
+      </BaseDialog>
+      <ConfirmDialog
+        v-if="groupPlugin"
+        :show="groupToDisable !== null"
+        :title="t('admin.plugins.groupScope.confirmTitle', { name: groupToDisable?.name || '', id: groupToDisable?.id || '' })"
+        :message="t('admin.plugins.groupScope.confirmMessage')"
+        :confirm-text="t('admin.plugins.groupScope.confirmOff')"
+        danger
+        @confirm="confirmDisableGroup"
+        @cancel="groupToDisable = null"
+      />
       <ConfirmDialog
         v-if="previewConsent"
         :show="true"
@@ -337,30 +455,36 @@
         @cancel="previewConsent.cancel"
       />
       <TotpStepUpDialog :controller="pluginStepUp" />
+      <TotpStepUpDialog v-if="groupUpdate" :key="groupUpdate.id" :controller="groupUpdate.stepUp" />
     </div>
   </AppLayout>
 </template>
 
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, shallowRef } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from "vue";
 import { useI18n } from "vue-i18n";
 import {
   adminAPI,
   type PluginInstallation,
   type PluginUISession,
 } from "@/api/admin";
+import type { ContentPluginGroup } from "@/api/admin/plugins";
 import { useAppStore } from "@/stores";
+import { platformLabel } from "@/utils/platformColors";
 import AppLayout from "@/components/layout/AppLayout.vue";
 import BaseDialog from "@/components/common/BaseDialog.vue";
 import ConfirmDialog from "@/components/common/ConfirmDialog.vue";
+import Toggle from "@/components/common/Toggle.vue";
 import Icon from "@/components/icons/Icon.vue";
 import TotpStepUpDialog from "@/components/auth/TotpStepUpDialog.vue";
 import {
   isStepUpBlocked,
   isStepUpCancelled,
+  isStepUpRequired,
   StepUpCancelledError,
   stepUpBlockReason,
   useStepUp,
+  type StepUpController,
 } from "@/composables/useStepUp";
 
 interface PluginBridgeMessage {
@@ -384,6 +508,30 @@ const uploading = ref(false);
 const busyID = ref<number | null>(null);
 const fileInput = ref<HTMLInputElement | null>(null);
 const rolloutValues = ref<Record<number, number>>({});
+const groupPlugin = shallowRef<PluginInstallation | null>(null);
+const groupList = ref<ContentPluginGroup[] | null>(null);
+const groupSearch = ref("");
+const groupSearchInput = ref<HTMLInputElement | null>(null);
+const groupCloseButton = ref<HTMLButtonElement | null>(null);
+const groupLoadFailed = ref(false);
+const groupUpdate = shallowRef<{ id: number; stepUp: StepUpController } | null>(null);
+let nextGroupUpdateId = 0;
+const groupToDisable = shallowRef<ContentPluginGroup | null>(null);
+const pendingGroupWrites = new Map<number, Promise<unknown>>();
+let groupDialogVersion = 0;
+
+const filteredGroups = computed(() => {
+  const groups = groupList.value ?? [];
+  const query = groupSearch.value.trim().toLowerCase();
+  if (!query) return groups;
+  return groups.filter((group) =>
+    group.name.toLowerCase().includes(query) ||
+    `#${group.id}`.includes(query) ||
+    group.platform.toLowerCase().includes(query) ||
+    groupPlatformLabel(group.platform).toLowerCase().includes(query),
+  );
+});
+
 const configPlugin = ref<PluginInstallation | null>(null);
 const uiSession = ref<PluginUISession | null>(null);
 const pluginFrame = ref<HTMLIFrameElement | null>(null);
@@ -550,6 +698,114 @@ async function testPlugin(plugin: PluginInstallation): Promise<void> {
     reportSensitiveActionError(error);
   } finally {
     busyID.value = null;
+  }
+}
+
+function groupPlatformLabel(platform: string): string {
+  return t(`admin.groups.platforms.${platform}`, platformLabel(platform));
+}
+
+function openPluginGroups(plugin: PluginInstallation): void {
+  closePluginGroups();
+  groupPlugin.value = plugin;
+  void loadPluginGroups();
+}
+
+function closePluginGroups(): void {
+  groupDialogVersion++;
+  groupPlugin.value = null;
+  groupList.value = null;
+  groupSearch.value = "";
+  groupLoadFailed.value = false;
+  groupUpdate.value?.stepUp.onCancel();
+  groupUpdate.value = null;
+  groupToDisable.value = null;
+}
+
+async function loadPluginGroups(): Promise<void> {
+  const plugin = groupPlugin.value;
+  if (!plugin) return;
+  const version = groupDialogVersion;
+  if (groupList.value !== null || groupLoadFailed.value) groupSearchInput.value?.focus();
+  groupList.value = null;
+  groupLoadFailed.value = false;
+  // Reopening the same plugin must read after any PUT that already went out.
+  const pendingWrite = pendingGroupWrites.get(plugin.id);
+  if (pendingWrite) await pendingWrite.catch(() => {});
+  if (version !== groupDialogVersion) return;
+  try {
+    const groups = await adminAPI.plugins.listGroups(plugin.id);
+    if (version === groupDialogVersion) groupList.value = groups;
+  } catch {
+    if (version === groupDialogVersion) groupLoadFailed.value = true;
+  }
+}
+
+function changeGroupEnabled(group: ContentPluginGroup, enabled: boolean): void {
+  if (groupUpdate.value || groupToDisable.value || !groupList.value?.includes(group)) return;
+  if (enabled) void saveGroupEnabled(group, true);
+  else groupToDisable.value = group;
+}
+
+function confirmDisableGroup(): void {
+  const group = groupToDisable.value;
+  groupToDisable.value = null;
+  if (group) void saveGroupEnabled(group, false);
+}
+
+function handleGroupStepUpEscape(event: KeyboardEvent): void {
+  const stepUp = groupUpdate.value?.stepUp;
+  if (event.key !== "Escape" || !stepUp?.visible.value) return;
+  event.preventDefault();
+  event.stopPropagation();
+  stepUp.onCancel();
+}
+
+function groupWriteNeedsReadback(error: unknown): boolean {
+  if (isStepUpBlocked(error) || isStepUpRequired(error)) return false;
+  const status = typeof error === "object" && error !== null && "status" in error ? error.status : null;
+  return typeof status !== "number" || status < 400 || status >= 500 ||
+    status === 404 || status === 408 || status === 409;
+}
+
+async function saveGroupEnabled(group: ContentPluginGroup, enabled: boolean): Promise<void> {
+  const plugin = groupPlugin.value;
+  if (!plugin) return;
+  const version = groupDialogVersion;
+  const stepUp = useStepUp();
+  // Keep any late verification callback attached to this update's controller.
+  groupUpdate.value = { id: ++nextGroupUpdateId, stepUp };
+  try {
+    const result = await stepUp.run(async () => {
+      if (version !== groupDialogVersion) throw new StepUpCancelledError();
+      const write = adminAPI.plugins.setGroupEnabled(plugin.id, group.id, enabled);
+      pendingGroupWrites.set(plugin.id, write);
+      try {
+        return await write;
+      } catch (error: unknown) {
+        // A challenge for a closed dialog must not open a TOTP prompt.
+        if (version !== groupDialogVersion) throw new StepUpCancelledError();
+        throw error;
+      } finally {
+        pendingGroupWrites.delete(plugin.id);
+      }
+    });
+    if (version !== groupDialogVersion) return;
+    if (result?.group_id === group.id && result.enabled === enabled) {
+      group.enabled = result.enabled;
+    } else {
+      await loadPluginGroups();
+    }
+  } catch (error: unknown) {
+    if (version !== groupDialogVersion) return;
+    if (isStepUpCancelled(error)) {
+      groupSearchInput.value?.focus();
+      return;
+    }
+    reportSensitiveActionError(error);
+    if (groupWriteNeedsReadback(error)) await loadPluginGroups();
+  } finally {
+    if (version === groupDialogVersion) groupUpdate.value = null;
   }
 }
 
@@ -885,12 +1141,15 @@ function compatibilityClass(
 }
 
 onMounted(() => {
+  document.addEventListener("keydown", handleGroupStepUpEscape, true);
   window.addEventListener("message", handleBridgeMessage);
   void loadPlugins();
 });
 
 onBeforeUnmount(() => {
+  document.removeEventListener("keydown", handleGroupStepUpEscape, true);
   window.removeEventListener("message", handleBridgeMessage);
+  closePluginGroups();
   closeConfiguration();
 });
 </script>

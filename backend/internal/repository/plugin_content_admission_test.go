@@ -40,12 +40,14 @@ func TestPluginRepositoryContentAdmissionReadsIdentityConfigAndBindingsTogether(
 		assert.NoError(t, db.Close())
 	}()
 	repo := &pluginRepository{db: db}
+	identity := service.ContentIdentity{UserID: 19, APIKeyID: 23, GroupID: 31}
 	record, bindings := contentAdmissionRow(t, 7, "encrypted-generation-two")
-	mock.ExpectQuery("SELECT jsonb_build_object").WithArgs(service.PluginCapabilityContentProcessor).
-		WillReturnRows(sqlmock.NewRows([]string{"installation", "bindings"}).AddRow(record, bindings))
-	installation, err := repo.GetContentProcessingInstallation(context.Background())
+	mock.ExpectQuery("SELECT jsonb_build_object").WithArgs(service.PluginCapabilityContentProcessor, identity.GroupID, identity.APIKeyID, identity.UserID).
+		WillReturnRows(sqlmock.NewRows([]string{"installation", "bindings", "excluded"}).AddRow(record, bindings, true))
+	installation, excluded, err := repo.GetContentProcessingInstallation(context.Background(), identity)
 	require.NoError(t, err)
 	require.NotNil(t, installation)
+	assert.True(t, excluded)
 	assert.EqualValues(t, 7, installation.ID)
 	assert.Equal(t, "test.content", installation.PluginKey)
 	assert.Equal(t, "encrypted-generation-two", installation.ConfigEncrypted)
@@ -64,15 +66,18 @@ func TestPluginRepositoryContentAdmissionDisabledAndConflictingBindings(t *testi
 				mock.ExpectClose()
 				assert.NoError(t, db.Close())
 			}()
-			rows := sqlmock.NewRows([]string{"installation", "bindings"})
+			identity := service.ContentIdentity{UserID: 19, APIKeyID: 23, GroupID: 31}
+			rows := sqlmock.NewRows([]string{"installation", "bindings", "excluded"})
 			if conflicting {
 				first, firstBindings := contentAdmissionRow(t, 7, "first")
 				second, secondBindings := contentAdmissionRow(t, 8, "second")
-				rows.AddRow(first, firstBindings).AddRow(second, secondBindings)
+				rows.AddRow(first, firstBindings, true).AddRow(second, secondBindings, false)
 			}
-			mock.ExpectQuery("SELECT jsonb_build_object").WithArgs(service.PluginCapabilityContentProcessor).WillReturnRows(rows)
-			installation, err := (&pluginRepository{db: db}).GetContentProcessingInstallation(context.Background())
+			mock.ExpectQuery("SELECT jsonb_build_object").WithArgs(service.PluginCapabilityContentProcessor, identity.GroupID, identity.APIKeyID, identity.UserID).
+				WillReturnRows(rows)
+			installation, excluded, err := (&pluginRepository{db: db}).GetContentProcessingInstallation(context.Background(), identity)
 			assert.Nil(t, installation)
+			assert.False(t, excluded)
 			if conflicting {
 				require.Error(t, err)
 			} else {
@@ -84,7 +89,7 @@ func TestPluginRepositoryContentAdmissionDisabledAndConflictingBindings(t *testi
 }
 
 func TestPluginRepositoryContentAdmissionPropagatesSnapshotFailures(t *testing.T) {
-	for _, failure := range []string{"query", "rows", "decode"} {
+	for _, failure := range []string{"query", "rows", "decode", "unconfirmed exclusion"} {
 		t.Run(failure, func(t *testing.T) {
 			db, mock, err := sqlmock.New()
 			require.NoError(t, err)
@@ -92,20 +97,42 @@ func TestPluginRepositoryContentAdmissionPropagatesSnapshotFailures(t *testing.T
 				mock.ExpectClose()
 				assert.NoError(t, db.Close())
 			}()
-			expectation := mock.ExpectQuery("SELECT jsonb_build_object").WithArgs(service.PluginCapabilityContentProcessor)
+			identity := service.ContentIdentity{UserID: 19, APIKeyID: 23, GroupID: 31}
+			expectation := mock.ExpectQuery("SELECT jsonb_build_object").
+				WithArgs(service.PluginCapabilityContentProcessor, identity.GroupID, identity.APIKeyID, identity.UserID)
+			rows := sqlmock.NewRows([]string{"installation", "bindings", "excluded"})
 			queryErr := errors.New("database unavailable")
 			switch failure {
 			case "query":
 				expectation.WillReturnError(queryErr)
 			case "rows":
-				expectation.WillReturnRows(sqlmock.NewRows([]string{"installation", "bindings"}).AddRow("{}", "[]").RowError(0, queryErr))
+				expectation.WillReturnRows(rows.AddRow("{}", "[]", true).RowError(0, queryErr))
 			case "decode":
-				expectation.WillReturnRows(sqlmock.NewRows([]string{"installation", "bindings"}).AddRow("{", "[]"))
+				expectation.WillReturnRows(rows.AddRow("{", "[]", true))
+			case "unconfirmed exclusion":
+				record, bindings := contentAdmissionRow(t, 7, "encrypted")
+				expectation.WillReturnRows(rows.AddRow(record, bindings, nil))
 			}
-			installation, err := (&pluginRepository{db: db}).GetContentProcessingInstallation(context.Background())
+			installation, excluded, err := (&pluginRepository{db: db}).GetContentProcessingInstallation(context.Background(), identity)
 			require.Error(t, err)
 			assert.Nil(t, installation)
+			assert.False(t, excluded)
 			require.NoError(t, mock.ExpectationsWereMet())
 		})
 	}
+}
+
+func TestContentPluginGroupListReturnsEmptySlice(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	require.NoError(t, err)
+	defer func() {
+		mock.ExpectClose()
+		assert.NoError(t, db.Close())
+	}()
+	mock.ExpectQuery("FROM sub2api_plugin_bindings").WithArgs(int64(7), service.PluginCapabilityContentProcessor).
+		WillReturnRows(sqlmock.NewRows([]string{"id", "name", "platform", "status", "enabled"}).AddRow(nil, nil, nil, nil, true))
+	groups, err := (&pluginRepository{db: db}).ListContentPluginGroups(context.Background(), 7)
+	require.NoError(t, err)
+	require.Equal(t, []service.ContentPluginGroup{}, groups)
+	require.NoError(t, mock.ExpectationsWereMet())
 }

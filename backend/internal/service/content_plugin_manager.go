@@ -6,18 +6,18 @@ import (
 	"strings"
 )
 
-// PluginContentAdmissionRepository reads the enabled content binding and its
-// configuration from one authoritative database statement snapshot.
+// PluginContentAdmissionRepository reads the enabled binding, configuration
+// and authenticated group's exclusion in one authoritative database snapshot.
 type PluginContentAdmissionRepository interface {
-	GetContentProcessingInstallation(context.Context) (*PluginInstallation, error)
+	GetContentProcessingInstallation(context.Context, ContentIdentity) (installation *PluginInstallation, excluded bool, err error)
 }
 
-func (m *PluginManager) contentAdmissionSnapshot(ctx context.Context) (*PluginInstallation, error) {
+func (m *PluginManager) contentAdmissionSnapshot(ctx context.Context, identity ContentIdentity) (*PluginInstallation, error) {
 	repository, ok := m.repo.(PluginContentAdmissionRepository)
 	if !ok {
 		return nil, contentUnavailableError()
 	}
-	installation, err := repository.GetContentProcessingInstallation(ctx)
+	installation, excluded, err := repository.GetContentProcessingInstallation(ctx, identity)
 	if err != nil {
 		return nil, contentUnavailableError()
 	}
@@ -28,6 +28,14 @@ func (m *PluginManager) contentAdmissionSnapshot(ctx context.Context) (*PluginIn
 		validatePluginActivation(installation, PluginCapabilityContentProcessor,
 			capabilityBindingRollout(installation.Bindings, PluginCapabilityContentProcessor)) != nil {
 		return nil, contentUnavailableError()
+	}
+	// An explicit opt-out is independent of local runtime readiness. Never
+	// let it hide an invalid binding or apply to an ungrouped request.
+	if excluded {
+		if identity.GroupID <= 0 || identity.UserID <= 0 || identity.APIKeyID <= 0 {
+			return nil, contentUnavailableError()
+		}
+		return nil, nil
 	}
 	return installation, nil
 }

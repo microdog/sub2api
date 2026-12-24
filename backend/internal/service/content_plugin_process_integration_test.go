@@ -193,6 +193,15 @@ func TestContentPluginRealProcessIntegration(t *testing.T) {
 	require.NotNil(t, session)
 	defer session.Close()
 	assert.NotContains(t, string(masked), "integration-secret")
+	// A change affects the next request, never an in-flight response. The
+	// already masked request below must still restore text and tool arguments.
+	repo, ok := manager.repo.(*contentManagerTestRepo)
+	require.True(t, ok)
+	repo.excludedGroupID = info.Identity.GroupID
+	skipped, originalBody, err := manager.StartContentProcessing(ctx, info, body)
+	require.NoError(t, err)
+	require.Nil(t, skipped)
+	require.Equal(t, body, originalBody)
 	var request struct {
 		Messages []struct {
 			Role    string `json:"role"`
@@ -252,12 +261,13 @@ func TestContentPluginRealProcessIntegration(t *testing.T) {
 		assert.NotContains(t, string(value), "integration-secret")
 		assert.NotContains(t, string(value), "Jane Doe")
 	}
-	retained, _, err := manager.StartContentProcessing(ctx, info, body)
+	repo.excludedGroupID = 0
+	retained, remasked, err := manager.StartContentProcessing(ctx, info, body)
 	require.NoError(t, err)
+	require.NotNil(t, retained)
 	defer retained.Close()
+	require.Equal(t, masked, remasked)
 	priorRoute := manager.contentRoute.Load()
-	repo, ok := manager.repo.(*contentManagerTestRepo)
-	require.True(t, ok)
 	repo.configErr = errors.New("configuration database unavailable")
 	_, err = manager.SaveConfig(ctx, installation.ID, configJSON)
 	require.Error(t, err)

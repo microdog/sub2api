@@ -59,19 +59,20 @@ func (m *PluginManager) ContentProcessingEnabled() bool {
 	return m != nil && m.contentRoute.Load() != nil
 }
 
-// ContentAdmission captures the authoritative policy generation at admission.
-// Later configuration commits apply to requests admitted after that snapshot.
+// ContentAdmission binds the authenticated identity to one policy generation.
+// Later configuration and group changes apply only to subsequent admissions.
 type ContentAdmission struct {
-	manager *PluginManager
-	ctx     context.Context
-	route   *pluginRoute
+	manager  *PluginManager
+	ctx      context.Context
+	route    *pluginRoute
+	identity ContentIdentity
 }
 
-func (m *PluginManager) ContentAdmission(ctx context.Context) (*ContentAdmission, error) {
+func (m *PluginManager) ContentAdmission(ctx context.Context, identity ContentIdentity) (*ContentAdmission, error) {
 	if m == nil {
 		return nil, nil
 	}
-	installation, err := m.contentAdmissionSnapshot(ctx)
+	installation, err := m.contentAdmissionSnapshot(ctx, identity)
 	if err != nil {
 		return nil, err
 	}
@@ -85,11 +86,11 @@ func (m *PluginManager) ContentAdmission(ctx context.Context) (*ContentAdmission
 		route.runtime.installation.ConfigEncrypted != installation.ConfigEncrypted {
 		return nil, contentUnavailableError()
 	}
-	return &ContentAdmission{manager: m, ctx: ctx, route: route}, nil
+	return &ContentAdmission{manager: m, ctx: ctx, route: route, identity: identity}, nil
 }
 
 func (m *PluginManager) StartContentProcessing(ctx context.Context, info ContentRequestInfo, body []byte) (*ContentSession, []byte, error) {
-	admission, err := m.ContentAdmission(ctx)
+	admission, err := m.ContentAdmission(ctx, info.Identity)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -100,7 +101,7 @@ func (m *PluginManager) StartContentProcessing(ctx context.Context, info Content
 }
 
 func (a *ContentAdmission) Start(info ContentRequestInfo, body []byte) (*ContentSession, []byte, error) {
-	if a == nil || a.manager == nil || a.route == nil || a.route.runtime == nil ||
+	if a == nil || a.identity != info.Identity || a.manager == nil || a.route == nil || a.route.runtime == nil ||
 		a.manager.contentRoute.Load() != a.route || !a.route.runtime.beginRequest() {
 		return nil, nil, contentUnavailableError()
 	}
