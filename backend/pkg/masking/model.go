@@ -95,7 +95,12 @@ func (r *requestMasker) detect(value any) (any, error) {
 						len(d.Kind) > 32 || !kindPattern.MatchString(d.Kind) || !textBoundary(field.original, d.Start) || !textBoundary(field.original, d.End) {
 						return nil, ErrDetection
 					}
-					if _, allowed := r.policy.allow[field.original[d.Start:d.End]]; allowed {
+					if enabled, specified := r.policy.Kinds[d.Kind]; specified && !enabled {
+						continue
+					}
+					if excluded, err := r.excluded(field.original[d.Start:d.End], d.Kind); err != nil {
+						return nil, err
+					} else if excluded {
 						continue
 					}
 					// A detection confined to an existing placeholder is inert.

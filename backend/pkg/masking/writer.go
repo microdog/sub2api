@@ -36,6 +36,7 @@ type Writer struct {
 	scan        int
 	lineStart   int
 	pending     map[string]pendingDelta
+	visible     int // pending public key prefixes already emitted to the client
 	arguments   map[string]*argumentDelta
 	queue       []*sseFrame
 	queuedBytes int
@@ -288,6 +289,7 @@ func (w *Writer) waiting() int { return len(w.pending) + len(w.arguments) }
 
 type pendingDelta struct {
 	text string
+	sent int // leading bytes of a provider prefix already visible downstream
 	set  func(string)
 }
 
@@ -345,7 +347,7 @@ func (w *Writer) handleFrame(raw []byte) error {
 			return err
 		}
 	}
-	if len(w.queue) == 0 && w.waiting() == 0 {
+	if len(w.queue) == 0 && w.waiting() == w.visible {
 		return w.emitFrame(frame)
 	}
 	if len(w.queue) >= maxPendingFrames || w.queuedBytes+frame.retainedBytes() > maxPendingBytes {
@@ -355,8 +357,8 @@ func (w *Writer) handleFrame(raw []byte) error {
 	frame.queued = true
 	w.queue = append(w.queue, frame)
 	w.queuedBytes += frame.retainedBytes()
-	if w.waiting() == 0 {
-		return w.drain()
+	if w.waiting() == w.visible {
+		return w.flushQueue()
 	}
 	return nil
 }
@@ -425,11 +427,24 @@ func (w *Writer) drain() error {
 		}
 	}
 	clear(w.arguments)
-	// Unfinished prefixes are literal text, so put the withheld bytes back.
+	// A suffix may contain a complete token after an unfinished prefix.
+	// With no future delta, restore what can be matched and retain the rest.
 	for _, p := range w.pending {
-		p.set(p.text)
+		if p.sent == len(p.text) {
+			continue
+		}
+		text, err := w.engine.restoreTextWithLimit(p.text, false, len(p.text)+maxEventBytes)
+		if err != nil {
+			return err
+		}
+		p.set(text[p.sent:])
 	}
 	clear(w.pending)
+	w.visible = 0
+	return w.flushQueue()
+}
+
+func (w *Writer) flushQueue() error {
 	if w.queuedBytes > maxPendingBytes {
 		return errBodyTooLarge
 	}
@@ -637,7 +652,9 @@ func (w *Writer) restoreArgument(text string, depth int, strict bool) (string, e
 }
 
 func (w *Writer) restoreString(text, path string, delta, embedded bool, set, appendSuffix func(string)) error {
-	if delta && w.mode == "sse" {
+	stream := delta && w.mode == "sse"
+	sent := 0
+	if stream {
 		if path == oversizedPath {
 			return errBodyTooLarge
 		}
@@ -646,25 +663,45 @@ func (w *Writer) restoreString(text, path string, delta, embedded bool, set, app
 		}
 		if p, ok := w.pending[path]; ok {
 			text = p.text + text
+			sent = p.sent
+			if sent == len(p.text) {
+				w.visible--
+			}
 			delete(w.pending, path)
 		}
-		if n := incompleteSuffix(text); n != 0 {
-			if w.waiting() >= maxPendingStreams {
-				return errBodyTooLarge
-			}
-			if w.pending == nil {
-				w.pending = make(map[string]pendingDelta)
-			}
-			w.pending[path] = pendingDelta{text: strings.Clone(text[len(text)-n:]), set: appendSuffix}
-			text = text[:len(text)-n]
-		}
 	}
-	originalLen := len(text)
-	restored, err := w.engine.restoreTextWithLimit(text, embedded, originalLen+w.budget)
+	restored, pending, err := w.engine.restoreTextPrefix(text, embedded, stream, len(text)+w.budget)
 	if err != nil {
 		return err
 	}
-	w.budget -= max(0, len(restored)-originalLen)
-	set(restored)
+	w.budget -= max(0, len(restored)-(len(text)-len(pending)))
+	if w.budget < 0 {
+		return errBodyTooLarge
+	}
+	if pending != "" {
+		if w.waiting() >= maxPendingStreams {
+			return errBodyTooLarge
+		}
+		if w.pending == nil {
+			w.pending = make(map[string]pendingDelta)
+		}
+		// A delta ending in ordinary prose ("this", "looking", …) can
+		// end in the beginning of a provider prefix. Those bytes cannot
+		// change when restored. Retain lookbehind, not the frame or queue.
+		p := pendingDelta{text: strings.Clone(pending), sent: max(0, sent-len(restored))}
+		if publicKeyPrefix(pending) {
+			w.visible++
+			p.sent = len(pending)
+			if restored == text[:len(text)-len(pending)] {
+				restored = text
+			} else {
+				restored += pending
+			}
+		} else {
+			p.set = appendSuffix
+		}
+		w.pending[path] = p
+	}
+	set(restored[min(sent, len(restored)):])
 	return nil
 }

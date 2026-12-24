@@ -476,6 +476,40 @@ func TestQueuedExpansionAndUnfinishedArgumentsFailClosed(t *testing.T) {
 	}
 }
 
+func TestSSEProviderPrefixesDoNotHoldUnrelatedDeltas(t *testing.T) {
+	e := engineFor(t, 72, nil)
+	key := aliasFor(t, e, shapeFixture)
+	dst := httptest.NewRecorder()
+	dst.Header().Set("Content-Type", "text/event-stream")
+	w := e.NewResponseWriter(dst)
+	write := func(index int, text string) {
+		t.Helper()
+		if _, err := io.WriteString(w, streamEvent(map[string]any{"index": index, "delta": text})); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(0, "Checking this")
+	write(1, "working")
+	if got := shapeDeltas(t, dst.Body.String()); got != "Checking thisworking" {
+		t.Fatalf("ordinary prose blocked independent streams: %q", got)
+	}
+	// Preserve lookbehind across other paths, even when one delta ends
+	// with an incidental 's' just before a byte-by-byte provider prefix.
+	for i := range len(key) {
+		write(0, key[i:i+1])
+	}
+	if got := shapeDeltas(t, dst.Body.String()); got != "Checking thisworking"+shapeFixture {
+		t.Fatalf("split alias changed, was duplicated, or stayed buffered: %q", got)
+	}
+	write(1, "hp_z0")
+	if err := w.Finish(); err != nil {
+		t.Fatal(err)
+	}
+	if got := shapeDeltas(t, dst.Body.String()); got != "Checking thisworking"+shapeFixture+"hp_z0" {
+		t.Fatalf("unfinished key prefix at EOF: %q", got)
+	}
+}
+
 func TestLiteralIncompleteSuffixAtEnd(t *testing.T) {
 	e := engineFor(t, 1, nil)
 	body := streamEvent(map[string]any{"type": "response.output_text.delta", "content_index": 0, "delta": "ends with __S2API_"})

@@ -78,7 +78,7 @@ type Engine struct {
 	resolve        func(string) (string, error)
 	detect         Detector
 	ruleCache      *RuleCache
-	missing        map[string]struct{}
+	missing        map[string]bool // whether this miss was observed in the response
 	placeholderTag string
 	systemNote     string
 }
@@ -122,8 +122,9 @@ func NewEngineWithPlaceholderTag(scopeKey []byte, mappings map[string]string, ta
 	return engine, nil
 }
 
-// SetResolver sets an optional lookup for a missing response placeholder. It
-// receives the exact placeholder, and must use only this request's scope.
+// SetResolver sets an optional lookup for a missing response placeholder or
+// a previously issued key alias in a request. It receives the exact token and
+// must use only this request's scope.
 // Returning empty with no error leaves the placeholder unchanged. Other
 // lookup errors fail restoration. Values are cached for this request.
 func (e *Engine) SetResolver(resolve func(string) (string, error)) { e.resolve = resolve }
@@ -144,7 +145,7 @@ func ValidatePlaceholderNote(note string) error {
 }
 
 // SetPlaceholderNote enables conditional system-instruction injection. The note
-// is added only when this request actually replaces a value.
+// is added only when this request emits a standard placeholder.
 func (e *Engine) SetPlaceholderNote(note string) error {
 	if err := ValidatePlaceholderNote(note); err != nil {
 		return err
@@ -192,16 +193,18 @@ func placeholderTagOf(key string) (string, bool) {
 }
 
 func (e *Engine) importMapping(key, value string) error {
-	tag, valid := placeholderTagOf(key)
-	if !valid || value == "" || len(value) > maxMappingValueBytes || !utf8.ValidString(value) {
+	if value == "" || len(value) > maxMappingValueBytes || !utf8.ValidString(value) {
 		return errInvalidMapping
 	}
-	// Only accept values bound to this key and scope. This also rejects an
-	// accidentally cross-scoped resolver result or seeded snapshot.
-	for i := range 4 {
-		if e.tokenWithTag(tag, value, i) == key {
-			return e.addMapping(key, value)
+	// Regenerate the key in this scope before trusting the resolver's value.
+	if tag, valid := placeholderTagOf(key); valid {
+		for i := range 4 {
+			if e.tokenWithTag(tag, value, i) == key {
+				return e.addMapping(strings.Clone(key), value)
+			}
 		}
+	} else if IsKeyAlias(key) && e.keyAlias(value) == key {
+		return e.addMapping(strings.Clone(key), value)
 	}
 	return errInvalidMapping
 }
@@ -221,11 +224,14 @@ func (e *Engine) addMapping(key, value string) error {
 	return nil
 }
 
-func (e *Engine) resolveValue(key string) (string, error) {
+func (e *Engine) resolveValue(key string, response bool) (string, error) {
 	if value, ok := e.mappings[key]; ok {
 		return value, nil
 	}
-	if _, ok := e.missing[key]; ok {
+	if seen, ok := e.missing[key]; ok {
+		if response && !seen {
+			e.missing[strings.Clone(key)] = true
+		}
 		return key, nil
 	}
 	if len(e.missing) >= maxUnresolved {
@@ -244,117 +250,64 @@ func (e *Engine) resolveValue(key string) (string, error) {
 		}
 	}
 	if e.missing == nil {
-		e.missing = make(map[string]struct{})
+		e.missing = make(map[string]bool)
 	}
-	e.missing[strings.Clone(key)] = struct{}{}
+	e.missing[strings.Clone(key)] = response
 	return key, nil
 }
 
-func (e *Engine) unresolvedCount() int { return len(e.missing) }
+func (e *Engine) unresolvedCount() int {
+	count := 0
+	for _, seen := range e.missing {
+		if seen {
+			count++
+		}
+	}
+	return count
+}
 
 func validPlaceholder(s string) bool {
 	match := placeholderRE.FindStringIndex(s)
 	return match != nil && match[0] == 0 && match[1] == len(s)
 }
 
-func incompleteSuffix(s string) int {
-	// A pending suffix is shorter than a token. Include one preceding token
-	// in the scan so its closing "__" cannot become a new opening, even when
-	// several complete placeholders arrive in the same delta.
-	const maxTokenLen = len("__") + 32 + len("_") + 2*sha256.Size + len("__")
-	start := max(0, len(s)-maxTokenLen+1)
-	for pos := max(0, start-maxTokenLen); pos < len(s); {
-		match := placeholderRE.FindStringIndex(s[pos:])
-		if match == nil {
-			break
-		}
-		pos += match[1]
-		start = max(start, pos)
-	}
-	for i := start; i < len(s); i++ {
-		if s[i] != '_' {
-			continue
-		}
-		tail := s[i:]
-		if len(tail) <= 2 && strings.HasPrefix("__", tail) {
-			return len(tail)
-		}
-		if !strings.HasPrefix(tail, "__") {
-			continue
-		}
-		rest := tail[2:]
-		if len(rest) > 0 && len(rest) <= 32 && placeholderTagRE.MatchString(rest) {
-			return len(tail)
-		}
-		for delimiter := 1; delimiter < len(rest) && delimiter <= 32; delimiter++ {
-			if rest[delimiter] != '_' || !placeholderTagRE.MatchString(rest[:delimiter]) {
-				continue
-			}
-			hexPart := rest[delimiter+1:]
-			if len(hexPart) == 65 && strings.HasSuffix(hexPart, "_") {
-				hexPart = hexPart[:64]
-			}
-			if len(hexPart) > 64 {
-				continue
-			}
-			valid := true
-			for j := range len(hexPart) {
-				c := hexPart[j]
-				if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
-					valid = false
-					break
-				}
-			}
-			if valid {
-				return len(tail)
-			}
-		}
-	}
-	return 0
+func (e *Engine) restoreTextWithLimit(text string, embedded bool, limit int) (string, error) {
+	restored, _, err := e.restoreTextPrefix(text, embedded, false, limit)
+	return restored, err
 }
 
-func (e *Engine) restoreTextWithLimit(text string, embedded bool, limit int) (string, error) {
+func (e *Engine) restoreTextPrefix(text string, embedded, stream bool, limit int) (string, string, error) {
 	var b strings.Builder
 	cursor := 0
-	for cursor < len(text) {
-		index := strings.Index(text[cursor:], "__")
-		if index < 0 {
-			break
+	consumed, err := scanPlaceholders(text, stream, func(start, end int, shaped bool) (bool, error) {
+		key := text[start:end]
+		value, err := e.resolveValue(key, true)
+		if err != nil || value == key {
+			return !shaped, err
 		}
-		start := cursor + index
-		match := placeholderRE.FindStringIndex(text[start:])
-		if match == nil || match[0] != 0 {
-			if b.Len()+start+1-cursor > limit {
-				return "", errBodyTooLarge
-			}
-			_, _ = b.WriteString(text[cursor : start+1])
-			cursor = start + 1
-			continue
-		}
-		end := start + match[1]
-		value, err := e.resolveValue(text[start:end])
-		if err != nil {
-			return "", err
-		}
-		if embedded && value != text[start:end] {
+		if embedded {
 			quoted, _ := json.Marshal(value)
 			value = string(quoted[1 : len(quoted)-1])
 		}
 		if b.Len()+start-cursor+len(value) > limit {
-			return "", errBodyTooLarge
+			return false, errBodyTooLarge
 		}
 		_, _ = b.WriteString(text[cursor:start])
 		_, _ = b.WriteString(value)
 		cursor = end
+		return true, nil
+	})
+	if err != nil {
+		return "", "", err
 	}
-	if b.Len()+len(text)-cursor > limit {
-		return "", errBodyTooLarge
+	if b.Len()+consumed-cursor > limit {
+		return "", "", errBodyTooLarge
 	}
 	if cursor == 0 {
-		return text, nil
+		return text[:consumed], text[consumed:], nil
 	}
-	_, _ = b.WriteString(text[cursor:])
-	return b.String(), nil
+	_, _ = b.WriteString(text[cursor:consumed])
+	return b.String(), text[consumed:], nil
 }
 
 // MaskJSON prepares an anthropic, responses, chat, gemini, or text request.
@@ -378,7 +331,7 @@ func (e *Engine) MaskJSON(body []byte, protocol string, policy Policy) (Result, 
 	}
 	request := &requestMasker{engine: e, policy: p, hits: make(map[Hit]int), added: make(map[string]string), growth: maxRequestBytes - len(body)}
 	if p.Personal {
-		// The CN ID validator and memo key must use the same local year, even
+		// Date validators and the memo key must use the same local year, even
 		// if the request starts just before a calendar boundary.
 		request.year = time.Now().Year()
 	}
@@ -422,7 +375,7 @@ func (e *Engine) MaskJSON(body []byte, protocol string, policy Policy) (Result, 
 		result.Body = nil
 		return result, nil
 	}
-	if changed && e.systemNote != "" {
+	if changed && request.usedRegular && e.systemNote != "" {
 		value, err = injectPlaceholderNote(value, protocol, e.systemNote)
 		if err != nil {
 			return Result{}, err
@@ -456,33 +409,43 @@ type requestMasker struct {
 	blocked                         bool
 	fields                          []*modelText
 	deferredMatches                 int
-	changed                         bool
+	changed, usedRegular            bool
 }
 
-func (r *requestMasker) placeholder(value string) (string, error) {
+func (r *requestMasker) placeholder(value string, keyEligible bool) (string, error) {
+	if keyEligible && r.policy.KeepKeyForm {
+		if key := r.engine.keyAlias(value); key != "" {
+			if accepted, err := r.reserveMapping(key, value); accepted || err != nil {
+				return key, err
+			}
+		}
+	}
 	for i := range 4 {
 		key := r.engine.token(value, i)
-		if original, ok := r.added[key]; ok {
-			if original == value {
-				return key, nil
-			}
-			continue
+		if accepted, err := r.reserveMapping(key, value); accepted || err != nil {
+			r.usedRegular = accepted
+			return key, err
 		}
-		if original, ok := r.engine.mappings[key]; ok {
-			if original == value {
-				return key, nil
-			}
-			continue
-		}
-		size := len(key) + len(value)
-		if len(value) > maxMappingValueBytes || len(r.added)+len(r.engine.mappings) >= maxMappingEntries || r.mappingBytes+r.engine.mappingBytes+size > maxMappingTotalBytes {
-			return "", errMappings
-		}
-		r.added[key] = value
-		r.mappingBytes += size
-		return key, nil
 	}
 	return "", errInvalidMapping
+}
+
+// reserveMapping distinguishes a token collision (try another token) from an
+// exhausted request budget, and reuses an existing binding for the same value.
+func (r *requestMasker) reserveMapping(key, value string) (bool, error) {
+	if original, ok := r.added[key]; ok {
+		return original == value, nil
+	}
+	if original, ok := r.engine.mappings[key]; ok {
+		return original == value, nil
+	}
+	size := len(key) + len(value)
+	if len(value) > maxMappingValueBytes || len(r.added)+len(r.engine.mappings) >= maxMappingEntries || r.mappingBytes+r.engine.mappingBytes+size > maxMappingTotalBytes {
+		return false, errMappings
+	}
+	r.added[key] = value
+	r.mappingBytes += size
+	return true, nil
 }
 
 func (r *requestMasker) walk(value any, deep, schema bool, depth int) (any, bool, error) {
@@ -528,12 +491,17 @@ func (r *requestMasker) walk(value any, deep, schema bool, depth int) (any, bool
 			if r.policy.Secrets {
 				kind = namedKind(key)
 			}
-			if !childDeep && !isSelectedContentKey(key) && key != "description" && kind == noRuleKind {
+			s, isString := child.(string)
+			var label string
+			if isString && r.policy.labelKind(key) != "" {
+				label = key
+			}
+			if !childDeep && !isSelectedContentKey(key) && key != "description" && kind == noRuleKind && label == "" {
 				continue
 			}
-			if s, ok := child.(string); ok {
-				argument := kind == noRuleKind && (key == "arguments" || key == "args" || key == "partial_json" || (deep && looksNested(s)))
-				result, edited, err := r.maskString(s, kind, argument, depth+1)
+			if isString {
+				argument := kind == noRuleKind && label == "" && (key == "arguments" || key == "args" || key == "partial_json" || (deep && looksNested(s)))
+				result, edited, err := r.maskString(s, kind, label, argument, depth+1)
 				if err != nil {
 					return nil, false, err
 				}
@@ -567,7 +535,7 @@ func (r *requestMasker) walk(value any, deep, schema bool, depth int) (any, bool
 		if schema {
 			return value, false, nil
 		}
-		return r.maskString(v, noRuleKind, deep && looksNested(v), depth+1)
+		return r.maskString(v, noRuleKind, "", deep && looksNested(v), depth+1)
 	}
 	return value, changed, nil
 }
@@ -577,12 +545,12 @@ func looksNested(s string) bool {
 	return len(s) > 0 && (s[0] == '{' || s[0] == '[')
 }
 
-func (r *requestMasker) maskString(s string, kind ruleKind, argument bool, depth int) (any, bool, error) {
+func (r *requestMasker) maskString(s string, kind ruleKind, label string, argument bool, depth int) (any, bool, error) {
 	if argument {
 		return r.maskArgument(s, depth)
 	}
 	before := len(r.fields)
-	result, err := r.maskText(s, kind)
+	result, err := r.maskText(s, kind, label)
 	if err != nil {
 		return nil, false, err
 	}
@@ -593,7 +561,7 @@ func (r *requestMasker) maskString(s string, kind ruleKind, argument bool, depth
 }
 
 func (r *requestMasker) maskArgument(s string, depth int) (any, bool, error) {
-	if _, ok := r.policy.allow[s]; ok {
+	if r.policy.allows(s) {
 		return s, false, nil
 	}
 	if looksNested(s) {
@@ -620,7 +588,7 @@ func (r *requestMasker) maskArgument(s string, depth int) (any, bool, error) {
 			return string(encoded), true, nil
 		}
 	}
-	return r.maskString(s, noRuleKind, false, depth)
+	return r.maskString(s, noRuleKind, "", false, depth)
 }
 
 func jsonDecode(body []byte, value *any) error {

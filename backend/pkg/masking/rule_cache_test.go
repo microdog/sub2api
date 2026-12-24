@@ -80,7 +80,7 @@ func TestRuleCacheReplaysUnderCurrentPolicyAndIsolatesScopes(t *testing.T) {
 			scans++
 			return true
 		}
-		out, err := r.maskText(text, noRuleKind)
+		out, err := r.maskText(text, noRuleKind, "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -126,7 +126,7 @@ func TestRuleCacheNegativeHitsRespectCutoffExpiryAndDisabling(t *testing.T) {
 			scans++
 			return false
 		}
-		if out, err := r.maskText(text, noRuleKind); err != nil || out != text || len(r.hits) != 0 {
+		if out, err := r.maskText(text, noRuleKind, ""); err != nil || out != text || len(r.hits) != 0 {
 			t.Fatalf("rejected candidate was not inert: %v, %v", err, r.hits)
 		}
 	}
@@ -181,7 +181,7 @@ func TestRuleCacheRespectsCalendarYearAndForcedFields(t *testing.T) {
 	const id = "11010519491231002X"
 	for _, year := range []int{1948, 1949, 1948} {
 		r := newMemoTestRequest(t, e, Policy{Personal: true}, year)
-		if out, err := r.maskText(padding+id, noRuleKind); err != nil || strings.Contains(out, id) != (year < 1949) {
+		if out, err := r.maskText(padding+id, noRuleKind, ""); err != nil || strings.Contains(out, id) != (year < 1949) {
 			t.Fatalf("calendar year %d used a stale CN ID result: %v", year, err)
 		}
 	}
@@ -211,7 +211,7 @@ func TestRuleCacheWarmHitsStillConsumeRequestBudget(t *testing.T) {
 
 	r := newMemoTestRequest(t, e, policy, 0)
 	r.scanBytes = maxScanBytes - 1
-	if _, err := r.maskText(text, noRuleKind); !errors.Is(err, errBodyTooLarge) {
+	if _, err := r.maskText(text, noRuleKind, ""); !errors.Is(err, errBodyTooLarge) {
 		t.Fatalf("warm field bypassed the scan budget: %v", err)
 	}
 	e.SetDetector(func([]string) ([][]Detection, error) {
@@ -220,7 +220,7 @@ func TestRuleCacheWarmHitsStillConsumeRequestBudget(t *testing.T) {
 	})
 	r = newMemoTestRequest(t, e, policy, 0)
 	r.deferredMatches = maxMatches
-	if _, err := r.maskText(text, noRuleKind); !errors.Is(err, errBodyTooLarge) {
+	if _, err := r.maskText(text, noRuleKind, ""); !errors.Is(err, errBodyTooLarge) {
 		t.Fatalf("warm field bypassed the deferred-match budget: %v", err)
 	}
 }
