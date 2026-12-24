@@ -36,16 +36,16 @@ type contentAdmission interface {
 }
 
 type contentProcessor interface {
-	admit(context.Context) (contentAdmission, error)
+	admit(context.Context, service.ContentIdentity) (contentAdmission, error)
 }
 
 type managerContentProcessor struct{ manager *service.PluginManager }
 
-func (p managerContentProcessor) admit(ctx context.Context) (contentAdmission, error) {
+func (p managerContentProcessor) admit(ctx context.Context, identity service.ContentIdentity) (contentAdmission, error) {
 	if p.manager == nil {
 		return nil, nil
 	}
-	admission, err := p.manager.ContentAdmission(ctx)
+	admission, err := p.manager.ContentAdmission(ctx, identity)
 	if err != nil || admission == nil {
 		return nil, err
 	}
@@ -89,10 +89,20 @@ func contentProcessingWithProcessor(processor contentProcessor, bodyLimits ...in
 			c.Next()
 			return
 		}
+		// Decide from the authenticated key, never a body, header, or upstream
+		// fallback group. Excluded requests must not enter the text-only path.
+		apiKey, ok := GetAPIKeyFromContext(c)
+		var identity service.ContentIdentity
+		if ok && apiKey != nil {
+			identity.UserID, identity.APIKeyID = apiKey.UserID, apiKey.ID
+			if apiKey.GroupID != nil {
+				identity.GroupID = *apiKey.GroupID
+			}
+		}
 		var admission contentAdmission
 		var err error
 		if processor != nil {
-			admission, err = processor.admit(c.Request.Context())
+			admission, err = processor.admit(c.Request.Context(), identity)
 		}
 		if err != nil {
 			writeContentProcessingError(c, err)
@@ -100,8 +110,7 @@ func contentProcessingWithProcessor(processor contentProcessor, bodyLimits ...in
 			return
 		}
 		if admission == nil {
-			// The authoritative admission says content is disabled. Preserve the
-			// legacy route behavior, including unsupported endpoint handling.
+			// Globally disabled or explicitly excluded for this group.
 			c.Next()
 			return
 		}
@@ -111,7 +120,6 @@ func contentProcessingWithProcessor(processor contentProcessor, bodyLimits ...in
 			return
 		}
 
-		apiKey, ok := GetAPIKeyFromContext(c)
 		if !ok || apiKey == nil {
 			writeContentError(c, http.StatusUnauthorized, "Invalid API key")
 			c.Abort()
@@ -132,10 +140,6 @@ func contentProcessingWithProcessor(processor contentProcessor, bodyLimits ...in
 			return
 		}
 
-		identity := service.ContentIdentity{UserID: apiKey.UserID, APIKeyID: apiKey.ID}
-		if apiKey.GroupID != nil {
-			identity.GroupID = *apiKey.GroupID
-		}
 		requestMaxBytes := maxBodyBytes
 		if protocol == contentProtocolText && textMaxBodyBytes > 0 {
 			requestMaxBytes = textMaxBodyBytes

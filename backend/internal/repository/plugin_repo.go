@@ -45,10 +45,9 @@ func (r *pluginRepository) List(ctx context.Context) ([]*service.PluginInstallat
 	return plugins, nil
 }
 
-// GetContentProcessingInstallation returns installation identity, configuration,
-// and its complete binding list from one PostgreSQL statement snapshot. Selecting
-// every enabled content binding also surfaces conflicting noncanonical scopes.
-func (r *pluginRepository) GetContentProcessingInstallation(ctx context.Context) (*service.PluginInstallation, error) {
+// GetContentProcessingInstallation returns the installation, complete binding
+// list and group exclusion from a single PostgreSQL statement snapshot.
+func (r *pluginRepository) GetContentProcessingInstallation(ctx context.Context, identity service.ContentIdentity) (*service.PluginInstallation, bool, error) {
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT jsonb_build_object(
 			'id', p.id, 'plugin_key', p.plugin_key, 'version', p.version,
@@ -57,25 +56,47 @@ func (r *pluginRepository) GetContentProcessingInstallation(ctx context.Context)
 		), COALESCE((
 			SELECT jsonb_agg(to_jsonb(binding) ORDER BY binding.id)
 			FROM sub2api_plugin_bindings binding WHERE binding.plugin_id = p.id
-		), '[]'::jsonb)
+		), '[]'::jsonb), CASE
+			WHEN $2::bigint > 0 AND EXISTS (
+				SELECT 1 FROM sub2api_plugin_group_exclusions e
+				WHERE e.plugin_id = p.id AND e.group_id = $2
+			) THEN (
+				SELECT TRUE FROM api_keys k
+				JOIN groups g ON g.id = k.group_id AND g.deleted_at IS NULL AND g.status = 'active'
+				JOIN users u ON u.id = k.user_id AND u.deleted_at IS NULL AND u.status = 'active'
+				WHERE k.id = $3 AND k.user_id = $4 AND k.group_id = $2 AND k.deleted_at IS NULL
+				  -- As in gateway auth, expiry and quota checks belong to billing.
+				  AND k.status IN ('active', 'expired', 'quota_exhausted')
+				  -- Recheck validateAPIKeyGroupAllowed even for a cached key:
+				  -- removing a grant need not change the key's group_id.
+				  AND (g.subscription_type = 'subscription'
+				       OR (NOT g.is_exclusive AND NOT u.restrict_public_groups)
+				       OR EXISTS (
+				           SELECT 1 FROM user_allowed_groups a
+				           WHERE a.user_id = k.user_id AND a.group_id = k.group_id
+				       ))
+			)
+			ELSE FALSE
+		END
 		FROM sub2api_plugin_installations p
 		JOIN sub2api_plugin_bindings enabled ON enabled.plugin_id = p.id
 		WHERE enabled.capability = $1 AND enabled.enabled = TRUE
 		ORDER BY enabled.id
 		LIMIT 2
-	`, service.PluginCapabilityContentProcessor)
+	`, service.PluginCapabilityContentProcessor, identity.GroupID, identity.APIKeyID, identity.UserID)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	defer func() { _ = rows.Close() }()
 	var installation *service.PluginInstallation
+	var exclusion sql.NullBool
 	for rows.Next() {
 		if installation != nil {
-			return nil, fmt.Errorf("multiple enabled content plugin bindings")
+			return nil, false, fmt.Errorf("multiple enabled content plugin bindings")
 		}
 		var rawInstallation, rawBindings []byte
-		if err := rows.Scan(&rawInstallation, &rawBindings); err != nil {
-			return nil, err
+		if err := rows.Scan(&rawInstallation, &rawBindings, &exclusion); err != nil {
+			return nil, false, err
 		}
 		// Explicitly select the public record fields plus encrypted config. Paths
 		// and artifacts are unnecessary for admission and remain unmaterialized.
@@ -84,19 +105,116 @@ func (r *pluginRepository) GetContentProcessingInstallation(ctx context.Context)
 			ConfigEncrypted string `json:"config_encrypted"`
 		}
 		if err := json.Unmarshal(rawInstallation, &record); err != nil {
-			return nil, fmt.Errorf("decode content plugin installation: %w", err)
+			return nil, false, fmt.Errorf("decode content plugin installation: %w", err)
 		}
 		record.PluginInstallation.ConfigEncrypted = record.ConfigEncrypted
 		if err := json.Unmarshal(rawBindings, &record.Bindings); err != nil {
-			return nil, fmt.Errorf("decode content plugin bindings: %w", err)
+			return nil, false, fmt.Errorf("decode content plugin bindings: %w", err)
 		}
 		installation = &record.PluginInstallation
 	}
 	if err := rows.Err(); err != nil {
+		return nil, false, err
+	}
+	// The scalar subquery yields NULL when the cached identity no longer matches.
+	if installation != nil && !exclusion.Valid {
+		return nil, false, fmt.Errorf("内容处理插件分组身份与当前密钥不匹配")
+	}
+	return installation, exclusion.Bool, nil
+}
+
+func (r *pluginRepository) ListContentPluginGroups(ctx context.Context, pluginID int64) ([]service.ContentPluginGroup, error) {
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT g.id, g.name, g.platform, g.status, e.group_id IS NULL
+		FROM sub2api_plugin_bindings b
+		LEFT JOIN groups g ON g.deleted_at IS NULL
+		LEFT JOIN sub2api_plugin_group_exclusions e ON e.group_id = g.id AND e.plugin_id = b.plugin_id
+		WHERE b.plugin_id = $1 AND b.capability = $2
+		ORDER BY g.sort_order, g.id
+	`, pluginID, service.PluginCapabilityContentProcessor)
+	if err != nil {
 		return nil, err
 	}
-	return installation, nil
+	defer func() { _ = rows.Close() }()
+	// A surviving content binding yields one NULL group when the group list
+	// is empty. No rows means the installation was removed or replaced.
+	var groups []service.ContentPluginGroup
+	for rows.Next() {
+		var id sql.NullInt64
+		var name, platform, status sql.NullString
+		var enabled bool
+		if err := rows.Scan(&id, &name, &platform, &status, &enabled); err != nil {
+			return nil, err
+		}
+		if !id.Valid {
+			groups = []service.ContentPluginGroup{}
+			continue
+		}
+		groups = append(groups, service.ContentPluginGroup{
+			ID: id.Int64, Name: name.String, Platform: platform.String, Status: status.String, Enabled: enabled,
+		})
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if groups == nil {
+		return nil, service.ErrPluginStateChanged
+	}
+	return groups, nil
 }
+
+func (r *pluginRepository) SetContentPluginGroupEnabled(ctx context.Context, pluginID, groupID int64, enabled bool) error {
+	if pluginID <= 0 || groupID <= 0 {
+		return service.ErrPluginStateChanged
+	}
+	tx, err := r.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	// Serialize with other toggles and binding replacement on the installation.
+	// Check the binding in a fresh snapshot after taking that lock.
+	var lockedID int64
+	if err := tx.QueryRowContext(ctx, `
+		SELECT id FROM sub2api_plugin_installations WHERE id = $1 FOR UPDATE
+	`, pluginID).Scan(&lockedID); err != nil {
+		if err == sql.ErrNoRows {
+			return service.ErrPluginStateChanged
+		}
+		return err
+	}
+	if err := tx.QueryRowContext(ctx, `
+		SELECT g.id FROM groups g
+		WHERE g.id = $2 AND g.deleted_at IS NULL AND EXISTS (
+			SELECT 1 FROM sub2api_plugin_bindings b
+			WHERE b.plugin_id = $1 AND b.capability = $3
+		)
+		FOR SHARE OF g
+	`, pluginID, groupID, service.PluginCapabilityContentProcessor).Scan(&lockedID); err != nil {
+		if err == sql.ErrNoRows {
+			return service.ErrPluginStateChanged
+		}
+		return err
+	}
+
+	if enabled {
+		_, err = tx.ExecContext(ctx, `
+			DELETE FROM sub2api_plugin_group_exclusions WHERE plugin_id = $1 AND group_id = $2
+		`, pluginID, groupID)
+	} else {
+		_, err = tx.ExecContext(ctx, `
+			INSERT INTO sub2api_plugin_group_exclusions (plugin_id, group_id) VALUES ($1, $2)
+			ON CONFLICT (plugin_id, group_id) DO NOTHING
+		`, pluginID, groupID)
+	}
+	if err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+var _ service.PluginGroupScopeRepository = (*pluginRepository)(nil)
 
 func (r *pluginRepository) GetByID(ctx context.Context, id int64) (*service.PluginInstallation, error) {
 	plugin, err := scanPlugin(r.db.QueryRowContext(ctx, pluginSelectSQL+` WHERE id = $1`, id))

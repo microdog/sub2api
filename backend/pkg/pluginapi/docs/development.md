@@ -44,7 +44,7 @@ plugin/
 
 请求顺序为 `start`、`body_chunk*`、`body_end`，插件完整转换后发送 `prepared_body_chunk*` 和 `decision`。每个块最大 64 KiB，转换结果受 `max_body_bytes` 限制。随后每次 `response_start`、`response_chunk`、`response_flush` 都以 `response_ack` 应答，响应结束时通过 `finished` 完成。详细帧及会话规则见 SDK README 的内容处理能力一节。
 
-将请求状态绑定 stream context。认证用户、API Key 和组共同构成映射隔离范围。命中摘要仅包含分类及次数。错误描述使用固定安全文本。
+宿主根据认证 API Key 所属分组决定是否发起 `Process`。分组选择不属于插件配置，也不会在已有流中途生效。将请求状态绑定 stream context。认证用户、API Key 和组共同构成映射隔离范围。命中摘要仅包含分类及次数。错误描述使用固定安全文本。
 
 预览与处理真实请求相互独立。宿主在临时进程中核验 `GetInfo` 后直接调用 `Preview`，不初始化宿主服务，也不调用 `ApplyConfig`。插件须自行校验草稿，不得复用生产映射密钥或缓存样本；仅在 `allow_external` 为真时才可将样本交给外部检测服务。阻断时只返回命中摘要。接口限额与前端确认流程见 [UI Bridge](ui-bridge.md)。
 

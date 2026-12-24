@@ -171,18 +171,19 @@ func TestContentPluginStaleFailureCannotDetachReplacement(t *testing.T) {
 
 type contentManagerTestRepo struct {
 	PluginRepository
-	installations []*PluginInstallation
-	listErr       error
-	configErr     error
+	installations   []*PluginInstallation
+	excludedGroupID int64
+	listErr         error
+	configErr       error
 }
 
 func (r *contentManagerTestRepo) List(context.Context) ([]*PluginInstallation, error) {
 	return r.installations, r.listErr
 }
 
-func (r *contentManagerTestRepo) GetContentProcessingInstallation(context.Context) (*PluginInstallation, error) {
+func (r *contentManagerTestRepo) GetContentProcessingInstallation(_ context.Context, identity ContentIdentity) (*PluginInstallation, bool, error) {
 	if r.listErr != nil {
-		return nil, r.listErr
+		return nil, false, r.listErr
 	}
 	var enabled *PluginInstallation
 	for _, installation := range r.installations {
@@ -190,13 +191,13 @@ func (r *contentManagerTestRepo) GetContentProcessingInstallation(context.Contex
 			continue
 		}
 		if enabled != nil {
-			return nil, errors.New("conflicting content bindings")
+			return nil, false, errors.New("conflicting content bindings")
 		}
 		copy := *installation
 		copy.Bindings = append([]PluginBinding(nil), installation.Bindings...)
 		enabled = &copy
 	}
-	return enabled, nil
+	return enabled, r.excludedGroupID > 0 && r.excludedGroupID == identity.GroupID, nil
 }
 
 func (r *contentManagerTestRepo) GetByID(_ context.Context, id int64) (*PluginInstallation, error) {

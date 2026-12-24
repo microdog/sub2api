@@ -129,6 +129,31 @@ export async function remove(id: number): Promise<void> {
   await apiClient.delete(`/admin/plugins/${id}`)
 }
 
+export interface ContentPluginGroup {
+  id: number
+  name: string
+  platform: string
+  status: string
+  enabled: boolean
+}
+
+export async function listGroups(id: number): Promise<ContentPluginGroup[]> {
+  const { data } = await apiClient.get<ContentPluginGroup[]>(`/admin/plugins/${id}/groups`)
+  return data
+}
+
+export async function setGroupEnabled(
+  id: number,
+  groupId: number,
+  enabled: boolean
+): Promise<{ group_id: number; enabled: boolean }> {
+  const { data } = await apiClient.put<{ group_id: number; enabled: boolean }>(
+    `/admin/plugins/${id}/groups/${groupId}`,
+    { enabled }
+  )
+  return data
+}
+
 export async function getConfig(id: number): Promise<Record<string, unknown>> {
   const { data } = await apiClient.get<Record<string, unknown>>(`/admin/plugins/${id}/config`)
   return data
@@ -187,6 +212,8 @@ export default {
   enable,
   disable,
   remove,
+  listGroups,
+  setGroupEnabled,
   getConfig,
   saveConfig,
   test,

@@ -13,7 +13,26 @@ export default {
     disable: '停用',
     test: '测试',
     uninstall: '卸载',
-    rollout: '传输流量比例（内容处理固定为 100%）',
+    rollout: '传输流量比例',
+    contentRollout: '适用请求的内容处理比例',
+    groups: '分组',
+    groupScope: {
+      title: '{name} 分组',
+      description: '插件启用后，所有分组和未分组的 API Key 都默认受到保护。你可以在此关闭指定分组的保护。',
+      masterOff: '插件当前已停用。已保存的分组设置将在插件启用后生效。',
+      search: '按名称、ID 或平台搜索分组',
+      empty: '暂无分组。',
+      noMatches: '没有匹配的分组。',
+      loadFailed: '无法加载分组。',
+      retry: '重试',
+      on: '开启',
+      off: '关闭',
+      inactive: '分组已停用',
+      toggleLabel: '{name} 分组（ID {id}）的内容处理',
+      confirmTitle: '关闭 {name}（#{id}）分组的内容处理？',
+      confirmMessage: '任何可以使用此分组的人都可能将未经遮蔽的内容发送给上游。此分组的新请求将跳过遮蔽、推理、响应还原以及此插件的媒体限制。',
+      confirmOff: '关闭此分组的内容处理'
+    },
     compatibility: '版本兼容性',
     currentVersion: '当前 Sub2API',
     requiredVersion: '要求范围',
@@ -49,7 +68,7 @@ export default {
     previewInvalid: '请输入不超过 16 KiB 的示例文本，并提供不超过 256 KiB 的配置对象。',
     previewFailed: '无法运行内容预览。',
     bridgeRejected: '插件 UI 消息校验失败',
-    onlyOpenAI: '传输作用范围：OpenAI OAuth。内容处理使用独立的网关级能力。',
-    noAccountCoupling: '传输作用域为平台和账号类型；内容处理应用于受支持的网关文本请求，无需逐个账号设置。'
+    onlyOpenAI: '传输作用范围：OpenAI OAuth。',
+    contentScope: '内容处理插件启用后，默认保护受支持的 API Key 请求。管理员可单独关闭指定分组的内容处理。'
   }
 }

@@ -77,21 +77,22 @@ func TestUnsupportedContentBodyRejectsMultipart(t *testing.T) {
 }
 
 type fakeContentProcessor struct {
-	enabledValue bool
-	admitErr     error
-	admitCalls   int
-	session      contentSession
-	masked       []byte
-	startErr     error
-	info         service.ContentRequestInfo
+	enabledValue    bool
+	excludedGroupID int64
+	admitErr        error
+	admitCalls      int
+	session         contentSession
+	masked          []byte
+	startErr        error
+	info            service.ContentRequestInfo
 }
 
-func (p *fakeContentProcessor) admit(context.Context) (contentAdmission, error) {
+func (p *fakeContentProcessor) admit(_ context.Context, identity service.ContentIdentity) (contentAdmission, error) {
 	p.admitCalls++
 	if p.admitErr != nil {
 		return nil, p.admitErr
 	}
-	if !p.enabledValue {
+	if !p.enabledValue || (p.excludedGroupID > 0 && p.excludedGroupID == identity.GroupID) {
 		return nil, nil
 	}
 	return p, nil
@@ -304,6 +305,51 @@ func TestContentAdmissionErrorBlocksSupportedAndUnsupported(t *testing.T) {
 			require.Equal(t, http.StatusServiceUnavailable, response.Code)
 			require.False(t, called)
 			require.Equal(t, 1, processor.admitCalls)
+		})
+	}
+}
+
+func TestContentProcessingGroupScopeBeforeMediaAndStreaming(t *testing.T) {
+	const raw = `{"group_id":13,"input":"original"}`
+	const media = `{"input":[{"type":"input_image","image_url":"https://example.test/pic"}]}`
+	for _, tc := range []struct {
+		name, path, body string
+		group            int64
+		status           int
+		want             string
+	}{
+		{"excluded stream", "/v1/messages", raw, 13, 200, raw},
+		{"other group ignores client hint", "/v1/messages", raw, 14, 200, "maskedflush"},
+		{"ungrouped ignores client hint", "/v1/messages", raw, 0, 200, "maskedflush"},
+		{"excluded attachment", "/v1/messages", media, 13, 200, media},
+		{"protected attachment", "/v1/messages", media, 14, 415, ""},
+		{"excluded non-text route", "/v1/images/generations", raw, 13, 200, raw},
+		{"protected non-text route", "/v1/images/generations", raw, 14, 415, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			key := &service.APIKey{ID: 7, UserID: 11}
+			if tc.group != 0 {
+				key.GroupID = &tc.group
+			}
+			session := &fakeContentSession{}
+			processor := &fakeContentProcessor{enabledValue: true, excludedGroupID: 13, session: session, masked: []byte("masked")}
+			router := gin.New()
+			router.POST(tc.path, func(c *gin.Context) {
+				c.Set(string(ContextKeyAPIKey), key)
+			}, contentProcessingWithProcessor(processor, 1024), func(c *gin.Context) {
+				c.Header("Content-Type", "text/event-stream")
+				_, err := io.Copy(c.Writer, c.Request.Body)
+				require.NoError(t, err)
+				c.Writer.Flush()
+			})
+			request := httptest.NewRequest(http.MethodPost, tc.path, strings.NewReader(tc.body))
+			request.Header.Set("X-Group-ID", "13")
+			response := httptest.NewRecorder()
+			router.ServeHTTP(response, request)
+			require.Equal(t, tc.status, response.Code)
+			if tc.status == http.StatusOK {
+				require.Equal(t, tc.want, response.Body.String())
+			}
 		})
 	}
 }
