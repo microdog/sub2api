@@ -6,6 +6,8 @@ import (
 	"crypto/ed25519"
 	"crypto/sha256"
 	"crypto/x509"
+	"debug/buildinfo"
+	"debug/elf"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -18,8 +20,10 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"runtime/debug"
 	"sort"
 	"strings"
+	"unicode"
 
 	"github.com/Wei-Shaw/sub2api/plugins/privacy-mask/internal/plugin"
 )
@@ -31,6 +35,7 @@ type options struct {
 	keyFile  string
 	keyID    string
 	unsigned bool
+	native   bool
 }
 
 type manifest struct {
@@ -94,6 +99,11 @@ func writePackage(output string, config options) error {
 	if strings.ToLower(filepath.Ext(output)) != ".s2plugin" {
 		return errors.New("output must have the .s2plugin extension")
 	}
+	native, err := inspectBinary(config.binary, config.target)
+	if err != nil {
+		return err
+	}
+	config.native = native
 	if err := os.MkdirAll(filepath.Dir(output), 0o755); err != nil {
 		return err
 	}
@@ -115,6 +125,99 @@ func writePackage(output string, config options) error {
 	return os.Rename(file.Name(), output)
 }
 
+func inspectBinary(path, target string) (bool, error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return false, fmt.Errorf("read plugin binary: %w", err)
+	}
+	if !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > 128<<20 {
+		return false, errors.New("plugin binary must be a bounded regular nonempty file")
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return false, err
+	}
+	defer file.Close()
+	build, err := buildinfo.Read(file)
+	if err != nil {
+		return false, fmt.Errorf("read plugin Go build information: %w", err)
+	}
+	native, err := nativeBuild(build, target)
+	if err != nil {
+		return false, err
+	}
+	executable, err := elf.NewFile(file)
+	if err != nil {
+		return false, fmt.Errorf("plugin binary must be a Linux ELF executable: %w", err)
+	}
+	if executable.Type != elf.ET_EXEC && executable.Type != elf.ET_DYN {
+		return false, errors.New("plugin binary must be a Linux ELF executable")
+	}
+	if err := validateInterpreter(executable, native); err != nil {
+		return false, err
+	}
+	return native, nil
+}
+
+func nativeBuild(info *debug.BuildInfo, target string) (bool, error) {
+	if info.Path != "github.com/Wei-Shaw/sub2api/plugins/privacy-mask/cmd/privacy-mask" {
+		return false, errors.New("binary must be built from the Privacy Mask plugin command")
+	}
+	var goos, goarch, buildMode string
+	portable := false
+	for _, setting := range info.Settings {
+		switch setting.Key {
+		case "-buildmode":
+			buildMode = setting.Value
+		case "GOOS":
+			goos = setting.Value
+		case "GOARCH":
+			goarch = setting.Value
+		case "-tags":
+			for _, tag := range strings.FieldsFunc(setting.Value, func(r rune) bool { return r == ',' || unicode.IsSpace(r) }) {
+				if tag == "privacy_portable" {
+					portable = true
+				}
+			}
+		}
+	}
+	if buildMode != "exe" && buildMode != "pie" {
+		return false, errors.New("plugin binary must use the Go exe or pie build mode")
+	}
+	if goos != "linux" || goarch == "" {
+		return false, errors.New("plugin binary must be built for Linux with recorded GOOS and GOARCH")
+	}
+	if target != goos+"-"+goarch {
+		return false, fmt.Errorf("target %q does not match plugin binary platform %s-%s", target, goos, goarch)
+	}
+	return goarch == "amd64" && !portable, nil
+}
+
+func validateInterpreter(executable *elf.File, native bool) error {
+	const expected = "/lib64/ld-linux-x86-64.so.2\x00"
+	found := false
+	for _, program := range executable.Progs {
+		if program.Type != elf.PT_INTERP {
+			continue
+		}
+		if !native {
+			return errors.New("external plugin binary must be static without an ELF runtime interpreter")
+		}
+		if found || program.Filesz != uint64(len(expected)) {
+			return errors.New("native plugin binary must use /lib64/ld-linux-x86-64.so.2")
+		}
+		var interpreter [len(expected)]byte
+		if _, err := program.ReadAt(interpreter[:], 0); err != nil || string(interpreter[:]) != expected {
+			return errors.New("native plugin binary must use /lib64/ld-linux-x86-64.so.2")
+		}
+		found = true
+	}
+	if native && !found {
+		return errors.New("native plugin binary requires the glibc interpreter /lib64/ld-linux-x86-64.so.2")
+	}
+	return nil
+}
+
 func packageTo(destination io.Writer, config options) error {
 	if config.binary == "" || !regexp.MustCompile(`^[a-z0-9]+-[a-z0-9]+$`).MatchString(config.target) {
 		return errors.New("a binary and a valid target are required")
@@ -133,11 +236,7 @@ func packageTo(destination io.Writer, config options) error {
 			return err
 		}
 	}
-	binaryName := "privacy-mask"
-	if strings.HasPrefix(config.target, "windows-") {
-		binaryName += ".exe"
-	}
-	binaryPath := "runtimes/" + config.target + "/" + binaryName
+	binaryPath := "runtimes/" + config.target + "/privacy-mask"
 	inputs := map[string]string{
 		binaryPath:      config.binary,
 		"ui/index.html": filepath.Join(config.ui, "index.html"),
@@ -146,7 +245,7 @@ func packageTo(destination io.Writer, config options) error {
 	}
 	archive := zip.NewWriter(destination)
 	defer archive.Close()
-	files := make(map[string]string, len(inputs))
+	files := make(map[string]string, len(inputs)+1)
 	names := make([]string, 0, len(inputs))
 	for name := range inputs {
 		names = append(names, name)
@@ -165,9 +264,22 @@ func packageTo(destination io.Writer, config options) error {
 		}
 		files[name] = hash
 	}
+	variant := "External"
+	description := "Reversible text masking with rules, external privacy models, and encrypted scoped mappings. Uses a static Linux runtime"
+	buildScript := []byte("globalThis.privacyMaskNative = false;\n")
+	if config.native {
+		variant = "Native"
+		description = "Reversible text masking with rules, internal CPU and external privacy models, and encrypted scoped mappings. Requires Linux amd64 with system glibc"
+		buildScript = []byte("globalThis.privacyMaskNative = true;\n")
+	}
+	if err := addBytes(archive, "ui/build.js", buildScript); err != nil {
+		return err
+	}
+	digest := sha256.Sum256(buildScript)
+	files["ui/build.js"] = hex.EncodeToString(digest[:])
 	value := manifest{
-		SchemaVersion: 1, ID: plugin.ID, Name: "Privacy Mask", Version: plugin.Version,
-		Description:  "Reversible text masking with rules, optional local or remote privacy models, and encrypted scoped mappings",
+		SchemaVersion: 1, ID: plugin.ID, Name: "Privacy Mask (" + variant + ")", Version: plugin.Version,
+		Description:  description,
 		Author:       "microdog",
 		Requires:     requirements{Sub2API: ">=0.2.32", PluginProtocol: 1, ContentAPI: 1, UIBridge: 1},
 		Capabilities: []packageCapability{{ID: "gateway.content_processor.v1", Platform: "*", AccountType: "*"}},

@@ -10,9 +10,11 @@
   <main>
     <header>
       <h1>Privacy Mask</h1>
+      <p id="build-info" class="help">Identifying package build…</p>
       <p>Protect text with rules and optional privacy models before forwarding it to the model provider.</p>
     </header>
     <aside class="notice"><strong>Coverage:</strong> selected text in supported JSON chat, messages, Responses, Gemini, and text requests. This does not inspect images, audio, files, media, or unsupported operations. Detection is heuristic; it is not a guarantee that every sensitive value is found. “Warn” records counts but does not redact. Sub2API and this plugin are trusted with request content.</aside>
+    <aside id="build-warning" class="notice build-warning" role="alert" hidden><strong>Configuration requires attention.</strong> <span id="build-warning-message"></span></aside>
     <section aria-labelledby="placeholder-title">
       <h2 id="placeholder-title">Placeholder handling</h2>
       <label for="placeholder-tag">Placeholder tag</label>
@@ -30,7 +32,6 @@ A placeholder like __S2API_MASK_ab12cd34…__ (shortened here) stands for a real
       <label for="mode">Where to run the detectors</label>
       <select id="mode">
         <option value="rules">Rules only</option>
-        <option value="internal">Internal · plugin CPU</option>
         <option value="external">External · trusted inference service</option>
       </select>
       <div id="model-options" hidden>
@@ -44,10 +45,10 @@ A placeholder like __S2API_MASK_ab12cd34…__ (shortened here) stands for a real
           <label class="check"><input id="privacy-filter" type="checkbox"> OpenAI Privacy Filter</label>
           <label>Minimum score<input id="filter-score" aria-label="Privacy Filter minimum score" type="number" min="0" max="1" step="any" value="0.5"></label>
         </div>
-        <div id="internal-options">
+        <div id="internal-options" hidden>
           <label for="threads">CPU threads per model (0 = automatic)</label>
           <input id="threads" type="number" min="0" max="256" value="0">
-          <p class="help">Install the selected weights and native libraries on every plugin host. No text is sent to a separate service. If a detector is unavailable, requests are held back.</p>
+          <p class="help">The native build requires Linux amd64 with system glibc. Install the selected weights and native libraries on every plugin host. No text is sent to a separate service. If a detector is unavailable, requests are held back.</p>
         </div>
         <label for="timeout">Inference timeout per request (milliseconds)</label>
         <input id="timeout" type="number" min="100" max="120000" value="30000">
@@ -82,6 +83,7 @@ A placeholder like __S2API_MASK_ab12cd34…__ (shortened here) stands for a real
     </section>
     <footer><span id="message" role="status" aria-live="polite"></span><button id="save" type="button" disabled>Save configuration</button></footer>
   </main>
+  <script src="build.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

@@ -11,6 +11,30 @@ const defaults = {
   policy: { secrets: true, personal: false, words: [], words_any_case: false, rules: [], allow: [], actions: {} },
 }
 const byId = (id) => document.getElementById(id)
+const nativeBuild = globalThis.privacyMaskNative === true
+const knownBuild = typeof globalThis.privacyMaskNative === 'boolean'
+const missingBuildMessage = 'Build information is missing or invalid. Reinstall a complete signed native or external-only package, then reopen this page. Saving is disabled until the package can be identified.'
+let saveBlockedMessage = ''
+byId('build-info').textContent = nativeBuild
+  ? 'Native build · Linux amd64 · System glibc required · Rules, internal CPU, and external inference'
+  : knownBuild
+    ? 'External-only build · Linux including Alpine · Rules and external inference, no glibc required'
+    : 'Package build could not be identified'
+if (nativeBuild) {
+  const internalOption = new Option('Internal · plugin CPU', 'internal')
+  byId('mode').insertBefore(internalOption, byId('mode').lastElementChild)
+}
+updateBuildCompatibility()
+
+function updateBuildCompatibility(options) {
+  saveBlockedMessage = !knownBuild ? missingBuildMessage : !nativeBuild && options?.mode === 'internal'
+    ? 'This package cannot load the saved Internal policy. Reinstall Native on a Linux amd64 gateway with glibc, save External or Rules only, then switch back to this package. Keep the existing mapping key.'
+    : ''
+  byId('build-warning-message').textContent = saveBlockedMessage
+  byId('build-warning').hidden = !saveBlockedMessage
+  byId('mode').disabled = Boolean(saveBlockedMessage)
+}
+
 const tagField = byId('placeholder-tag')
 const noteField = byId('placeholder-note')
 let useDefaultNote = true
@@ -73,13 +97,14 @@ noteField.addEventListener('input', () => { useDefaultNote = noteField.value ===
 
 function updateModelOptions() {
   const mode = byId('mode').value
-  byId('model-options').hidden = mode === 'rules'
-  byId('internal-options').hidden = mode !== 'internal'
+  byId('model-options').hidden = !mode || mode === 'rules'
+  byId('internal-options').hidden = !nativeBuild || mode !== 'internal'
   byId('external-warning').hidden = mode !== 'external'
   for (const { name, field } of detectors) byId(field).disabled = !byId(name).checked
 }
 
 function displayModels(options) {
+  updateBuildCompatibility(options)
   byId('mode').value = options?.mode ?? 'rules'
   byId('timeout').value = String(options?.timeout_ms ?? 30000)
   byId('threads').value = String(options?.cpu_threads ?? 0)
@@ -93,6 +118,7 @@ function displayModels(options) {
 function modelOptions() {
   const mode = byId('mode').value
   if (mode === 'rules') return undefined
+  if (mode !== 'external' && !(nativeBuild && mode === 'internal')) throw new Error('Select an available inference mode.')
   if (!byId('secrets').checked && !byId('personal').checked) throw new Error('Enable secret or personal data detection to use a model.')
   const models = {}
   for (const { name, field } of detectors) {
@@ -136,6 +162,7 @@ function display(value) {
 }
 
 function currentConfig() {
+  if (saveBlockedMessage) throw new Error(saveBlockedMessage)
   let rules
   try { rules = JSON.parse(byId('rules').value || '[]') } catch { throw new Error('Custom rules must be valid JSON.') }
   if (!Array.isArray(rules)) throw new Error('Custom rules must be a JSON array.')
@@ -200,7 +227,7 @@ async function load() {
     const response = await request('config.load')
     if (!response.ok) throw new Error(response.error || 'Unable to load configuration.')
     display(response.config)
-    byId('save').disabled = false
+    byId('save').disabled = Boolean(saveBlockedMessage)
   } catch (error) {
     byId('message').textContent = error.message
   }
@@ -224,7 +251,7 @@ byId('save').addEventListener('click', async () => {
     showStatus({ healthy: true, message: 'Configuration saved and tested.', status_json: test.result.status_json })
   } catch (error) {
     byId('message').textContent = saved ? `Saved, but the test failed: ${error.message}` : error.message
-  } finally { button.disabled = false }
+  } finally { button.disabled = Boolean(saveBlockedMessage) }
 })
 
 window.addEventListener('beforeunload', () => {

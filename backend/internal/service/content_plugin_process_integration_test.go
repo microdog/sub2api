@@ -3,15 +3,11 @@ package service
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"os"
-	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -79,44 +75,23 @@ func (s *contentProcessTestKV) List(_ context.Context, plugin, namespace, prefix
 }
 
 func TestContentPluginRealProcessIntegration(t *testing.T) {
-	binary := os.Getenv("SUB2API_TEST_MASK_PLUGIN_BINARY")
-	if binary == "" {
-		t.Skip("SUB2API_TEST_MASK_PLUGIN_BINARY is unset")
+	archive := os.Getenv("SUB2API_TEST_MASK_PLUGIN_PACKAGE")
+	if archive == "" {
+		t.Skip("SUB2API_TEST_MASK_PLUGIN_PACKAGE is unset")
 	}
-	binary, err := filepath.Abs(binary)
+	file, err := os.Open(archive)
 	require.NoError(t, err)
-	file, err := os.Open(binary)
-	require.NoError(t, err)
-	digest := sha256.New()
-	_, err = io.Copy(digest, file)
-	require.NoError(t, err)
+	cfg := testPluginConfig(t.TempDir(), true)
+	hostInfo := PluginHostInfo{Version: "v0.2.32", BuildType: "release"}
+	installation, err := NewPluginPackageInstaller(cfg, hostInfo).Install(t.Context(), file, nil)
 	require.NoError(t, file.Close())
-	installation := contentTestInstallation(71)
-	installation.PluginKey = "microdog.privacy-mask"
-	installation.Version = "0.2.0"
-	installation.Manifest.ID = installation.PluginKey
-	installation.Manifest.Version = installation.Version
-	installation.BinaryPath = binary
-	installation.BinarySHA256 = hex.EncodeToString(digest.Sum(nil))
-	installation.Manifest.Files["bin/plugin"] = installation.BinarySHA256
-	managedRoot, err := os.MkdirTemp("", "mask-host-")
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = os.RemoveAll(managedRoot) })
-	installation.InstallPath = filepath.Join(managedRoot, "installed", "fixture")
-	managedBinary := filepath.Join(installation.InstallPath, "bin", "plugin")
-	require.NoError(t, os.MkdirAll(filepath.Dir(managedBinary), 0o700))
-	if err := os.Link(binary, managedBinary); err != nil {
-		source, openErr := os.Open(binary)
-		require.NoError(t, openErr)
-		defer source.Close()
-		target, createErr := os.OpenFile(managedBinary, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o700)
-		require.NoError(t, createErr)
-		_, copyErr := io.Copy(target, source)
-		require.NoError(t, target.Close())
-		require.NoError(t, copyErr)
-	}
-	installation.BinaryPath = managedBinary
+	require.Equal(t, "microdog.privacy-mask", installation.PluginKey)
+	require.True(t, installation.Compatibility.Compatible)
+	require.Equal(t, PluginCapabilityContentProcessor, installation.Manifest.capabilityID())
+	installation.ID = 71
 	installation.State = PluginStateEnabled
+	installation.Bindings = contentTestInstallation(installation.ID).Bindings
 	installation.Bindings[0].Enabled = true
 	store := &contentProcessTestKV{values: make(map[string][]byte)}
 	// Keep Unix socket paths short even when the test's generated name is long.
@@ -156,7 +131,7 @@ func TestContentPluginRealProcessIntegration(t *testing.T) {
 		installation.ConfigEncrypted = string(persisted)
 		runtime.installation.ConfigEncrypted = string(persisted)
 		repo := &contentManagerTestRepo{installations: []*PluginInstallation{installation}}
-		manager := NewPluginManager(repo, contentTestEncryptor{}, testPluginConfig(managedRoot, true), PluginHostInfo{Version: "0.1.179"}, store)
+		manager := NewPluginManager(repo, contentTestEncryptor{}, cfg, hostInfo, store)
 		manager.runtimes[installation.ID] = runtime
 		manager.localInstallations[installation.ID] = installation
 		manager.contentRoute.Store(&pluginRoute{pluginID: installation.ID, runtime: runtime, rolloutPercent: 100, capability: PluginCapabilityContentProcessor})
@@ -187,12 +162,18 @@ func TestContentPluginRealProcessIntegration(t *testing.T) {
 	assert.NotContains(t, string(masked), "integration-secret")
 	var request struct {
 		Messages []struct {
+			Role    string `json:"role"`
 			Content string `json:"content"`
 		} `json:"messages"`
 	}
 	require.NoError(t, json.Unmarshal(masked, &request))
-	require.Len(t, request.Messages, 1)
-	maskedText := request.Messages[0].Content
+	var maskedText string
+	for _, message := range request.Messages {
+		if message.Role == "user" {
+			maskedText = message.Content
+		}
+	}
+	require.NotEmpty(t, maskedText)
 	assert.NotEqual(t, original, maskedText)
 	assert.Greater(t, len(maskedText), len(original))
 	assert.NotContains(t, strings.Fields(maskedText), "x")

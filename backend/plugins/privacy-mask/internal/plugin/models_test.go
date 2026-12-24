@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	pluginv1 "github.com/Wei-Shaw/sub2api/pkg/pluginapi/v1"
+	"github.com/Wei-Shaw/sub2api/plugins/privacy-mask/internal/detectors"
 	"github.com/Wei-Shaw/sub2api/plugins/privacy-mask/internal/inference"
 	"github.com/stretchr/testify/require"
 )
@@ -168,7 +169,11 @@ func TestUnavailableModelHoldsBackRequestAndPolicyCanBeRepaired(t *testing.T) {
 	priorRoot := assetRoot
 	assetRoot = t.TempDir()
 	t.Cleanup(func() { assetRoot = priorRoot })
-	for _, mode := range []string{"external", "internal"} {
+	modes := []string{"external"}
+	if detectors.NativeSupported {
+		modes = append(modes, "internal")
+	}
+	for _, mode := range modes {
 		s := modelServer(t, mode, `{"personal":true,"words":["internal-value"]}`)
 		denied := processText(t, s, "Jane Doe, internal-value")
 		require.EqualValues(t, 503, denied.decision.StatusCode)
@@ -184,6 +189,40 @@ func TestUnavailableModelHoldsBackRequestAndPolicyCanBeRepaired(t *testing.T) {
 		require.True(t, allowed.decision.Allowed)
 		require.NotContains(t, allowed.prepared.String(), "internal-value")
 	}
+}
+
+func TestPortableBuildRejectsInternalConfigWithoutReplacingSavedConfig(t *testing.T) {
+	if detectors.NativeSupported {
+		t.Skip("internal inference is available in this build")
+	}
+
+	server := New()
+	server.host = newMemoryHost()
+	prior := []byte(`{"mapping_key":"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=","mapping_ttl_seconds":86400,"policy":{"personal":true}}`)
+	applied, err := server.ApplyConfig(t.Context(), &pluginv1.ApplyConfigRequest{ConfigJson: prior})
+	require.NoError(t, err)
+	require.True(t, applied.Applied)
+
+	internal := []byte(`{"mapping_key":"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=","mapping_ttl_seconds":86400,"policy":{"personal":true},"inference":{"mode":"internal","models":{"astrlink-guard":0.8}}}`)
+	validated, err := server.ValidateConfig(t.Context(), &pluginv1.ValidateConfigRequest{ConfigJson: internal})
+	require.NoError(t, err)
+	require.False(t, validated.Valid)
+	require.Contains(t, validated.Message, "external-only build")
+
+	applied, err = server.ApplyConfig(t.Context(), &pluginv1.ApplyConfigRequest{ConfigJson: internal})
+	require.NoError(t, err)
+	require.False(t, applied.Applied)
+	require.Contains(t, applied.Message, "external-only build")
+
+	tested, err := server.TestConfig(t.Context(), &pluginv1.TestConfigRequest{ConfigJson: internal})
+	require.NoError(t, err)
+	require.False(t, tested.Success)
+	require.Contains(t, tested.Message, "external-only build")
+
+	// Rejection must leave the previous rules-only policy serving traffic.
+	stream := processText(t, server, "contact user@example.org")
+	require.True(t, stream.decision.Allowed)
+	require.NotContains(t, stream.prepared.String(), "user@example.org")
 }
 
 func TestIncompleteLaterBatchRejectsAllDetections(t *testing.T) {

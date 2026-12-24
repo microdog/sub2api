@@ -14,6 +14,17 @@ The policy is deployment-wide, while reversible mappings are scoped separately t
 
 Save a configuration once before enabling the plugin. The host encrypts its normalized config, including a generated stable 32-byte Base64 mapping key. The UI holds this key in memory only and retains it automatically; policy updates must not rotate it or prior mappings will no longer be restorable. Choose retention from 1 to 90 days. There is no partial rollout for content processing: enable at 100% only.
 
+## Choose a plugin package (Linux)
+
+| Package | Gateway environment | Inference modes |
+| --- | --- | --- |
+| `privacy-mask-native-linux-amd64.s2plugin` | x86-64 Linux with system glibc | Internal CPU or external HTTPS service |
+| `privacy-mask-external-linux-amd64.s2plugin` | Stock Sub2API Alpine image or glibc Linux | External HTTPS service only |
+
+Both packages support rules without inference. The **External** package contains no native model loader, requires no local weights or glibc, and rejects internal-mode configurations. Choose it for Alpine. The external service can run on another machine; the gateway still needs the endpoint and credentials described below. Neither package bundles glibc.
+
+Both variants use the same plugin ID and replace one another. The host preserves the saved configuration and reapplies it before accepting changes. **Before replacing Native with External**, save and test an external or rules-only policy on Native. Disable the plugin, upload the other package, then test and enable it. If an internal policy was left in place, reinstall Native on a glibc gateway to change it first. Do not delete the installation or rotate the mapping key to switch variants.
+
 ## Model detection (Linux)
 
 The plugin defaults to **Rules only**. Saved rule-only policies keep their mapping key, actions and format. Choose **Internal** or **External** in the plugin settings, select AstrLink Guard, OpenAI Privacy Filter, or both, and set a minimum score for each. The initial scores are 0.8 and 0.5 respectively. They are not interchangeable calibrations. Enable **Detect personal data** for names, addresses, dates, email, phones, accounts, payment cards, IPs and URLs. **Detect credentials and secrets** controls model secret detections. Higher thresholds sacrifice recall. Neither model recognizes every category.
@@ -45,7 +56,7 @@ The native build needs Bash, curl, tar, SHA-256 utilities, unzip (Guard on Intel
 
 ### Internal mode
 
-Deploy the CPU runtime tree at `/opt/sub2api/privacy-mask` on **every Sub2API host**. The tree contains `guard/` and/or `filter/`. Build the normal plugin package below. Internal inference runs in the plugin itself, not in the gateway binary and not through a helper executable. Each gateway replica loads its own selected models on first use. Budget for two process generations during configuration updates. The stock Alpine container uses musl; run the native plugin on a glibc host, or use the portable client and external inference instead.
+Deploy the CPU runtime tree at `/opt/sub2api/privacy-mask` on **every Sub2API host**. The tree contains `guard/` and/or `filter/`. Install the **Native** plugin on a gateway with glibc and the matching C++ runtime inside its execution environment. A glibc Docker host does not supply those libraries to an Alpine container. Internal inference runs in the plugin itself, not in the gateway binary or a helper executable. Each gateway replica loads its selected models on first use. Budget for two process generations during configuration updates.
 
 ### External mode
 
@@ -71,7 +82,7 @@ On **each gateway**, provision `/etc/sub2api/privacy-mask/` with files readable 
 | `token` | The same randomly generated 32–4096 visible ASCII character token as the worker's `-token-file`, with no `Bearer ` prefix. Restrict permissions. |
 | `ca.pem` | Optional private CA certificate bundle. When present it replaces system roots for this endpoint. Hostname and certificate verification are always required. |
 
-No network proxy environment, redirect, or browser-supplied endpoint is used. Restart the plugin generation after changing operator files. For Alpine, add `PLUGIN_TAGS=privacy_portable` to the package build: this omits native loading and supports rules and external inference. The portable plugin needs no model files or GPU access. Pass `MODEL_ROOT` or `REMOTE_ROOT` when building the plugin to pin other absolute runtime paths; the host clears the plugin environment.
+No network proxy environment, redirect, or browser-supplied endpoint is used. Restart the plugin generation after changing operator files. Both variants can call the same inference service without model files or GPU access on the gateway. Pass `REMOTE_ROOT` (either variant) or `MODEL_ROOT` (Native only) when building the plugin to pin other absolute runtime paths; the host clears the plugin environment.
 
 `POST /v1/detect` uses `Authorization: Bearer …` and `Content-Type: application/json`. For example, request `{"models":["astrlink-guard"],"texts":["Jane Doe"]}`. A possible response is `{"results":[{"model":"astrlink-guard","spans":[[{"start":0,"end":8,"label":"private_person","score":0.98}]]}]}`. Each requested model must return one ordered span list per text, including an empty list for no match. Offsets are half-open UTF-8 bytes into that text. The client rejects malformed, incomplete, out-of-order or unknown results and never treats an error as a clean scan.
 
@@ -79,37 +90,28 @@ No network proxy environment, redirect, or browser-supplied endpoint is used. Re
 
 Save and test on a disabled installation first. Saving writes the policy **before** the active test, which performs synthetic inference and an encrypted storage round trip. The host limits a configuration test to 30 seconds, including cold start. Passive status does not send text or start inference. On activation, the first real request may wait for warm-up. If a test fails, fix provisioning and retest, or explicitly save the previous working policy. A failed test does not roll back the save. Keep the original mapping key across upgrades and mode switches.
 
-## Build an executable
+## Build the packages
 
-Run commands from `backend/`:
-
-```sh
-go build -o build/privacy-mask ./plugins/privacy-mask/cmd/privacy-mask
-```
-
-Build a package for the current runtime, with a configured trusted publisher key:
+From `backend/`, build both signed Linux x86-64 packages into `build/`:
 
 ```sh
-go run ./plugins/privacy-mask/cmd/packager \
-  -binary build/privacy-mask \
-  -target linux-amd64 \
-  -signing-key /secure/path/publisher-ed25519.key \
-  -key-id my-publisher \
-  -output build/privacy-mask-linux-amd64.s2plugin
-```
-
-The signer reads an Ed25519 PKCS#8 PEM or standard Base64 seed/private key. Configure the corresponding Base64 public key under the same publisher ID in Sub2API `trusted_publishers`. Never put signing private material in source control, a runtime plugin, or an archive. For local development only, explicitly use `-unsigned-dev`; such packages require host `allow_unsigned` and must not be used as production releases. The packager hashes every binary/UI asset, signs the exact manifest bytes, and writes a ZIP package.
-
-A reproducible Makefile flow is available from `backend/`:
-
-```sh
-make -f plugins/privacy-mask/Makefile privacy-mask
-make -f plugins/privacy-mask/Makefile privacy-mask-package \
-  PLUGIN_TARGET=linux-amd64 \
+make -f plugins/privacy-mask/Makefile privacy-mask-packages \
   PLUGIN_SIGNING_KEY=/secure/path/publisher-ed25519.key \
   PLUGIN_KEY_ID=my-publisher
 ```
 
-`privacy-mask-package-dev` is the unsigned local-development equivalent and is only accepted by hosts configured to allow unsigned packages.
+For one package use `privacy-mask-package PLUGIN_VARIANT=external` or `privacy-mask-package PLUGIN_VARIANT=native` with the same signing options. The single-package default is Native. Use `privacy-mask` instead to build just the executable. External also supports `PLUGIN_TARGET=linux-arm64`. The packager checks the executable's target and loader requirements, hashes every runtime and UI asset, and signs the exact manifest bytes. Install only the package matching the gateway architecture.
+
+The signer reads an Ed25519 PKCS#8 PEM or standard Base64 seed/private key. Configure the corresponding Base64 public key under the same publisher ID in Sub2API `trusted_publishers`. Never put signing private material in source control, a runtime plugin, or an archive.
+
+For local development only, `privacy-mask-packages-dev` builds both unsigned `-dev.s2plugin` archives without signing options. `privacy-mask-package-dev` builds one. These require `allow_unsigned` and must not be used in production. To exercise installation and the real plugin process on a compatible host:
+
+```sh
+make -f plugins/privacy-mask/Makefile privacy-mask-packages-dev
+SUB2API_TEST_MASK_PLUGIN_PACKAGE="$PWD/build/privacy-mask-external-linux-amd64-dev.s2plugin" \
+  go test -count=1 -run '^TestContentPluginRealProcessIntegration$' ./internal/service
+```
+
+The test uses rules by default. Set `SUB2API_TEST_MASK_INFERENCE=external` with a provisioned service or `SUB2API_TEST_MASK_INFERENCE=internal` with the Native package and both CPU models to exercise inference.
 
 A suitable private/public key pair can be created offline with a secure Ed25519-capable key-management tool. Manage and back up signing keys outside the repository; this package contains no key material.

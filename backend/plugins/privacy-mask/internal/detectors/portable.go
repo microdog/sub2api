@@ -10,6 +10,8 @@ import (
 
 // The portable plugin does not link a glibc loader. External inference uses
 // the same policy engine and HTTPS transport as the native build.
+const NativeSupported = false
+
 func openNative(_, _, _ string, _ int) (inference.Model, error) {
 	return nil, errors.New("internal inference requires a native Linux amd64 build")
 }

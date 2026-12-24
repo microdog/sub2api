@@ -8,6 +8,8 @@ import (
 	"github.com/Wei-Shaw/sub2api/plugins/privacy-mask/internal/inference"
 )
 
+const NativeSupported = true
+
 func openNative(name, root, device string, threads int) (inference.Model, error) {
 	if name == inference.Guard {
 		return guard.Open(root, device, threads)

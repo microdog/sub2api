@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/pkg/masking"
+	"github.com/Wei-Shaw/sub2api/plugins/privacy-mask/internal/detectors"
 	"github.com/Wei-Shaw/sub2api/plugins/privacy-mask/internal/inference"
 )
 
@@ -26,6 +27,9 @@ func (m *modelConfig) normalize(policy masking.Policy) error {
 	}
 	if m.Mode != "internal" && m.Mode != "external" {
 		return errors.New("Choose internal or external inference")
+	}
+	if m.Mode == "internal" && !detectors.NativeSupported {
+		return errors.New("Internal inference is unavailable in this external-only build")
 	}
 	if !policy.Secrets && !policy.Personal {
 		return errors.New("Enable secrets or personal data detection when using a model")
