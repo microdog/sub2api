@@ -1,0 +1,194 @@
+name: Fork release
+run-name: ${{ github.event_name == 'workflow_dispatch' && format('Dry run r{0}', inputs.revision) || github.ref_name }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      revision:
+        description: 'Dry-run revision number for the current upstream VERSION (no r prefix)'
+        type: string
+        required: true
+        default: '1'
+  push:
+    tags: ['fork/v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fork-release
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    if: github.repository == 'microdog/sub2api' && !github.event.deleted
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      base: ${{ steps.plan.outputs.base }}
+      version: ${{ steps.plan.outputs.version }}
+      revision: ${{ steps.plan.outputs.revision }}
+      run_id: ${{ steps.plan.outputs.run_id }}
+      sha: ${{ steps.plan.outputs.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REVISION: ${{ inputs.revision }}
+        run: bash .github/release-tools/fork-plan.sh
+
+  check:
+    needs: plan
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+      - name: Verify both plugin variants through the host
+        working-directory: backend
+        env:
+          CGO_ENABLED: '0'
+        run: |
+          go test ./pkg/masking ./plugins/privacy-mask/...
+          go test -tags privacy_portable ./plugins/privacy-mask/internal/plugin
+          go test -tags unit ./internal/service ./internal/handler/admin -run '^(TestUpdateService|TestSystemHandler)ExternallyManaged'
+          make -f plugins/privacy-mask/Makefile privacy-mask-packages-dev
+          go test -c -o "$RUNNER_TEMP/host.test" ./internal/service
+          for variant in native external; do
+            SUB2API_TEST_MASK_PLUGIN_PACKAGE="$PWD/build/privacy-mask-$variant-linux-amd64-dev.s2plugin" \
+              "$RUNNER_TEMP/host.test" -test.run '^TestContentPluginRealProcessIntegration$' -test.v
+          done
+      - name: Exercise signing with a disposable key
+        run: |
+          umask 077
+          key="$RUNNER_TEMP/dry-run.pem"
+          trap 'rm -f "$key"' EXIT
+          openssl genpkey -algorithm ED25519 -out "$key"
+          openssl pkey -in "$key" -pubout -outform DER | tail -c 32 | openssl base64 > "$key.pub"
+          PLUGIN_SIGNING_KEY="$key" PLUGIN_PUBLIC_KEY="$key.pub" PLUGIN_KEY_ID=microdog-privacy-mask \
+            bash .github/release-tools/fork-plugins.sh "$RUNNER_TEMP/packages"
+          cd "$RUNNER_TEMP/packages"
+          sha256sum ./*.s2plugin >> "$GITHUB_STEP_SUMMARY"
+
+  # The dry run has no registry writer or signing key. Its OCI images are
+  # promoted byte-for-byte on a matching tag rather than rebuilt from network inputs.
+  build:
+    needs: plan
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix: &images
+        image: [sub2api, sub2api-privacy-inference, sub2api-privacy-inference-nvidia, sub2api-privacy-inference-intel]
+    env:
+      IMAGE: ${{ matrix.image }}
+      BASE: ${{ needs.plan.outputs.base }}
+      VERSION: ${{ needs.plan.outputs.version }}
+      RELEASE_SHA: ${{ needs.plan.outputs.sha }}
+      REVISION: ${{ needs.plan.outputs.revision }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        if: matrix.image == 'sub2api'
+        with:
+          platforms: arm64
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build and verify OCI platforms and labels
+        run: bash .github/release-tools/fork-image.sh build
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: oci-${{ matrix.image }}
+          path: ${{ runner.temp }}/oci/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 2
+
+  images:
+    needs: plan
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+      packages: write
+    strategy:
+      matrix: *images
+    env:
+      IMAGE: ${{ matrix.image }}
+      VERSION: ${{ needs.plan.outputs.version }}
+      RELEASE_SHA: ${{ needs.plan.outputs.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: oci-${{ matrix.image }}
+          path: ${{ runner.temp }}/oci/
+          run-id: ${{ needs.plan.outputs.run_id }}
+          github-token: ${{ github.token }}
+      - name: Publish verified version to GHCR
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/release-tools/fork-image.sh publish
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: digest-${{ matrix.image }}
+          path: ${{ runner.temp }}/${{ matrix.image }}.digest
+          if-no-files-found: error
+          retention-days: 2
+
+  release:
+    needs: [plan, images]
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    environment: fork-release
+    permissions:
+      contents: write
+      packages: write
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      RELEASE_SHA: ${{ needs.plan.outputs.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: backend/go.mod
+          cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: digest-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/digests/
+      - name: Sign and verify release packages
+        env:
+          SIGNER_PEM: ${{ secrets.PLUGIN_SIGNING_KEY }}
+          PLUGIN_PUBLIC_KEY: ${{ github.workspace }}/deploy/privacy-mask-publisher.pub
+          PLUGIN_KEY_ID: microdog-privacy-mask
+        run: |
+          umask 077
+          export PLUGIN_SIGNING_KEY="$RUNNER_TEMP/publisher.pem"
+          trap 'rm -f "$PLUGIN_SIGNING_KEY"' EXIT
+          printf '%s\n' "$SIGNER_PEM" > "$PLUGIN_SIGNING_KEY"
+          unset SIGNER_PEM
+          bash .github/release-tools/fork-plugins.sh "$RUNNER_TEMP/release"
+      - name: Publish release assets and move latest by digest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/release-tools/fork-publish.sh

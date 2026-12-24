@@ -55,6 +55,7 @@ FROM --platform=${BUILDPLATFORM} ${GOLANG_IMAGE} AS backend-builder
 # Build arguments for version info (set by CI)
 ARG VERSION=
 ARG COMMIT=docker
+ARG BUILD_TYPE=release
 ARG DATE
 ARG GOPROXY
 ARG GOSUMDB
@@ -83,7 +84,7 @@ COPY backend/ ./
 # Copy frontend dist from previous stage (must be after backend copy to avoid being overwritten)
 COPY --from=frontend-builder /app/backend/internal/web/dist ./internal/web/dist
 
-# Build the binary (BuildType=release for CI builds, embed frontend)
+# Embed the frontend. Fork releases use BUILD_TYPE=microdog-rN and a numeric VERSION.
 # Version precedence: build arg VERSION > exact git tag > cmd/server/VERSION
 RUN --mount=type=cache,id=sub2api-gomod,target=/go/pkg/mod \
     --mount=type=cache,id=sub2api-gobuild,target=/root/.cache/go-build \
@@ -92,7 +93,7 @@ RUN --mount=type=cache,id=sub2api-gomod,target=/go/pkg/mod \
     DATE_VALUE="${DATE:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}" && \
     CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build \
     -tags embed \
-    -ldflags="-s -w -X main.Version=${VERSION_VALUE} -X main.Commit=${COMMIT} -X main.Date=${DATE_VALUE} -X main.BuildType=release" \
+    -ldflags="-s -w -X main.Version=${VERSION_VALUE} -X main.Commit=${COMMIT} -X main.Date=${DATE_VALUE} -X main.BuildType=${BUILD_TYPE}" \
     -trimpath \
     -o /app/sub2api \
     ./cmd/server
@@ -141,6 +142,12 @@ WORKDIR /app
 # Copy binary/resources with ownership to avoid extra full-layer chown copy
 COPY --from=backend-builder --chown=sub2api:sub2api /app/sub2api /app/sub2api
 COPY --from=backend-builder --chown=sub2api:sub2api /app/backend/resources /app/resources
+COPY LICENSE COPYING backend/pkg/masking/LICENSE.magpie /usr/share/licenses/sub2api/
+
+ARG VERSION
+ARG BUILD_TYPE
+RUN case "$BUILD_TYPE" in microdog-*) \
+    /app/sub2api -version 2>&1 | grep -F "Sub2API ${VERSION} · microdog ${BUILD_TYPE#microdog-} (commit:" ;; esac
 
 # Create data directory
 RUN mkdir -p /app/data && chown sub2api:sub2api /app/data

@@ -18,6 +18,8 @@ English | [中文](README_CN.md) | [日本語](README_JA.md)
 
 </div>
 
+> **microdog fork:** Use the [fork deployment and release guide](docs/FORK.md) for GHCR images, signed [Privacy Mask](backend/plugins/privacy-mask/README.md) packages and upgrades. The original installation instructions below target upstream builds.
+
 ## ⚠️ Important Notice
 
 Please read the following carefully before using this project:
