@@ -522,6 +522,7 @@ function display(value) {
   setList('allow', policy.allow)
   byId('allow-any-case').checked = policy.allow_any_case === true
   byId('keep-key-form').checked = policy.keep_key_form === true
+  byId('reject-attachments').checked = policy.attachments === 'reject'
   displayEntries('rules', policy.rules)
   displayEntries('exceptions', policy.exceptions)
   replaceRecord(actions, normalizeActions(policy.actions))
@@ -584,6 +585,7 @@ function currentConfig() {
       allow_any_case: byId('allow-any-case').checked,
       exceptions: readEntries('exceptions'),
       keep_key_form: byId('keep-key-form').checked,
+      attachments: byId('reject-attachments').checked ? 'reject' : undefined,
       actions: { ...actions },
     },
   }

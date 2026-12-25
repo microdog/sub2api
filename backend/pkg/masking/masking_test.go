@@ -197,8 +197,11 @@ func TestProtocolStructureAndReplay(t *testing.T) {
 func TestToolResultMediaAndStructuredOutputDescriptions(t *testing.T) {
 	e := engineFor(t, 1, nil)
 	media := `{"messages":[{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"AA=="}}]}]}]}`
-	if _, err := e.MaskJSON([]byte(media), "anthropic", Policy{}); !errors.Is(err, errUnsupportedInput) {
-		t.Fatalf("tool-result media did not fail closed: %v", err)
+	if prepared, err := e.MaskJSON([]byte(media), "anthropic", Policy{}); err != nil || !bytes.Equal(prepared.Body, []byte(media)) {
+		t.Fatalf("tool-result media did not pass unchanged: %v", err)
+	}
+	if _, err := e.MaskJSON([]byte(media), "anthropic", Policy{Attachments: "reject"}); !errors.Is(err, errUnsupportedInput) {
+		t.Fatalf("tool-result media was not rejected by policy: %v", err)
 	}
 	tool := `{"messages":[{"role":"assistant","content":[{"type":"tool_use","id":"toolu_1","name":"render","input":{"type":"image","source":"personal@example.org"}}]}]}`
 	prepared, err := e.MaskJSON([]byte(tool), "anthropic", Policy{Personal: true})
@@ -213,6 +216,41 @@ func TestToolResultMediaAndStructuredOutputDescriptions(t *testing.T) {
 	blocked, err := e.MaskJSON([]byte(format), "chat", Policy{Personal: true, Actions: map[string]string{"email": "block"}})
 	if err != nil || !blocked.Blocked || blocked.Body != nil {
 		t.Fatalf("response_format description bypassed policy: %v", err)
+	}
+}
+
+func TestAttachmentPolicyPassesBlocksByDefaultAndRejectsOnRequest(t *testing.T) {
+	e := engineFor(t, 1, nil)
+	secret := "sk-proj-abcdefghijklmnopqrstuvwxyz"
+	cases := []struct {
+		protocol string
+		body     string
+		keep     string
+	}{
+		{"anthropic", `{"messages":[{"role":"user","content":[{"type":"text","text":"key ` + secret + `"},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"AA=="}}]}]}`, `"data":"AA=="`},
+		{"responses", `{"input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"key ` + secret + `"},{"type":"input_image","image_url":"data:image/png;base64,AA=="}]}]}`, `"image_url":"data:image/png;base64,AA=="`},
+		{"chat", `{"messages":[{"role":"user","content":[{"type":"text","text":"key ` + secret + `"},{"type":"image_url","image_url":{"url":"https://example.test/a.png"}}]}]}`, `"url":"https://example.test/a.png"`},
+		{"gemini", `{"contents":[{"parts":[{"text":"key ` + secret + `"},{"inline_data":{"mime_type":"image/png","data":"AA=="}}]}]}`, `"data":"AA=="`},
+		{"responses", `{"input":[{"type":"function_call_output","call_id":"c1","output":[{"type":"input_text","text":"key ` + secret + `"},{"type":"input_image","image_url":"data:image/png;base64,AA=="}]}]}`, `"image_url":"data:image/png;base64,AA=="`},
+		{"anthropic", `{"messages":[{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":[{"type":"text","text":"key ` + secret + `"},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"AA=="}}]}]}]}`, `"data":"AA=="`},
+	}
+	for _, tc := range cases {
+		prepared, err := e.MaskJSON([]byte(tc.body), tc.protocol, Policy{Secrets: true})
+		if err != nil {
+			t.Fatalf("%s: attachment request failed with the default policy: %v", tc.protocol, err)
+		}
+		if bytes.Contains(prepared.Body, []byte(secret)) || !bytes.Contains(prepared.Body, []byte(marker)) {
+			t.Fatalf("%s: text was not masked: %s", tc.protocol, prepared.Body)
+		}
+		if !bytes.Contains(prepared.Body, []byte(tc.keep)) {
+			t.Fatalf("%s: attachment block changed: %s", tc.protocol, prepared.Body)
+		}
+		if _, err := e.MaskJSON([]byte(tc.body), tc.protocol, Policy{Secrets: true, Attachments: "reject"}); !errors.Is(err, errUnsupportedInput) {
+			t.Fatalf("%s: reject policy accepted an attachment: %v", tc.protocol, err)
+		}
+	}
+	if _, err := e.MaskJSON([]byte(`{"messages":[]}`), "chat", Policy{Attachments: "drop"}); !errors.Is(err, errPolicy) {
+		t.Fatalf("invalid attachment policy accepted: %v", err)
 	}
 }
 
@@ -676,7 +714,7 @@ func (s failingSink) Write([]byte) (int, error) { return 0, s.err }
 
 func TestInputLimitsAndWriterErrors(t *testing.T) {
 	e := engineFor(t, 1, nil)
-	for _, body := range []string{`null`, `{"input":"x"} null`, `{"input":"hidden","input":"visible"}`, `{"content":[{"type":"input_image","image_url":"x"}]}`, `{"background":true}`, `{"input":{`, strings.Repeat(" ", maxRequestBytes+1)} {
+	for _, body := range []string{`null`, `{"input":"x"} null`, `{"input":"hidden","input":"visible"}`, `{"background":true}`, `{"input":{`, strings.Repeat(" ", maxRequestBytes+1)} {
 		if _, err := e.MaskJSON([]byte(body), "responses", Policy{}); err == nil {
 			t.Fatalf("accepted invalid request (%d bytes)", len(body))
 		}

@@ -3,7 +3,6 @@ package middleware
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -135,8 +134,8 @@ func contentProcessingWithProcessor(processor contentProcessor, bodyLimits ...in
 			AbortWithRequestBodyReadFailure(c, "middleware.content_processing", err)
 			return
 		}
-		if isUnsupportedContentBody(c, body) {
-			writeContentError(c, http.StatusUnsupportedMediaType, "Content masking supports text JSON only; image, file, audio, video, and remote attachments are not supported")
+		if isUnsupportedContentBody(c) {
+			writeContentError(c, http.StatusUnsupportedMediaType, "Content masking supports JSON requests only; multipart and form-encoded bodies are not supported")
 			c.Abort()
 			return
 		}
@@ -259,107 +258,11 @@ func requestPath(c *gin.Context) string {
 	return c.Request.URL.Path
 }
 
-func isUnsupportedContentBody(c *gin.Context, body []byte) bool {
+// isUnsupportedContentBody reports a body encoding the content plugin cannot
+// parse. Attachments inside JSON bodies are decided by the plugin policy.
+func isUnsupportedContentBody(c *gin.Context) bool {
 	contentType := strings.ToLower(c.GetHeader("Content-Type"))
-	if strings.HasPrefix(contentType, "multipart/") || strings.HasPrefix(contentType, "application/x-www-form-urlencoded") {
-		return true
-	}
-	if len(bytes.TrimSpace(body)) == 0 {
-		return false
-	}
-	var value any
-	if err := json.Unmarshal(body, &value); err != nil {
-		return false // The plugin owns protocol JSON validation and safe errors.
-	}
-	return containsUnsupportedAttachment(value, "")
-}
-
-func containsUnsupportedAttachment(value any, key string) bool {
-	key = strings.ToLower(strings.ReplaceAll(strings.ReplaceAll(key, "_", ""), "-", ""))
-	if explicitAttachmentField(key) {
-		return true
-	}
-	switch v := value.(type) {
-	case map[string]any:
-		if typ, ok := v["type"].(string); ok && attachmentBlockType(typ) {
-			return true
-		}
-		for k, child := range v {
-			normalized := strings.ToLower(strings.ReplaceAll(strings.ReplaceAll(k, "_", ""), "-", ""))
-			if normalized == "mediatype" || normalized == "mimetype" {
-				if media, ok := child.(string); ok {
-					media = strings.ToLower(media)
-					if strings.HasPrefix(media, "image/") || strings.HasPrefix(media, "audio/") || strings.HasPrefix(media, "video/") {
-						return true
-					}
-				}
-			}
-			// Tool declarations commonly contain arbitrary words such as
-			// image_count or file_path. They are schemas, not user content.
-			if normalized == "tools" || normalized == "tool" || normalized == "toolchoice" {
-				if containsAttachmentTypeOnly(child) {
-					return true
-				}
-				continue
-			}
-			if containsUnsupportedAttachment(child, k) {
-				return true
-			}
-		}
-	case []any:
-		for _, child := range v {
-			if containsUnsupportedAttachment(child, key) {
-				return true
-			}
-		}
-	case string:
-		lower := strings.ToLower(v)
-		if (explicitAttachmentField(key) || key == "inline_data" || key == "inlinedata") &&
-			(strings.HasPrefix(lower, "data:") || strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://")) {
-			return true
-		}
-	}
-	return false
-}
-
-func containsAttachmentTypeOnly(value any) bool {
-	switch v := value.(type) {
-	case map[string]any:
-		if typ, ok := v["type"].(string); ok && attachmentBlockType(typ) {
-			return true
-		}
-		for _, child := range v {
-			if containsAttachmentTypeOnly(child) {
-				return true
-			}
-		}
-	case []any:
-		for _, child := range v {
-			if containsAttachmentTypeOnly(child) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-func explicitAttachmentField(key string) bool {
-	switch key {
-	case "imageurl", "inputimage", "imagedata", "filedata", "inputfile", "audiodata", "inputaudio", "videodata", "inputvideo", "inlinedata", "inline_data":
-		return true
-	default:
-		return false
-	}
-}
-
-func attachmentBlockType(typ string) bool {
-	typ = strings.ToLower(strings.ReplaceAll(strings.ReplaceAll(strings.TrimSpace(typ), "_", ""), "-", ""))
-	switch typ {
-	case "image", "imageurl", "inputimage", "inputfile", "file", "filedata", "inlinedata", "inputaudio", "audio", "inputvideo", "video":
-		return true
-	default:
-		return false
-	}
+	return strings.HasPrefix(contentType, "multipart/") || strings.HasPrefix(contentType, "application/x-www-form-urlencoded")
 }
 
 func writeContentProcessingError(c *gin.Context, err error) {

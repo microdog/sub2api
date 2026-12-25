@@ -47,33 +47,34 @@ func TestClassifyContentRouteSupportedAliases(t *testing.T) {
 	}
 }
 
-func TestUnsupportedContentBodyRejectsAttachments(t *testing.T) {
-	cases := []string{
+func TestUnsupportedContentBodyLeavesJSONAttachmentsToPolicy(t *testing.T) {
+	bodies := []string{
 		`{"model":"x","messages":[{"content":[{"type":"input_text","text":"ok"}]}]}`,
 		`{"model":"x","messages":[{"content":[{"type":"image_url","image_url":{"url":"https://example.test/a.png"}}]}]}`,
 		`{"model":"x","input":[{"type":"input_file","file_id":"file_123"}]}`,
 		`{"model":"x","input":[{"type":"input_image","image_url":"data:image/png;base64,abc"}]}`,
-		`{"model":"x","tools":[{"type":"function","function":{"name":"image_count","parameters":{"properties":{"file_path":{"type":"string"}}}}}]}`,
 	}
-	for i, body := range cases {
-		t.Run(strings.TrimSpace(string(rune('a'+i))), func(t *testing.T) {
+	for _, body := range bodies {
+		t.Run(strings.TrimSpace(body[:24]), func(t *testing.T) {
 			c, _ := gin.CreateTestContext(httptest.NewRecorder())
 			c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(body))
 			c.Request.Header.Set("Content-Type", "application/json")
-			got, err := io.ReadAll(c.Request.Body)
-			require.NoError(t, err)
-			require.Equal(t, i >= 1 && i <= 3, isUnsupportedContentBody(c, got))
+			require.False(t, isUnsupportedContentBody(c))
 		})
 	}
 }
 
 func TestUnsupportedContentBodyRejectsMultipart(t *testing.T) {
+	for _, contentType := range []string{"multipart/form-data; boundary=boundary", "application/x-www-form-urlencoded"} {
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader("--boundary"))
+		c.Request.Header.Set("Content-Type", contentType)
+		require.True(t, isUnsupportedContentBody(c))
+	}
 	c, _ := gin.CreateTestContext(httptest.NewRecorder())
-	c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader("--boundary"))
-	c.Request.Header.Set("Content-Type", "multipart/form-data; boundary=boundary")
-	body, err := io.ReadAll(c.Request.Body)
-	require.NoError(t, err)
-	require.True(t, isUnsupportedContentBody(c, body))
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader("{}"))
+	c.Request.Header.Set("Content-Type", "application/json")
+	require.False(t, isUnsupportedContentBody(c))
 }
 
 type fakeContentProcessor struct {
@@ -322,7 +323,7 @@ func TestContentProcessingGroupScopeBeforeMediaAndStreaming(t *testing.T) {
 		{"other group ignores client hint", "/v1/messages", raw, 14, 200, "maskedflush"},
 		{"ungrouped ignores client hint", "/v1/messages", raw, 0, 200, "maskedflush"},
 		{"excluded attachment", "/v1/messages", media, 13, 200, media},
-		{"protected attachment", "/v1/messages", media, 14, 415, ""},
+		{"protected attachment", "/v1/messages", media, 14, 200, "maskedflush"},
 		{"excluded non-text route", "/v1/images/generations", raw, 13, 200, raw},
 		{"protected non-text route", "/v1/images/generations", raw, 14, 415, ""},
 	} {
