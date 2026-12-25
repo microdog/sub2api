@@ -43,6 +43,8 @@ export default {
     runtime: 'Runtime',
     healthy: 'Healthy',
     unhealthy: 'Not running',
+    pluginReady: 'Plugin ready',
+    pluginUnavailable: 'Plugin unavailable',
     compatible: 'Compatible',
     untested: 'Untested version',
     incompatible: 'Incompatible',

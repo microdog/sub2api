@@ -13,6 +13,18 @@
       <p id="build-info" class="help">Identifying package build…</p>
       <p>Protect text with rules and optional privacy models before forwarding it to the model provider.</p>
     </header>
+    <section id="runtime-status" class="runtime-status" aria-labelledby="status-title">
+      <div class="runtime-status-line">
+        <h2 id="status-title">Runtime status</h2>
+        <p id="status" role="status" aria-live="polite">Loading status…</p>
+      </div>
+      <p id="model-status" class="help"></p>
+      <details class="runtime-counters">
+        <summary>Counters</summary>
+        <p id="counts" class="help"></p>
+        <p id="cache-counts" class="help"></p>
+      </details>
+    </section>
     <aside class="notice"><strong>Coverage.</strong> Privacy Mask inspects selected text in supported JSON chat, messages, Responses, Gemini, and text requests. Detection is heuristic and covers text only. Sub2API and this plugin are trusted with request content.</aside>
     <aside id="build-warning" class="notice build-warning" role="alert" hidden><strong>Configuration requires attention.</strong> <span id="build-warning-message"></span></aside>
     <fieldset id="settings-fields" class="settings-fields" aria-label="Privacy Mask configuration" disabled>
@@ -179,13 +191,6 @@ A placeholder like __D.ab12cd34…__ (shortened here) stands for a real value. U
           </div>
         </div>
       </div>
-    </section>
-    <section aria-labelledby="status-title">
-      <h2 id="status-title">Runtime status</h2>
-      <p id="status" role="status" aria-live="polite">Loading status…</p>
-      <p id="model-status" class="help"></p>
-      <p id="counts" class="help"></p>
-      <p id="cache-counts" class="help"></p>
     </section>
     <footer><span id="message" role="status" aria-live="polite"></span><button id="save" type="button" disabled>Save configuration</button></footer>
   </main>

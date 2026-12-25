@@ -93,6 +93,7 @@
     'Transformed text': '处理后的文本',
     'Runtime status': '运行状态',
     'Loading status…': '正在加载状态…',
+    'Counters': '计数',
     'Save configuration': '保存配置',
     'Native build · Linux amd64 · System glibc required · Rules, internal CPU, and external inference': '原生构建 · Linux amd64 · 需要系统 glibc · 支持规则、内部 CPU 及外部推理',
     'External-only build · Linux including Alpine · Rules and external inference, no glibc required': '仅外部推理构建 · 支持包括 Alpine 在内的 Linux · 支持规则及外部推理，无需 glibc',

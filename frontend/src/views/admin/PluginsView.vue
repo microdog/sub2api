@@ -208,6 +208,36 @@
                   {{ t(`admin.plugins.${plugin.signature_status}`) }}
                 </span>
               </div>
+              <div
+                v-if="pluginStatuses[plugin.id]"
+                class="mt-2 flex flex-wrap items-center gap-2 text-xs"
+              >
+                <span
+                  class="rounded px-2 py-0.5"
+                  :class="
+                    pluginStatuses[plugin.id]?.healthy
+                      ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300'
+                      : 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-300'
+                  "
+                >
+                  {{
+                    pluginStatuses[plugin.id]?.healthy
+                      ? t("admin.plugins.pluginReady")
+                      : t("admin.plugins.pluginUnavailable")
+                  }}
+                </span>
+                <span
+                  v-if="pluginStatuses[plugin.id]?.message"
+                  class="break-words"
+                  :class="
+                    pluginStatuses[plugin.id]?.healthy
+                      ? 'text-gray-500 dark:text-gray-400'
+                      : 'text-red-600 dark:text-red-400'
+                  "
+                >
+                  {{ pluginStatuses[plugin.id]?.message }}
+                </span>
+              </div>
               <p
                 v-if="plugin.last_error"
                 class="mt-3 break-words text-xs text-red-600 dark:text-red-400"
@@ -468,7 +498,7 @@ import {
   type PluginInstallation,
   type PluginUISession,
 } from "@/api/admin";
-import type { ContentPluginGroup } from "@/api/admin/plugins";
+import type { ContentPluginGroup, PluginStatusResult } from "@/api/admin/plugins";
 import { useAppStore } from "@/stores";
 import { platformLabel } from "@/utils/platformColors";
 import AppLayout from "@/components/layout/AppLayout.vue";
@@ -503,6 +533,8 @@ const { t, locale } = useI18n();
 const appStore = useAppStore();
 const pluginStepUp = useStepUp();
 const plugins = ref<PluginInstallation[]>([]);
+const pluginStatuses = ref<Record<number, PluginStatusResult>>({});
+let pluginStatusGeneration = 0;
 const loading = ref(false);
 const uploading = ref(false);
 const busyID = ref<number | null>(null);
@@ -592,17 +624,33 @@ function reportSensitiveActionError(error: unknown): void {
   appStore.showError(errorMessage(error));
 }
 
+function refreshPluginStatus(plugin: PluginInstallation, generation: number): void {
+  if (plugin.state !== "enabled") return;
+  void adminAPI.plugins
+    .status(plugin.id)
+    .then((status) => {
+      if (generation !== pluginStatusGeneration) return;
+      pluginStatuses.value[plugin.id] = status;
+    })
+    .catch(() => {});
+}
+
 async function loadPlugins(): Promise<void> {
+  const generation = ++pluginStatusGeneration;
+  pluginStatuses.value = {};
   loading.value = true;
   try {
-    plugins.value = await adminAPI.plugins.list();
-    for (const plugin of plugins.value) {
+    const list = await adminAPI.plugins.list();
+    if (generation !== pluginStatusGeneration) return;
+    plugins.value = list;
+    for (const plugin of list) {
       rolloutValues.value[plugin.id] = currentRollout(plugin);
+      refreshPluginStatus(plugin, generation);
     }
   } catch (error: unknown) {
-    appStore.showError(errorMessage(error));
+    if (generation === pluginStatusGeneration) appStore.showError(errorMessage(error));
   } finally {
-    loading.value = false;
+    if (generation === pluginStatusGeneration) loading.value = false;
   }
 }
 
@@ -843,6 +891,7 @@ async function openConfiguration(plugin: PluginInstallation): Promise<void> {
 }
 
 function closeConfiguration(): void {
+  const plugin = configPlugin.value;
   uiSessionVersion++;
   resetPluginBridge();
   pluginFrameLoaded.value = false;
@@ -850,6 +899,7 @@ function closeConfiguration(): void {
   uiSession.value = null;
   uiLoading.value = false;
   uiError.value = "";
+  if (plugin) refreshPluginStatus(plugin, pluginStatusGeneration);
 }
 
 function resetPluginBridge(): void {

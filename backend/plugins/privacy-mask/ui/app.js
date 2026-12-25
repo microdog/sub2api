@@ -723,6 +723,7 @@ settingsFields.addEventListener('input', (event) => { if (event.target.id !== 'a
 
 function showStatus(result) {
   const status = result && typeof result === 'object' ? result : {}
+  byId('status').dataset.state = status.healthy ? 'ok' : 'down'
   setText(byId('status'), status.healthy ? (status.message || 'Ready') : (status.message || 'Unavailable'))
   try {
     const snapshot = JSON.parse(status.status_json || '{}')
@@ -751,8 +752,14 @@ async function refreshStatus() {
   try {
     const response = await request('plugin.status')
     if (response.ok) showStatus(response.result)
-    else setText(byId('status'), response.error || 'Status unavailable.')
-  } catch (error) { showError(byId('status'), error) }
+    else {
+      byId('status').dataset.state = 'down'
+      setText(byId('status'), response.error || 'Status unavailable.')
+    }
+  } catch (error) {
+    byId('status').dataset.state = 'down'
+    showError(byId('status'), error)
+  }
 }
 
 async function load() {
