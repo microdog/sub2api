@@ -1,8 +1,10 @@
 package plugin
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"strings"
 	"sync/atomic"
@@ -68,6 +70,34 @@ func TestPreviewRejectsInvalidDraftAndUnboundedOutput(t *testing.T) {
 	cancel()
 	_, err := server.Preview(ctx, &pluginv1.ContentPreviewRequest{ConfigJson: []byte(`{}`), Text: "sample"})
 	require.Equal(t, codes.Canceled, status.Code(err))
+}
+
+func TestPreviewLogsInferenceFailure(t *testing.T) {
+	useFixtureEndpoint(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	s := New()
+	var logs bytes.Buffer
+	s.logger = slog.New(slog.NewJSONHandler(&logs, nil))
+	_, err := s.Preview(t.Context(), &pluginv1.ContentPreviewRequest{
+		Text:          "Jane Doe",
+		AllowExternal: true,
+		ConfigJson:    []byte(`{"policy":{"personal":true},"inference":{"mode":"external","models":{"astrlink-guard":0.8}}}`),
+	})
+	require.Equal(t, codes.Unavailable, status.Code(err))
+	var event map[string]any
+	for _, line := range strings.Split(strings.TrimSpace(logs.String()), "\n") {
+		var candidate map[string]any
+		if json.Unmarshal([]byte(line), &candidate) != nil || candidate["msg"] != "privacy_inference_failed" {
+			continue
+		}
+		event = candidate
+	}
+	require.NotNil(t, event, "missing privacy_inference_failed log")
+	require.Equal(t, "predict_failed", event["reason"])
+	require.Equal(t, "preview", event["source"])
+	require.Contains(t, event["detail"], "status 503")
+	require.NotContains(t, logs.String(), "Jane Doe")
 }
 
 func TestPreviewExternalConsentAndNoReuse(t *testing.T) {

@@ -2,6 +2,7 @@ package remote
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -74,13 +75,13 @@ func TestGenerationRefusesUnauthenticatedOrUnverifiedPeers(t *testing.T) {
 			writeJSON(w, 200, response{Results: fixtureResults(testRequest)})
 		}))
 		c := trustedClient(t, ts, "")
-		if _, err := c.Generation(t.Context(), testRequest.Models); err == nil {
-			t.Error("accepted malformed generation")
+		if _, err := c.Generation(t.Context(), testRequest.Models); !errors.Is(err, errUnavailable) || !strings.Contains(err.Error(), "invalid generation header") {
+			t.Errorf("accepted malformed generation: %v", err)
 		}
 		req := testRequest
 		req.Generation = inference.Generation("cpu")
-		if _, err := c.Scan(t.Context(), req); err == nil {
-			t.Error("accepted results from an unverified generation")
+		if _, err := c.Scan(t.Context(), req); !errors.Is(err, errUnavailable) || !strings.Contains(err.Error(), "generation mismatch") {
+			t.Errorf("accepted results from an unverified generation: %v", err)
 		}
 		ts.Close()
 	}

@@ -9,6 +9,7 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -33,6 +34,12 @@ var (
 	errSettings    = errors.New("invalid privacy inference settings")
 	errUnavailable = errors.New("privacy inference unavailable")
 )
+
+// unavailable wraps errUnavailable with a content-free detail. Callers keep
+// matching it with errors.Is while operators can see which stage failed.
+func unavailable(detail string) error {
+	return fmt.Errorf("%w: %s", errUnavailable, detail)
+}
 
 type response struct {
 	Results []inference.Result `json:"results"`
@@ -101,23 +108,35 @@ const (
 // on an all-cache-hit request. A deployment change must invalidate prior hits
 // before sending any text. A different replica can serve the subsequent POST.
 func (c *Client) Generation(ctx context.Context, models []string) (string, error) {
-	if c.closed.Load() || inference.ValidateModels(models) != nil {
-		return "", errUnavailable
+	if c.closed.Load() {
+		return "", unavailable("client closed")
+	}
+	if inference.ValidateModels(models) != nil {
+		return "", unavailable("invalid models")
 	}
 	r, err := http.NewRequestWithContext(ctx, http.MethodHead, c.endpoint, nil)
 	if err != nil {
-		return "", errUnavailable
+		return "", unavailable("request build failed: " + err.Error())
 	}
 	r.Header.Set("Authorization", c.authorization)
 	r.Header.Set(modelsHeader, strings.Join(models, ","))
 	r.Header.Set("Cache-Control", "no-store")
 	reply, err := c.http.Do(r)
 	if err != nil {
-		return "", contextError(ctx)
+		return "", contextError(ctx, unavailable("transport error: "+err.Error()))
 	}
 	g := reply.Header.Values(generationHeader)
-	if reply.Body.Close() != nil || reply.StatusCode != http.StatusOK || len(g) != 1 || !inference.ValidDigest(g[0]) {
-		return "", errUnavailable
+	if err := reply.Body.Close(); err != nil {
+		return "", unavailable("close response: " + err.Error())
+	}
+	if reply.StatusCode != http.StatusOK {
+		return "", unavailable(fmt.Sprintf("status %d", reply.StatusCode))
+	}
+	if len(g) != 1 {
+		return "", unavailable("missing generation header")
+	}
+	if !inference.ValidDigest(g[0]) {
+		return "", unavailable("invalid generation header")
 	}
 	return g[0], nil
 }
@@ -130,45 +149,64 @@ func (c *Client) Scan(ctx context.Context, req inference.Request) (_ []inference
 		return nil, err
 	}
 	if c.closed.Load() {
-		return nil, errUnavailable
+		return nil, unavailable("client closed")
 	}
 	select {
 	case c.admission <- struct{}{}:
 		defer func() { <-c.admission }()
 	default:
-		return nil, errUnavailable
+		return nil, unavailable("admission limit reached")
 	}
 	payload, err := json.Marshal(req)
-	if err != nil || len(payload) > maxRequestBytes {
-		return nil, errUnavailable
+	if err != nil {
+		return nil, unavailable("encode request: " + err.Error())
+	}
+	if len(payload) > maxRequestBytes {
+		return nil, unavailable("request too large")
 	}
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpoint, bytes.NewReader(payload))
 	if err != nil {
-		return nil, errUnavailable
+		return nil, unavailable("request build failed: " + err.Error())
 	}
 	httpReq.Header.Set("Authorization", c.authorization)
 	httpReq.Header.Set("Content-Type", "application/json")
 	httpReq.Header.Set("Accept", "application/json")
 	reply, err := c.http.Do(httpReq)
 	if err != nil {
-		return nil, contextError(ctx)
+		return nil, contextError(ctx, unavailable("transport error: "+err.Error()))
 	}
 	defer func() {
 		if closeErr := reply.Body.Close(); closeErr != nil {
 			err = errors.Join(err, closeErr)
 		}
 	}()
-	if reply.StatusCode != http.StatusOK || !jsonContentType(reply.Header.Get("Content-Type")) || reply.ContentLength > maxResponseBytes || reply.Header.Get("Content-Encoding") != "" {
-		return nil, errUnavailable
+	if reply.StatusCode != http.StatusOK {
+		return nil, unavailable(fmt.Sprintf("status %d", reply.StatusCode))
+	}
+	if !jsonContentType(reply.Header.Get("Content-Type")) {
+		return nil, unavailable("unexpected content type")
+	}
+	if reply.ContentLength > maxResponseBytes {
+		return nil, unavailable("response too large")
+	}
+	if reply.Header.Get("Content-Encoding") != "" {
+		return nil, unavailable("unexpected content encoding")
 	}
 	if req.Generation != "" {
-		if g := reply.Header.Values(generationHeader); len(g) != 1 || g[0] != req.Generation {
-			return nil, errUnavailable
+		g := reply.Header.Values(generationHeader)
+		if len(g) != 1 {
+			return nil, unavailable("missing generation header")
+		}
+		if g[0] != req.Generation {
+			return nil, unavailable("generation mismatch")
 		}
 	}
 	var decoded response
-	if decodeJSON(reply.Body, maxResponseBytes, &decoded) != nil || inference.ValidateResults(req, decoded.Results) != nil {
-		return nil, contextError(ctx)
+	if err := decodeJSON(reply.Body, maxResponseBytes, &decoded); err != nil {
+		return nil, contextError(ctx, err)
+	}
+	if err := inference.ValidateResults(req, decoded.Results); err != nil {
+		return nil, contextError(ctx, unavailable("invalid results: "+err.Error()))
 	}
 	return decoded.Results, nil
 }
@@ -194,25 +232,33 @@ func authorizationHash(token string) [sha256.Size]byte {
 	return sha256.Sum256([]byte("Bearer " + token))
 }
 
-func contextError(ctx context.Context) error {
+// contextError prefers the caller's context error so timeouts and
+// cancellations remain distinguishable, otherwise it returns the cause.
+func contextError(ctx context.Context, cause error) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	return errUnavailable
+	return cause
 }
 
 func decodeJSON(body io.Reader, limit int64, target any) error {
 	data, err := io.ReadAll(io.LimitReader(body, limit+1))
-	if err != nil || int64(len(data)) > limit || !utf8.Valid(data) {
-		return errUnavailable
+	if err != nil {
+		return unavailable("read response: " + err.Error())
+	}
+	if int64(len(data)) > limit {
+		return unavailable("response too large")
+	}
+	if !utf8.Valid(data) {
+		return unavailable("response is not valid UTF-8")
 	}
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
-	if decoder.Decode(target) != nil {
-		return errUnavailable
+	if err := decoder.Decode(target); err != nil {
+		return unavailable("decode response: " + err.Error())
 	}
-	if decoder.Decode(new(any)) != io.EOF {
-		return errUnavailable
+	if err := decoder.Decode(new(any)); err != io.EOF {
+		return unavailable("trailing response data")
 	}
 	return nil
 }

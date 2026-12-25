@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -14,6 +15,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Wei-Shaw/sub2api/pkg/masking"
 	pluginv1 "github.com/Wei-Shaw/sub2api/pkg/pluginapi/v1"
 	"github.com/Wei-Shaw/sub2api/plugins/privacy-mask/internal/detectors"
 	"github.com/Wei-Shaw/sub2api/plugins/privacy-mask/internal/inference"
@@ -277,6 +279,95 @@ func TestIncompleteLaterBatchRejectsAllDetections(t *testing.T) {
 	require.Len(t, sizes, 2)
 	require.Equal(t, inference.MaxTexts, <-sizes)
 	require.Equal(t, 1, <-sizes)
+}
+
+func requireDetectFailure(t *testing.T, err error, reason string) *detectError {
+	t.Helper()
+	require.Error(t, err)
+	require.ErrorIs(t, err, masking.ErrDetection)
+	var typed *detectError
+	require.ErrorAs(t, err, &typed)
+	require.Equal(t, reason, typed.reason)
+	return typed
+}
+
+func TestDetectFailureReasons(t *testing.T) {
+	model := &modelConfig{Mode: "external", Models: map[string]float64{inference.Guard: 0.8}, TimeoutMS: 2000}
+	t.Run("model_session_missing", func(t *testing.T) {
+		c := &settings{config: Config{Inference: model}}
+		_, err := c.detect(t.Context(), []string{"Jane"}, nil)
+		_ = requireDetectFailure(t, err, "model_session_missing")
+	})
+	t.Run("model_session_closed", func(t *testing.T) {
+		c := &settings{config: Config{Inference: model}, models: newSession(model)}
+		c.models.cancel()
+		_, err := c.detect(t.Context(), []string{"Jane"}, nil)
+		_ = requireDetectFailure(t, err, "model_session_closed")
+	})
+	t.Run("model_load_failed", func(t *testing.T) {
+		session := newSession(model)
+		session.loadErr = errors.New("weights missing")
+		session.start.Do(func() {})
+		close(session.ready)
+		t.Cleanup(session.cancel)
+		c := &settings{config: Config{Inference: model}, models: session}
+		_, err := c.detect(t.Context(), []string{"Jane"}, nil)
+		typed := requireDetectFailure(t, err, "model_load_failed")
+		require.ErrorContains(t, typed.cause, "weights missing")
+	})
+	t.Run("generation_check_failed", func(t *testing.T) {
+		c, b := cacheSettings(t, "memory")
+		b.headError.Store(true)
+		_, err := c.detect(t.Context(), []string{"Jane"}, nil)
+		typed := requireDetectFailure(t, err, "generation_check_failed")
+		require.ErrorContains(t, typed.cause, "offline")
+	})
+	t.Run("generation_invalid", func(t *testing.T) {
+		c, b := cacheSettings(t, "memory")
+		invalid := "not-a-digest"
+		b.generation.Store(&invalid)
+		_, err := c.detect(t.Context(), []string{"Jane"}, nil)
+		_ = requireDetectFailure(t, err, "generation_invalid")
+	})
+	t.Run("invalid_text", func(t *testing.T) {
+		c, _ := cacheSettings(t, "memory")
+		_, err := c.detect(t.Context(), []string{""}, nil)
+		_ = requireDetectFailure(t, err, "invalid_text")
+	})
+	t.Run("predict_failed", func(t *testing.T) {
+		c, b := cacheSettings(t, "memory")
+		b.scan = func(context.Context, inference.Request) ([]inference.Result, error) {
+			return nil, errors.New("transport exploded")
+		}
+		_, err := c.detect(t.Context(), []string{"Jane"}, nil)
+		typed := requireDetectFailure(t, err, "predict_failed")
+		require.ErrorContains(t, typed.cause, "transport exploded")
+	})
+}
+
+func TestProcessLogsInferenceFailure(t *testing.T) {
+	useFixtureEndpoint(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	s := modelServer(t, "external", `{"personal":true}`, inference.Guard)
+	var logs bytes.Buffer
+	s.logger = slog.New(slog.NewJSONHandler(&logs, nil))
+	stream := processText(t, s, "Jane Doe")
+	require.EqualValues(t, 503, stream.decision.StatusCode)
+	var event map[string]any
+	for _, line := range strings.Split(strings.TrimSpace(logs.String()), "\n") {
+		var candidate map[string]any
+		if json.Unmarshal([]byte(line), &candidate) != nil || candidate["msg"] != "privacy_inference_failed" {
+			continue
+		}
+		event = candidate
+	}
+	require.NotNil(t, event, "missing privacy_inference_failed log")
+	require.Equal(t, "predict_failed", event["reason"])
+	require.Equal(t, "request", event["source"])
+	require.Contains(t, event["detail"], "status 503")
+	require.NotContains(t, logs.String(), "Jane Doe")
+	require.NotContains(t, logs.String(), fixtureToken)
 }
 
 func TestModelConfigurationRejectsUnsafeOptions(t *testing.T) {

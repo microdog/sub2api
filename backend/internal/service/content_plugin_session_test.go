@@ -156,29 +156,56 @@ func TestContentSessionPreparationAndFullResponseLifecycle(t *testing.T) {
 }
 
 func TestContentSessionRequestFailuresAreSafeAndReleaseRuntime(t *testing.T) {
-	cases := map[string]func(pluginv1.ContentPlugin_ProcessServer) error{
-		"denied": func(s pluginv1.ContentPlugin_ProcessServer) error {
-			return s.Send(&pluginv1.ContentProcessResponse{Frame: &pluginv1.ContentProcessResponse_Decision{Decision: &pluginv1.ContentDecision{StatusCode: 403, ErrorType: "private-value", Message: "private-value"}}})
+	cases := map[string]struct {
+		respond func(pluginv1.ContentPlugin_ProcessServer) error
+		reason  string
+	}{
+		"denied": {
+			respond: func(s pluginv1.ContentPlugin_ProcessServer) error {
+				return s.Send(&pluginv1.ContentProcessResponse{Frame: &pluginv1.ContentProcessResponse_Decision{Decision: &pluginv1.ContentDecision{StatusCode: 403, ErrorType: "private-value", Message: "private-value"}}})
+			},
+			reason: "plugin_denied:unknown",
 		},
-		"oversized": func(s pluginv1.ContentPlugin_ProcessServer) error {
-			return s.Send(&pluginv1.ContentProcessResponse{Frame: &pluginv1.ContentProcessResponse_PreparedBodyChunk{PreparedBodyChunk: make([]byte, pluginv1.ContentMaxChunkBytes+1)}})
+		"plugin 5xx": {
+			respond: func(s pluginv1.ContentPlugin_ProcessServer) error {
+				return s.Send(&pluginv1.ContentProcessResponse{Frame: &pluginv1.ContentProcessResponse_Decision{Decision: &pluginv1.ContentDecision{StatusCode: 503, ErrorType: "privacy_unavailable", Message: "private-value"}}})
+			},
+			reason: "plugin_denied:privacy_unavailable",
 		},
-		"prepared bound": func(s pluginv1.ContentPlugin_ProcessServer) error {
-			return s.Send(&pluginv1.ContentProcessResponse{Frame: &pluginv1.ContentProcessResponse_PreparedBodyChunk{PreparedBodyChunk: bytes.Repeat([]byte("m"), 32)}})
+		"oversized": {
+			respond: func(s pluginv1.ContentPlugin_ProcessServer) error {
+				return s.Send(&pluginv1.ContentProcessResponse{Frame: &pluginv1.ContentProcessResponse_PreparedBodyChunk{PreparedBodyChunk: make([]byte, pluginv1.ContentMaxChunkBytes+1)}})
+			},
+			reason: "prepared_invalid",
 		},
-		"wrong phase": func(s pluginv1.ContentPlugin_ProcessServer) error {
-			return s.Send(&pluginv1.ContentProcessResponse{Frame: &pluginv1.ContentProcessResponse_ResponseAck{ResponseAck: true}})
+		"prepared bound": {
+			respond: func(s pluginv1.ContentPlugin_ProcessServer) error {
+				return s.Send(&pluginv1.ContentProcessResponse{Frame: &pluginv1.ContentProcessResponse_PreparedBodyChunk{PreparedBodyChunk: bytes.Repeat([]byte("m"), 32)}})
+			},
+			reason: "prepared_invalid",
 		},
-		"eof":       func(pluginv1.ContentPlugin_ProcessServer) error { return nil },
-		"rpc error": func(pluginv1.ContentPlugin_ProcessServer) error { return status.Error(codes.Internal, "private-value") },
+		"wrong phase": {
+			respond: func(s pluginv1.ContentPlugin_ProcessServer) error {
+				return s.Send(&pluginv1.ContentProcessResponse{Frame: &pluginv1.ContentProcessResponse_ResponseAck{ResponseAck: true}})
+			},
+			reason: "protocol",
+		},
+		"eof": {
+			respond: func(pluginv1.ContentPlugin_ProcessServer) error { return nil },
+			reason:  "stream_recv:EOF",
+		},
+		"rpc error": {
+			respond: func(pluginv1.ContentPlugin_ProcessServer) error { return status.Error(codes.Internal, "private-value") },
+			reason:  "stream_recv:Internal",
+		},
 	}
-	for name, respond := range cases {
+	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			manager, runtime := contentSessionTestManager(t, func(stream pluginv1.ContentPlugin_ProcessServer) error {
 				if _, _, err := receiveContentTestBody(stream); err != nil {
 					return err
 				}
-				return respond(stream)
+				return tc.respond(stream)
 			})
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 			defer cancel()
@@ -194,6 +221,10 @@ func TestContentSessionRequestFailuresAreSafeAndReleaseRuntime(t *testing.T) {
 			assert.Zero(t, runtime.inFlight.Load())
 			var safe *ContentProcessingError
 			require.ErrorAs(t, err, &safe)
+			assert.Equal(t, tc.reason, safe.Reason)
+			assert.Equal(t, safe.Message, safe.Error())
+			assert.NotContains(t, safe.Error(), safe.Reason)
+			assert.NotContains(t, safe.Message, safe.Reason)
 			if name == "denied" {
 				assert.Equal(t, 403, safe.StatusCode)
 			} else {
@@ -209,11 +240,13 @@ func TestContentDecisionErrorUsesStaticMessages(t *testing.T) {
 		status   int
 		kind     string
 		message  string
+		reason   string
 	}{
-		{&pluginv1.ContentDecision{StatusCode: 413, ErrorType: "privacy_body_limit", Message: "plugin text"}, 413, "request_too_large", "Request exceeds the content processing body limit"},
-		{&pluginv1.ContentDecision{StatusCode: 400, ErrorType: "privacy_unsupported_content", Message: "plugin text"}, 400, "unsupported_content_type", "Request is not supported by content processing"},
-		{&pluginv1.ContentDecision{StatusCode: 400, ErrorType: "privacy_policy_blocked", Message: "plugin text"}, 400, "content_policy_violation", "Request blocked by content processing policy"},
-		{&pluginv1.ContentDecision{StatusCode: 403, ErrorType: "private-value", Message: "private-value"}, 403, "content_policy_violation", "Request rejected by content processing policy"},
+		{&pluginv1.ContentDecision{StatusCode: 413, ErrorType: "privacy_body_limit", Message: "plugin text"}, 413, "request_too_large", "Request exceeds the content processing body limit", "plugin_denied:privacy_body_limit"},
+		{&pluginv1.ContentDecision{StatusCode: 400, ErrorType: "privacy_unsupported_content", Message: "plugin text"}, 400, "unsupported_content_type", "Request is not supported by content processing", "plugin_denied:privacy_unsupported_content"},
+		{&pluginv1.ContentDecision{StatusCode: 400, ErrorType: "privacy_policy_blocked", Message: "plugin text"}, 400, "content_policy_violation", "Request blocked by content processing policy", "plugin_denied:privacy_policy_blocked"},
+		{&pluginv1.ContentDecision{StatusCode: 403, ErrorType: "private-value", Message: "private-value"}, 403, "content_policy_violation", "Request rejected by content processing policy", "plugin_denied:unknown"},
+		{&pluginv1.ContentDecision{StatusCode: 503, ErrorType: "privacy_unavailable", Message: "plugin text"}, 503, "content_processing_unavailable", "Content processing is temporarily unavailable", "plugin_denied:privacy_unavailable"},
 	}
 	for _, tc := range cases {
 		var safe *ContentProcessingError
@@ -221,8 +254,12 @@ func TestContentDecisionErrorUsesStaticMessages(t *testing.T) {
 		assert.Equal(t, tc.status, safe.StatusCode)
 		assert.Equal(t, tc.kind, safe.Type)
 		assert.Equal(t, tc.message, safe.Message)
+		assert.Equal(t, tc.reason, safe.Reason)
+		assert.Equal(t, safe.Message, safe.Error())
 		assert.NotContains(t, safe.Error(), "plugin text")
 		assert.NotContains(t, safe.Error(), "private-value")
+		assert.NotContains(t, safe.Error(), safe.Reason)
+		assert.NotContains(t, safe.Message, safe.Reason)
 	}
 }
 
@@ -278,6 +315,9 @@ func TestContentSessionResponseErrorReleasesRuntime(t *testing.T) {
 	err = session.StartResponse(200, nil)
 	require.Error(t, err)
 	assert.NotContains(t, err.Error(), "private-response")
+	var safe *ContentProcessingError
+	require.ErrorAs(t, err, &safe)
+	assert.Equal(t, "stream_recv:Internal", safe.Reason)
 	session.Close()
 	assert.Zero(t, runtime.inFlight.Load())
 }
@@ -315,7 +355,11 @@ func TestContentSessionShortResponseWriteCancelsStream(t *testing.T) {
 	require.NoError(t, err)
 	defer session.Close()
 	require.NoError(t, session.StartResponse(200, nil))
-	require.Error(t, session.WriteResponse([]byte("upstream"), contentShortWriter{}))
+	err = session.WriteResponse([]byte("upstream"), contentShortWriter{})
+	require.Error(t, err)
+	var safe *ContentProcessingError
+	require.ErrorAs(t, err, &safe)
+	assert.Equal(t, "response_write", safe.Reason)
 	assert.Zero(t, runtime.inFlight.Load())
 }
 
@@ -338,4 +382,7 @@ func TestContentSessionUnavailableFailsClosedAndDisabledPreservesBody(t *testing
 	assert.Nil(t, session)
 	assert.Nil(t, got)
 	assert.NotContains(t, err.Error(), "private-value")
+	var safe *ContentProcessingError
+	require.ErrorAs(t, err, &safe)
+	assert.Equal(t, "route_unavailable", safe.Reason)
 }

@@ -15,11 +15,11 @@ type PluginContentAdmissionRepository interface {
 func (m *PluginManager) contentAdmissionSnapshot(ctx context.Context, identity ContentIdentity) (*PluginInstallation, error) {
 	repository, ok := m.repo.(PluginContentAdmissionRepository)
 	if !ok {
-		return nil, contentUnavailableError()
+		return nil, contentUnavailableError("admission_repository")
 	}
 	installation, excluded, err := repository.GetContentProcessingInstallation(ctx, identity)
 	if err != nil {
-		return nil, contentUnavailableError()
+		return nil, contentUnavailableError("admission_lookup")
 	}
 	if installation == nil {
 		return nil, nil
@@ -27,13 +27,13 @@ func (m *PluginManager) contentAdmissionSnapshot(ctx context.Context, identity C
 	if !hasEnabledCapabilityBinding(installation.Bindings, PluginCapabilityContentProcessor) ||
 		validatePluginActivation(installation, PluginCapabilityContentProcessor,
 			capabilityBindingRollout(installation.Bindings, PluginCapabilityContentProcessor)) != nil {
-		return nil, contentUnavailableError()
+		return nil, contentUnavailableError("binding_invalid")
 	}
 	// An explicit opt-out is independent of local runtime readiness. Never
 	// let it hide an invalid binding or apply to an ungrouped request.
 	if excluded {
 		if identity.GroupID <= 0 || identity.UserID <= 0 || identity.APIKeyID <= 0 {
-			return nil, contentUnavailableError()
+			return nil, contentUnavailableError("excluded_identity")
 		}
 		return nil, nil
 	}

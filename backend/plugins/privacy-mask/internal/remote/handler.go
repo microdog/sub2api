@@ -12,9 +12,13 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/Wei-Shaw/sub2api/plugins/privacy-mask/internal/inference"
 )
+
+const maxFailureDetail = 300
 
 // Handler serves a warmed scanner. Its owner drains HTTP requests before
 // closing the scanner. Only the model holds scoped, expiring window predictions.
@@ -55,7 +59,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch r.URL.Path {
 	case "/healthz":
 		if r.Method != http.MethodGet {
-			writeFailure(w, http.StatusMethodNotAllowed)
+			writeFailure(w, http.StatusMethodNotAllowed, "method_not_allowed")
 			return
 		}
 		writeJSON(w, http.StatusOK, struct {
@@ -63,7 +67,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}{"ok"})
 	case "/readyz":
 		if r.Method != http.MethodGet {
-			writeFailure(w, http.StatusMethodNotAllowed)
+			writeFailure(w, http.StatusMethodNotAllowed, "method_not_allowed")
 			return
 		}
 		ready := !h.draining.Load()
@@ -79,7 +83,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/v1/detect":
 		h.detect(w, r)
 	default:
-		writeFailure(w, http.StatusNotFound)
+		writeFailure(w, http.StatusNotFound, "not_found")
 	}
 }
 
@@ -106,16 +110,18 @@ func (h *Handler) detect(w http.ResponseWriter, r *http.Request) {
 	digest := sha256.Sum256([]byte(provided))
 	if subtle.ConstantTimeCompare(digest[:], h.auth[:]) != 1 {
 		w.Header().Set("WWW-Authenticate", "Bearer")
-		writeFailure(w, http.StatusUnauthorized)
+		writeFailure(w, http.StatusUnauthorized, "unauthorized")
 		return
 	}
 	if r.Method == http.MethodHead {
 		if h.draining.Load() {
+			logFailure(http.StatusServiceUnavailable, "draining")
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
 		}
 		models := strings.SplitN(r.Header.Get(modelsHeader), ",", 3)
 		if len(r.Header.Values(modelsHeader)) != 1 || !h.supports(models) {
+			logFailure(http.StatusBadRequest, "models_unsupported")
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
@@ -124,30 +130,30 @@ func (h *Handler) detect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method != http.MethodPost {
-		writeFailure(w, http.StatusMethodNotAllowed)
+		writeFailure(w, http.StatusMethodNotAllowed, "method_not_allowed")
 		return
 	}
 	if !jsonContentType(r.Header.Get("Content-Type")) || r.Header.Get("Content-Encoding") != "" {
-		writeFailure(w, http.StatusUnsupportedMediaType)
+		writeFailure(w, http.StatusUnsupportedMediaType, "unsupported_media_type")
 		return
 	}
 	if r.ContentLength > maxRequestBytes {
-		writeFailure(w, http.StatusRequestEntityTooLarge)
+		writeFailure(w, http.StatusRequestEntityTooLarge, "body_too_large")
 		return
 	}
 	if h.draining.Load() {
-		writeFailure(w, http.StatusServiceUnavailable)
+		writeFailure(w, http.StatusServiceUnavailable, "draining")
 		return
 	}
 	select {
 	case h.admission <- struct{}{}:
 		defer func() { <-h.admission }()
 	default:
-		writeFailure(w, http.StatusServiceUnavailable)
+		writeFailure(w, http.StatusServiceUnavailable, "admission_limit")
 		return
 	}
 	if h.draining.Load() {
-		writeFailure(w, http.StatusServiceUnavailable)
+		writeFailure(w, http.StatusServiceUnavailable, "draining")
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), requestTimeout)
@@ -156,7 +162,7 @@ func (h *Handler) detect(w http.ResponseWriter, r *http.Request) {
 	// an http.Server with different global timeout settings.
 	controller := http.NewResponseController(w)
 	if err := controller.SetReadDeadline(time.Now().Add(requestTimeout)); err != nil && !errors.Is(err, http.ErrNotSupported) {
-		writeFailure(w, http.StatusServiceUnavailable)
+		writeFailure(w, http.StatusServiceUnavailable, "deadline")
 		return
 	}
 	defer func() {
@@ -165,7 +171,7 @@ func (h *Handler) detect(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 	if err := controller.SetWriteDeadline(time.Now().Add(requestTimeout + 5*time.Second)); err != nil && !errors.Is(err, http.ErrNotSupported) {
-		writeFailure(w, http.StatusServiceUnavailable)
+		writeFailure(w, http.StatusServiceUnavailable, "deadline")
 		return
 	}
 	defer func() {
@@ -175,21 +181,34 @@ func (h *Handler) detect(w http.ResponseWriter, r *http.Request) {
 	}()
 	var req inference.Request
 	if decodeJSON(r.Body, maxRequestBytes, &req) != nil || inference.ValidateRequest(req) != nil {
-		writeFailure(w, http.StatusBadRequest)
+		writeFailure(w, http.StatusBadRequest, "invalid_request")
 		return
 	}
-	if !h.supports(req.Models) || (req.Generation == "" && req.Options != (inference.Options{})) {
-		writeFailure(w, http.StatusBadRequest)
+	if !h.supports(req.Models) {
+		writeFailure(w, http.StatusBadRequest, "models_unsupported")
+		return
+	}
+	if req.Generation == "" && req.Options != (inference.Options{}) {
+		writeFailure(w, http.StatusBadRequest, "invalid_request")
 		return
 	}
 	if req.Generation != "" && req.Generation != h.generation {
-		writeFailure(w, http.StatusServiceUnavailable)
+		writeFailure(w, http.StatusServiceUnavailable, "generation_mismatch")
 		return
 	}
 	w.Header().Set(generationHeader, h.generation)
 	results, err := h.scanner.Scan(ctx, req)
 	if err != nil || ctx.Err() != nil || inference.ValidateResults(req, results) != nil {
-		writeFailure(w, http.StatusServiceUnavailable)
+		switch {
+		case errors.Is(ctx.Err(), context.DeadlineExceeded):
+			writeFailure(w, http.StatusServiceUnavailable, "scan_timeout")
+		case ctx.Err() != nil:
+			writeFailure(w, http.StatusServiceUnavailable, "scan_canceled")
+		case err != nil:
+			writeFailure(w, http.StatusServiceUnavailable, "scan_failed", failureDetail(err))
+		default:
+			writeFailure(w, http.StatusServiceUnavailable, "invalid_results")
+		}
 		return
 	}
 	writeJSON(w, http.StatusOK, response{Results: results})
@@ -198,7 +217,7 @@ func (h *Handler) detect(w http.ResponseWriter, r *http.Request) {
 func writeJSON(w http.ResponseWriter, status int, value any) {
 	payload, err := json.Marshal(value)
 	if err != nil || len(payload) > maxResponseBytes {
-		writeFailure(w, http.StatusServiceUnavailable)
+		writeFailure(w, http.StatusServiceUnavailable, "encode_failed")
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -206,8 +225,40 @@ func writeJSON(w http.ResponseWriter, status int, value any) {
 	_, _ = w.Write(payload)
 }
 
-func writeFailure(w http.ResponseWriter, status int) {
+func logFailure(status int, reason string, detail ...string) {
+	attrs := []any{"status", status, "reason", reason}
+	if len(detail) > 0 && detail[0] != "" {
+		attrs = append(attrs, "detail", detail[0])
+	}
+	slog.Warn("privacy_inference_failed", attrs...)
+}
+
+func writeFailure(w http.ResponseWriter, status int, reason string, detail ...string) {
+	logFailure(status, reason, detail...)
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_, _ = w.Write([]byte("{\"error\":\"inference unavailable\"}\n"))
+}
+
+// failureDetail keeps local error text short and single-line so log records
+// stay bounded and cannot be split by embedded control characters.
+func failureDetail(err error) string {
+	if err == nil {
+		return ""
+	}
+	var b strings.Builder
+	for _, r := range err.Error() {
+		if unicode.IsControl(r) {
+			r = ' '
+		}
+		width := utf8.RuneLen(r)
+		if width < 0 {
+			width = utf8.RuneLen(utf8.RuneError)
+		}
+		if b.Len()+width > maxFailureDetail {
+			break
+		}
+		_, _ = b.WriteRune(r)
+	}
+	return strings.TrimSpace(b.String())
 }

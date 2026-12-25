@@ -7,6 +7,8 @@ import (
 	"mime"
 	"net/http"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/Wei-Shaw/sub2api/pkg/masking"
 	pluginv1 "github.com/Wei-Shaw/sub2api/pkg/pluginapi/v1"
@@ -107,7 +109,11 @@ func (s *Server) prepareResponse(stream pluginv1.ContentPlugin_ProcessServer, st
 	}
 	if config.config.Inference != nil {
 		engine.SetDetector(func(texts []string) ([][]masking.Detection, error) {
-			return config.detect(stream.Context(), texts, store)
+			detections, err := config.detect(stream.Context(), texts, store)
+			if err != nil {
+				s.logInferenceFailure(stream.Context(), "request", err)
+			}
+			return detections, err
 		})
 	}
 	masked, err := engine.MaskJSON(body, start.Protocol, config.config.Policy)
@@ -229,6 +235,59 @@ func (s *Server) processResponse(stream pluginv1.ContentPlugin_ProcessServer, en
 			return err
 		}
 	}
+}
+
+const maxInferenceLogDetail = 300
+
+// logInferenceFailure records why model detection failed without request or
+// response content. Detail is the typed cause, bounded and single-line.
+func (s *Server) logInferenceFailure(ctx context.Context, source string, err error) {
+	reason, detail := "unknown", ""
+	var typed *detectError
+	switch {
+	case errors.As(err, &typed):
+		reason = typed.reason
+		if typed.cause != nil {
+			detail = safeLogDetail(typed.cause.Error())
+		}
+	case errors.Is(err, context.DeadlineExceeded):
+		reason = "timeout"
+	case errors.Is(err, context.Canceled):
+		reason = "canceled"
+	default:
+		if ctx != nil {
+			switch {
+			case errors.Is(ctx.Err(), context.DeadlineExceeded):
+				reason = "timeout"
+			case errors.Is(ctx.Err(), context.Canceled):
+				reason = "canceled"
+			}
+		}
+	}
+	attrs := []any{"reason", reason}
+	if detail != "" {
+		attrs = append(attrs, "detail", detail)
+	}
+	attrs = append(attrs, "source", source)
+	s.logger.Warn("privacy_inference_failed", attrs...)
+}
+
+func safeLogDetail(text string) string {
+	var b strings.Builder
+	for _, r := range text {
+		if unicode.IsControl(r) {
+			r = ' '
+		}
+		width := utf8.RuneLen(r)
+		if width < 0 {
+			width = utf8.RuneLen(utf8.RuneError)
+		}
+		if b.Len()+width > maxInferenceLogDetail {
+			break
+		}
+		_, _ = b.WriteRune(r)
+	}
+	return strings.TrimSpace(b.String())
 }
 
 // deny records a safe, content-free diagnostic for a rejected request and

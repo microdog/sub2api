@@ -274,7 +274,19 @@ the gateway log as `plugin_log` records with the `plugin`, `stream` and
 `message` fields. Failure events use `privacy_request_denied` with a `reason`
 such as `storage_unavailable`, `inference_unavailable`,
 `unsupported_content`, `body_limit`, `policy_blocked` or `config_missing`, and
-`privacy_process_failed` for stream or protocol errors. A host-canceled stream —
+`privacy_process_failed` for stream or protocol errors.
+`privacy_inference_failed` reports a failed model inference call from both the
+plugin and the standalone worker. The plugin logs `source` (`request` or
+`preview`), a `reason` such as `generation_check_failed`, `generation_invalid`,
+`model_load_failed`, `model_session_missing`, `model_session_closed`,
+`invalid_text`, `predict_failed`, `prediction_limit`, `timeout`, `canceled` or
+`unknown`, and, when a cause exists, a bounded single-line `detail`. The worker
+logs `status` and a `reason` such as `unauthorized`, `draining`,
+`admission_limit`, `invalid_request`, `models_unsupported`,
+`generation_mismatch`, `scan_failed` (with a bounded `detail`), `scan_timeout`,
+`scan_canceled`, `invalid_results` or `encode_failed`. Detail contains only
+local transport or engine error text, never request or response content. A
+host-canceled stream —
 the client disconnected, including right after the terminal response event —
 is logged as `privacy_process_canceled` at info level and counted as `canceled`
 in the plugin status, not as a failure. `privacy_response_degraded`
@@ -283,7 +295,10 @@ restoration because they were too large or could not be decoded; those parts
 keep their placeholders instead of failing the response. Logs contain metadata
 only; request text, originals and mapping values are never logged. Set
 `PRIVACY_MASK_LOG_LEVEL=debug` for debug events. The gateway also logs rejected
-requests as `content_processing_failed` with the path, status and error type.
+requests as `content_processing_failed` with the path, status, error type and an
+internal `reason` code (for example `plugin_denied:privacy_unavailable` or
+`stream_recv:Unavailable`); the reason is diagnostic only and never sent to
+clients.
 
 For a complete local gateway, mock upstream and unsigned development package,
 use the stack in `deploy/privacy-mask-local/` (see its README).

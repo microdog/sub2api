@@ -155,7 +155,7 @@ func (s *modelSession) predict(ctx context.Context, req inference.Request, texts
 		for i, unit := range units[:count] {
 			for field := range unit.texts {
 				if !assignPrediction(output, positions[start], values[i], field, &remaining) {
-					return nil, masking.ErrDetection
+					return nil, &detectError{reason: "prediction_limit"}
 				}
 				start++
 			}
@@ -228,16 +228,23 @@ func (s *modelSession) resolvePredictions(ctx context.Context, req inference.Req
 				case <-ctx.Done():
 					return nil, ctx.Err()
 				case <-s.ctx.Done():
-					return nil, masking.ErrDetection
+					return nil, &detectError{reason: "model_session_closed"}
 				}
 			}
 		}
-		if ctx.Err() != nil || s.ctx.Err() != nil {
+		if err := ctx.Err(); err != nil {
 			s.cacheMu.Unlock()
 			if hasSlot {
 				<-s.slots
 			}
-			return nil, masking.ErrDetection
+			return nil, err
+		}
+		if s.ctx.Err() != nil {
+			s.cacheMu.Unlock()
+			if hasSlot {
+				<-s.slots
+			}
+			return nil, &detectError{reason: "model_session_closed"}
 		}
 		var work *predictionWork
 		var owned []predictionUnit
@@ -299,13 +306,13 @@ func (s *modelSession) resolvePredictions(ctx context.Context, req inference.Req
 		select {
 		case <-ref.flight.done:
 			if ref.flight.err != nil {
-				return nil, masking.ErrDetection
+				return nil, ref.flight.err
 			}
 			values[i] = ref.flight.value
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		case <-s.ctx.Done():
-			return nil, masking.ErrDetection
+			return nil, &detectError{reason: "model_session_closed"}
 		}
 	}
 	return values, nil
@@ -400,11 +407,14 @@ func (s *modelSession) scanPredictions(ctx context.Context, req inference.Reques
 		}
 	}
 	if inference.ValidateRequest(req) != nil {
-		return nil, masking.ErrDetection
+		return nil, &detectError{reason: "predict_failed", cause: masking.ErrDetection}
 	}
 	results, err := s.scanner.Scan(ctx, req)
-	if err != nil || inference.ValidateResults(req, results) != nil {
-		return nil, masking.ErrDetection
+	if err != nil {
+		return nil, err
+	}
+	if inference.ValidateResults(req, results) != nil {
+		return nil, &detectError{reason: "predict_failed", cause: masking.ErrDetection}
 	}
 	if len(units) == 1 {
 		return []*predictionSet{{Results: results}}, nil

@@ -44,7 +44,11 @@ func (s *Server) Preview(ctx context.Context, req *pluginv1.ContentPreviewReques
 		draft.configureModels(nil)
 		defer draft.models.cancel()
 		engine.SetDetector(func(texts []string) ([][]masking.Detection, error) {
-			return draft.detect(ctx, texts, nil)
+			detections, err := draft.detect(ctx, texts, nil)
+			if err != nil {
+				s.logInferenceFailure(ctx, "preview", err)
+			}
+			return detections, err
 		})
 	}
 	// A preview has no surrounding wire protocol or system instructions.

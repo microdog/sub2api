@@ -62,6 +62,28 @@ func (m *modelConfig) normalize(policy masking.Policy) error {
 	return nil
 }
 
+// detectError preserves the stage that failed while still matching
+// masking.ErrDetection, which the masking engine replaces detector errors with.
+type detectError struct {
+	reason string
+	cause  error
+}
+
+func (e *detectError) Error() string {
+	if e.cause != nil {
+		return "privacy detection failed (" + e.reason + "): " + e.cause.Error()
+	}
+	return "privacy detection failed (" + e.reason + ")"
+}
+
+func (e *detectError) Is(target error) bool {
+	return target == masking.ErrDetection
+}
+
+func (e *detectError) Unwrap() error {
+	return e.cause
+}
+
 type backend interface {
 	inference.Scanner
 	Generation(context.Context, []string) (string, error)
@@ -79,6 +101,9 @@ type modelSession struct {
 	ctx     context.Context
 	cancel  context.CancelFunc
 	scanner backend
+	// loadErr is written by load before close(ready) and read only after
+	// <-ready, so a plain field is safe without synchronization.
+	loadErr error
 	state   atomic.Pointer[string]
 
 	cache   *detectioncache.Cache[*predictionSet]
@@ -127,6 +152,7 @@ func (s *modelSession) load(m *modelConfig) {
 	scanner, err := openBackend(ctx, m, s.names)
 	cancel()
 	if err != nil {
+		s.loadErr = err
 		s.setState("unavailable")
 		close(s.ready)
 		return
@@ -156,8 +182,11 @@ func (c *settings) configureModels(previous *settings) {
 
 func (c *settings) detect(parent context.Context, texts []string, store *mappingStore) ([][]masking.Detection, error) {
 	m, session := c.config.Inference, c.models
-	if session == nil || session.ctx.Err() != nil {
-		return nil, masking.ErrDetection
+	if session == nil {
+		return nil, &detectError{reason: "model_session_missing"}
+	}
+	if session.ctx.Err() != nil {
+		return nil, &detectError{reason: "model_session_closed"}
 	}
 	ctx, cancel := context.WithTimeout(parent, time.Duration(m.TimeoutMS)*time.Millisecond)
 	defer cancel()
@@ -166,22 +195,28 @@ func (c *settings) detect(parent context.Context, texts []string, store *mapping
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	case <-session.ctx.Done():
-		return nil, masking.ErrDetection
+		return nil, &detectError{reason: "model_session_closed"}
 	case <-session.ready:
 	}
 	if session.scanner == nil {
-		return nil, masking.ErrDetection
+		return nil, &detectError{reason: "model_load_failed", cause: session.loadErr}
 	}
 	generation, err := session.scanner.Generation(ctx, session.names)
-	if err != nil || !inference.ValidDigest(generation) {
+	if err != nil {
 		if parent.Err() == nil {
 			session.setState("unavailable")
 		}
-		return nil, masking.ErrDetection
+		return nil, &detectError{reason: "generation_check_failed", cause: err}
+	}
+	if !inference.ValidDigest(generation) {
+		if parent.Err() == nil {
+			session.setState("unavailable")
+		}
+		return nil, &detectError{reason: "generation_invalid"}
 	}
 	for _, text := range texts {
 		if len(text) == 0 || len(text) > inference.MaxBytes || !utf8.ValidString(text) {
-			return nil, masking.ErrDetection
+			return nil, &detectError{reason: "invalid_text"}
 		}
 	}
 	caching := store != nil && c.config.CacheMode != "off" && len(store.cacheKey) == 32 && inference.ValidDigest(store.partition)
@@ -203,7 +238,17 @@ func (c *settings) detect(parent context.Context, texts []string, store *mapping
 		if parent.Err() == nil && ctx.Err() == nil {
 			session.setState("unavailable")
 		}
-		return nil, err
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		var typed *detectError
+		if errors.As(err, &typed) {
+			return nil, err
+		}
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return nil, err
+		}
+		return nil, &detectError{reason: "predict_failed", cause: err}
 	}
 	detections := make([][]masking.Detection, len(texts))
 	for i, spans := range predictions {
