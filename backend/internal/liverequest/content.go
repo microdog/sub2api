@@ -9,6 +9,8 @@ import (
 
 type sseEffects struct {
 	contentBytes   int64
+	textBytes      int64
+	reasoningBytes int64
 	tokens         int
 	inputTokens    int
 	hasInputTokens bool
@@ -121,18 +123,32 @@ func extractFromJSON(data []byte) sseEffects {
 		eff.contentBytes += int64(len(s))
 		eff.tokens += heuristicTokens(s)
 	}
+	addText := func(s string) {
+		if s == "" {
+			return
+		}
+		addString(s)
+		eff.textBytes += int64(len(s))
+	}
+	addReasoning := func(s string) {
+		if s == "" {
+			return
+		}
+		addString(s)
+		eff.reasoningBytes += int64(len(s))
+	}
 
 	if typ, _ := root["type"].(string); typ != "" {
 		switch typ {
 		case "content_block_delta":
 			if delta, ok := root["delta"].(map[string]any); ok {
-				addString(stringField(delta, "text"))
-				addString(stringField(delta, "thinking"))
+				addText(stringField(delta, "text"))
+				addReasoning(stringField(delta, "thinking"))
 				addString(stringField(delta, "partial_json"))
 			}
 		case "content_block_start":
 			if cb, ok := root["content_block"].(map[string]any); ok {
-				addString(stringField(cb, "text"))
+				addText(stringField(cb, "text"))
 			}
 		case "message_start":
 			if msg, ok := root["message"].(map[string]any); ok {
@@ -143,10 +159,12 @@ func extractFromJSON(data []byte) sseEffects {
 					eff.hasInputTokens = true
 				}
 			}
-		case "response.output_text.delta",
-			"response.reasoning_summary_text.delta",
-			"response.reasoning_text.delta",
-			"response.function_call_arguments.delta":
+		case "response.output_text.delta":
+			addText(stringField(root, "delta"))
+		case "response.reasoning_summary_text.delta",
+			"response.reasoning_text.delta":
+			addReasoning(stringField(root, "delta"))
+		case "response.function_call_arguments.delta":
 			addString(stringField(root, "delta"))
 		}
 	}
@@ -161,9 +179,9 @@ func extractFromJSON(data []byte) sseEffects {
 			if !ok {
 				continue
 			}
-			addString(stringField(delta, "content"))
-			addString(stringField(delta, "reasoning_content"))
-			addString(stringField(delta, "reasoning"))
+			addText(stringField(delta, "content"))
+			addReasoning(stringField(delta, "reasoning_content"))
+			addReasoning(stringField(delta, "reasoning"))
 			if tcs, ok := delta["tool_calls"].([]any); ok {
 				for _, tc := range tcs {
 					tcm, ok := tc.(map[string]any)
@@ -198,7 +216,11 @@ func extractFromJSON(data []byte) sseEffects {
 				if !ok {
 					continue
 				}
-				addString(stringField(pm, "text"))
+				if thought, _ := pm["thought"].(bool); thought {
+					addReasoning(stringField(pm, "text"))
+				} else {
+					addText(stringField(pm, "text"))
+				}
 				if fc, ok := pm["functionCall"].(map[string]any); ok {
 					addString(stringField(fc, "name"))
 					if args, ok := fc["args"]; ok && args != nil {

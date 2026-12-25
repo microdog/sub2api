@@ -36,6 +36,7 @@ type openaiStreamingResult struct {
 	usage            *OpenAIUsage
 	firstTokenMs     *int
 	responseID       string
+	stopReason       string
 	imageCount       int
 	imageOutputSizes []string
 	searchCount      int
@@ -45,6 +46,7 @@ type openaiNonStreamingResult struct {
 	*OpenAIUsage
 	usage            *OpenAIUsage
 	responseID       string
+	stopReason       string
 	imageCount       int
 	imageOutputSizes []string
 	searchCount      int
@@ -257,6 +259,7 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 	sawBareError := false
 	sawResponseFailed := false
 	terminalEventType := ""
+	stopReason := ""
 	responsesSemanticOutputSeen := false
 	capacityFailoverSuppressedLogged := false
 	failedMessage := ""
@@ -365,6 +368,7 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 			usage:            usage,
 			firstTokenMs:     firstTokenMs,
 			responseID:       responseID,
+			stopReason:       stopReason,
 			imageCount:       imageCounter.Count(),
 			imageOutputSizes: imageCounter.Sizes(),
 			searchCount:      searchCounter,
@@ -578,6 +582,8 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 				terminalEventType = eventType
 				if strings.TrimSpace(data) == "[DONE]" {
 					terminalEventType = "[DONE]"
+				} else if reason := openAIResponsesStopReasonFromEventPayload(dataBytes); reason != "" {
+					stopReason = reason
 				}
 			}
 			if responseID == "" {
@@ -1406,6 +1412,10 @@ func mergeOpenAIUsageNonZero(dst *OpenAIUsage, src OpenAIUsage) {
 	if src.ImageOutputTokens > 0 {
 		dst.ImageOutputTokens = src.ImageOutputTokens
 	}
+	if src.HasReasoningTokens {
+		dst.ReasoningTokens = src.ReasoningTokens
+		dst.HasReasoningTokens = true
+	}
 }
 
 func openAIUsageHasTokens(usage *OpenAIUsage) bool {
@@ -1763,10 +1773,20 @@ func openAIUsageFromGJSON(value gjson.Result) (OpenAIUsage, bool) {
 	}
 	// xAI reports visible output separately from reasoning_tokens; OpenAI
 	// folds reasoning into completion/output. Use total_tokens to tell them apart.
-	reasoningTokens := max(int(firstPositiveGJSONInt(
+	reasoningFields := []gjson.Result{
 		value.Get("completion_tokens_details.reasoning_tokens"),
 		value.Get("output_tokens_details.reasoning_tokens"),
-	)), 0)
+	}
+	// Fold on the first positive value (the long-standing xAI rule); presence
+	// only records whether either field was reported as a JSON number.
+	reasoningTokens := max(firstPositiveGJSONInt(reasoningFields...), 0)
+	reasoningReported := false
+	for _, field := range reasoningFields {
+		if field.Type == gjson.Number {
+			reasoningReported = true
+			break
+		}
+	}
 	if reasoningTokens > 0 {
 		outputTokens = xai.IncludeIndependentReasoningTokens(
 			inputTokens, outputTokens, value.Get("total_tokens").Int(), int64(reasoningTokens),
@@ -1786,7 +1806,7 @@ func openAIUsageFromGJSON(value gjson.Result) (OpenAIUsage, bool) {
 		value.Get("input_tokens_details.image_tokens"),
 		value.Get("prompt_tokens_details.image_tokens"),
 	)
-	return OpenAIUsage{
+	usage := OpenAIUsage{
 		InputTokens:                 int(inputTokens),
 		ImageInputTokens:            imageInputTokens,
 		OutputTokens:                int(outputTokens),
@@ -1795,7 +1815,71 @@ func openAIUsageFromGJSON(value gjson.Result) (OpenAIUsage, bool) {
 		CacheCreation12hInputTokens: cache12h,
 		CacheReadInputTokens:        cacheReadTokens,
 		ImageOutputTokens:           int(imageOutputTokens),
-	}, true
+	}
+	if reasoningReported {
+		usage.ReasoningTokens = reasoningTokens
+		usage.HasReasoningTokens = true
+	}
+	return usage, true
+}
+
+// openAIResponsesStopReasonFromGJSON returns the raw terminal reason of a
+// Responses response object: incomplete_details.reason when present, else status.
+func openAIResponsesStopReasonFromGJSON(response gjson.Result) string {
+	if !response.Exists() || !response.IsObject() {
+		return ""
+	}
+	if reason := strings.TrimSpace(response.Get("incomplete_details.reason").String()); reason != "" {
+		return reason
+	}
+	return strings.TrimSpace(response.Get("status").String())
+}
+
+// openAIResponsesStopReasonFromJSONBytes handles both a plain Responses response
+// body and a Responses SSE event payload ({"type":...,"response":{...}}).
+func openAIResponsesStopReasonFromJSONBytes(body []byte) string {
+	if len(body) == 0 || !gjson.ValidBytes(body) {
+		return ""
+	}
+	root := gjson.ParseBytes(body)
+	if reason := openAIResponsesStopReasonFromGJSON(root); reason != "" {
+		return reason
+	}
+	return openAIResponsesStopReasonFromGJSON(root.Get("response"))
+}
+
+// openAIResponsesStopReasonFromEventPayload extracts the terminal reason from an
+// SSE event payload whose response object is nested under "response".
+func openAIResponsesStopReasonFromEventPayload(payload []byte) string {
+	return openAIResponsesStopReasonFromJSONBytes(payload)
+}
+
+// openAIChatCompletionsStopReasonFromJSONBytes returns the first non-empty
+// choices[].finish_reason in a Chat Completions response or chunk.
+func openAIChatCompletionsStopReasonFromJSONBytes(body []byte) string {
+	if len(body) == 0 || !gjson.ValidBytes(body) {
+		return ""
+	}
+	root := gjson.ParseBytes(body)
+	if reason := openAIChatCompletionsStopReasonFromGJSON(root); reason != "" {
+		return reason
+	}
+	if data := root.Get("data"); data.IsObject() {
+		return openAIChatCompletionsStopReasonFromGJSON(data)
+	}
+	return ""
+}
+
+func openAIChatCompletionsStopReasonFromGJSON(root gjson.Result) string {
+	if !root.Exists() || !root.IsObject() {
+		return ""
+	}
+	for _, choice := range root.Get("choices").Array() {
+		if reason := strings.TrimSpace(choice.Get("finish_reason").String()); reason != "" {
+			return reason
+		}
+	}
+	return ""
 }
 
 func openAICacheReadTokensFromUsage(value gjson.Result) int {
@@ -1970,6 +2054,7 @@ func (s *OpenAIGatewayService) handleNonStreamingResponse(ctx context.Context, r
 		OpenAIUsage:      usage,
 		usage:            usage,
 		responseID:       extractOpenAIResponseIDFromJSONBytes(body),
+		stopReason:       openAIResponsesStopReasonFromJSONBytes(body),
 		imageCount:       countOpenAIResponseImageOutputsFromJSONBytes(body),
 		imageOutputSizes: collectOpenAIResponseImageOutputSizesFromJSONBytes(body),
 		searchCount:      countGrokNativeSearchCallsFromJSONBytes(body),
@@ -2088,10 +2173,15 @@ func (s *OpenAIGatewayService) handleSSEToJSON(resp *http.Response, c *gin.Conte
 		c.Data(resp.StatusCode, contentType, body)
 	}
 
+	stopReason := openAIResponsesStopReasonFromJSONBytes(body)
+	if !ok {
+		stopReason = openAIResponsesStopReasonFromJSONBytes(terminalPayload)
+	}
 	return &openaiNonStreamingResult{
 		OpenAIUsage:      usage,
 		usage:            usage,
 		responseID:       extractOpenAIResponseIDFromJSONBytes(body),
+		stopReason:       stopReason,
 		imageCount:       countOpenAIImageOutputsFromSSEBody(bodyText),
 		imageOutputSizes: collectOpenAIImageOutputSizesFromSSEBody(bodyText),
 		searchCount:      countGrokNativeSearchCallsFromSSEBody(bodyText),

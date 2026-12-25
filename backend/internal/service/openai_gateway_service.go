@@ -245,6 +245,13 @@ type OpenAIUsage struct {
 	HasBillingServiceTier bool   `json:"-"`
 
 	cacheCreationInputTokensPresent bool
+
+	// ReasoningTokens is the raw reasoning token count reported by the upstream
+	// (completion_tokens_details.reasoning_tokens or
+	// output_tokens_details.reasoning_tokens) before any xAI output folding.
+	// HasReasoningTokens distinguishes an explicit 0 from an absent field.
+	ReasoningTokens    int  `json:"-"`
+	HasReasoningTokens bool `json:"-"`
 }
 
 // OpenAIForwardResult represents the result of forwarding
@@ -290,6 +297,10 @@ type OpenAIForwardResult struct {
 	RequestedReasoningEffort *string
 	Stream                   bool
 	OpenAIWSMode             bool
+	// StopReason is the raw terminal reason reported by the upstream:
+	// Chat Completions finish_reason, or Responses incomplete_details.reason
+	// falling back to status. Empty when not observed.
+	StopReason string
 	// UpstreamTerminalEvent is the normalized terminal event observed on an
 	// upstream Responses WebSocket turn. Empty preserves legacy/non-WS success.
 	UpstreamTerminalEvent string

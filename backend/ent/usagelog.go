@@ -95,6 +95,22 @@ type UsageLog struct {
 	DurationMs *int `json:"duration_ms,omitempty"`
 	// FirstTokenMs holds the value of the "first_token_ms" field.
 	FirstTokenMs *int `json:"first_token_ms,omitempty"`
+	// TtfbMs holds the value of the "ttfb_ms" field.
+	TtfbMs *int `json:"ttfb_ms,omitempty"`
+	// FirstTextMs holds the value of the "first_text_ms" field.
+	FirstTextMs *int `json:"first_text_ms,omitempty"`
+	// FirstReasoningMs holds the value of the "first_reasoning_ms" field.
+	FirstReasoningMs *int `json:"first_reasoning_ms,omitempty"`
+	// RequestBytes holds the value of the "request_bytes" field.
+	RequestBytes *int64 `json:"request_bytes,omitempty"`
+	// ResponseBytes holds the value of the "response_bytes" field.
+	ResponseBytes *int64 `json:"response_bytes,omitempty"`
+	// UpstreamBytes holds the value of the "upstream_bytes" field.
+	UpstreamBytes *int64 `json:"upstream_bytes,omitempty"`
+	// ReasoningTokens holds the value of the "reasoning_tokens" field.
+	ReasoningTokens *int `json:"reasoning_tokens,omitempty"`
+	// StopReason holds the value of the "stop_reason" field.
+	StopReason *string `json:"stop_reason,omitempty"`
 	// UserAgent holds the value of the "user_agent" field.
 	UserAgent *string `json:"user_agent,omitempty"`
 	// IPAddress holds the value of the "ip_address" field.
@@ -210,9 +226,9 @@ func (*UsageLog) scanValues(columns []string) ([]any, error) {
 			values[i] = new(sql.NullBool)
 		case usagelog.FieldInputCost, usagelog.FieldOutputCost, usagelog.FieldCacheCreationCost, usagelog.FieldCacheReadCost, usagelog.FieldTotalCost, usagelog.FieldActualCost, usagelog.FieldRateMultiplier, usagelog.FieldAccountRateMultiplier:
 			values[i] = new(sql.NullFloat64)
-		case usagelog.FieldID, usagelog.FieldUserID, usagelog.FieldAPIKeyID, usagelog.FieldAccountID, usagelog.FieldChannelID, usagelog.FieldGroupID, usagelog.FieldSubscriptionID, usagelog.FieldInputTokens, usagelog.FieldOutputTokens, usagelog.FieldCacheCreationTokens, usagelog.FieldCacheReadTokens, usagelog.FieldCacheCreation5mTokens, usagelog.FieldCacheCreation1hTokens, usagelog.FieldCacheCreation30mTokens, usagelog.FieldCacheCreation12hTokens, usagelog.FieldBillingType, usagelog.FieldDurationMs, usagelog.FieldFirstTokenMs, usagelog.FieldImageCount, usagelog.FieldVideoCount, usagelog.FieldVideoDurationSeconds:
+		case usagelog.FieldID, usagelog.FieldUserID, usagelog.FieldAPIKeyID, usagelog.FieldAccountID, usagelog.FieldChannelID, usagelog.FieldGroupID, usagelog.FieldSubscriptionID, usagelog.FieldInputTokens, usagelog.FieldOutputTokens, usagelog.FieldCacheCreationTokens, usagelog.FieldCacheReadTokens, usagelog.FieldCacheCreation5mTokens, usagelog.FieldCacheCreation1hTokens, usagelog.FieldCacheCreation30mTokens, usagelog.FieldCacheCreation12hTokens, usagelog.FieldBillingType, usagelog.FieldDurationMs, usagelog.FieldFirstTokenMs, usagelog.FieldTtfbMs, usagelog.FieldFirstTextMs, usagelog.FieldFirstReasoningMs, usagelog.FieldRequestBytes, usagelog.FieldResponseBytes, usagelog.FieldUpstreamBytes, usagelog.FieldReasoningTokens, usagelog.FieldImageCount, usagelog.FieldVideoCount, usagelog.FieldVideoDurationSeconds:
 			values[i] = new(sql.NullInt64)
-		case usagelog.FieldRequestID, usagelog.FieldModel, usagelog.FieldRequestedModel, usagelog.FieldUpstreamModel, usagelog.FieldUpstreamResponseModel, usagelog.FieldModelMappingChain, usagelog.FieldBillingTier, usagelog.FieldBillingMode, usagelog.FieldUserAgent, usagelog.FieldIPAddress, usagelog.FieldImageSize, usagelog.FieldImageInputSize, usagelog.FieldImageOutputSize, usagelog.FieldImageSizeSource, usagelog.FieldVideoResolution:
+		case usagelog.FieldRequestID, usagelog.FieldModel, usagelog.FieldRequestedModel, usagelog.FieldUpstreamModel, usagelog.FieldUpstreamResponseModel, usagelog.FieldModelMappingChain, usagelog.FieldBillingTier, usagelog.FieldBillingMode, usagelog.FieldStopReason, usagelog.FieldUserAgent, usagelog.FieldIPAddress, usagelog.FieldImageSize, usagelog.FieldImageInputSize, usagelog.FieldImageOutputSize, usagelog.FieldImageSizeSource, usagelog.FieldVideoResolution:
 			values[i] = new(sql.NullString)
 		case usagelog.FieldCreatedAt:
 			values[i] = new(sql.NullTime)
@@ -465,6 +481,62 @@ func (_m *UsageLog) assignValues(columns []string, values []any) error {
 			} else if value.Valid {
 				_m.FirstTokenMs = new(int)
 				*_m.FirstTokenMs = int(value.Int64)
+			}
+		case usagelog.FieldTtfbMs:
+			if value, ok := values[i].(*sql.NullInt64); !ok {
+				return fmt.Errorf("unexpected type %T for field ttfb_ms", values[i])
+			} else if value.Valid {
+				_m.TtfbMs = new(int)
+				*_m.TtfbMs = int(value.Int64)
+			}
+		case usagelog.FieldFirstTextMs:
+			if value, ok := values[i].(*sql.NullInt64); !ok {
+				return fmt.Errorf("unexpected type %T for field first_text_ms", values[i])
+			} else if value.Valid {
+				_m.FirstTextMs = new(int)
+				*_m.FirstTextMs = int(value.Int64)
+			}
+		case usagelog.FieldFirstReasoningMs:
+			if value, ok := values[i].(*sql.NullInt64); !ok {
+				return fmt.Errorf("unexpected type %T for field first_reasoning_ms", values[i])
+			} else if value.Valid {
+				_m.FirstReasoningMs = new(int)
+				*_m.FirstReasoningMs = int(value.Int64)
+			}
+		case usagelog.FieldRequestBytes:
+			if value, ok := values[i].(*sql.NullInt64); !ok {
+				return fmt.Errorf("unexpected type %T for field request_bytes", values[i])
+			} else if value.Valid {
+				_m.RequestBytes = new(int64)
+				*_m.RequestBytes = value.Int64
+			}
+		case usagelog.FieldResponseBytes:
+			if value, ok := values[i].(*sql.NullInt64); !ok {
+				return fmt.Errorf("unexpected type %T for field response_bytes", values[i])
+			} else if value.Valid {
+				_m.ResponseBytes = new(int64)
+				*_m.ResponseBytes = value.Int64
+			}
+		case usagelog.FieldUpstreamBytes:
+			if value, ok := values[i].(*sql.NullInt64); !ok {
+				return fmt.Errorf("unexpected type %T for field upstream_bytes", values[i])
+			} else if value.Valid {
+				_m.UpstreamBytes = new(int64)
+				*_m.UpstreamBytes = value.Int64
+			}
+		case usagelog.FieldReasoningTokens:
+			if value, ok := values[i].(*sql.NullInt64); !ok {
+				return fmt.Errorf("unexpected type %T for field reasoning_tokens", values[i])
+			} else if value.Valid {
+				_m.ReasoningTokens = new(int)
+				*_m.ReasoningTokens = int(value.Int64)
+			}
+		case usagelog.FieldStopReason:
+			if value, ok := values[i].(*sql.NullString); !ok {
+				return fmt.Errorf("unexpected type %T for field stop_reason", values[i])
+			} else if value.Valid {
+				_m.StopReason = new(string)
+				*_m.StopReason = value.String
 			}
 		case usagelog.FieldUserAgent:
 			if value, ok := values[i].(*sql.NullString); !ok {
@@ -747,6 +819,46 @@ func (_m *UsageLog) String() string {
 	if v := _m.FirstTokenMs; v != nil {
 		builder.WriteString("first_token_ms=")
 		builder.WriteString(fmt.Sprintf("%v", *v))
+	}
+	builder.WriteString(", ")
+	if v := _m.TtfbMs; v != nil {
+		builder.WriteString("ttfb_ms=")
+		builder.WriteString(fmt.Sprintf("%v", *v))
+	}
+	builder.WriteString(", ")
+	if v := _m.FirstTextMs; v != nil {
+		builder.WriteString("first_text_ms=")
+		builder.WriteString(fmt.Sprintf("%v", *v))
+	}
+	builder.WriteString(", ")
+	if v := _m.FirstReasoningMs; v != nil {
+		builder.WriteString("first_reasoning_ms=")
+		builder.WriteString(fmt.Sprintf("%v", *v))
+	}
+	builder.WriteString(", ")
+	if v := _m.RequestBytes; v != nil {
+		builder.WriteString("request_bytes=")
+		builder.WriteString(fmt.Sprintf("%v", *v))
+	}
+	builder.WriteString(", ")
+	if v := _m.ResponseBytes; v != nil {
+		builder.WriteString("response_bytes=")
+		builder.WriteString(fmt.Sprintf("%v", *v))
+	}
+	builder.WriteString(", ")
+	if v := _m.UpstreamBytes; v != nil {
+		builder.WriteString("upstream_bytes=")
+		builder.WriteString(fmt.Sprintf("%v", *v))
+	}
+	builder.WriteString(", ")
+	if v := _m.ReasoningTokens; v != nil {
+		builder.WriteString("reasoning_tokens=")
+		builder.WriteString(fmt.Sprintf("%v", *v))
+	}
+	builder.WriteString(", ")
+	if v := _m.StopReason; v != nil {
+		builder.WriteString("stop_reason=")
+		builder.WriteString(*v)
 	}
 	builder.WriteString(", ")
 	if v := _m.UserAgent; v != nil {

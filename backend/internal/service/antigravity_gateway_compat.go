@@ -467,6 +467,7 @@ func (s *AntigravityGatewayService) consumeAntigravityCompatResponse(
 		Stream:                        call.request.clientStream,
 		Duration:                      time.Since(call.request.startTime),
 		FirstTokenMs:                  streamResult.firstTokenMs,
+		StopReason:                    claudeUsageStopReason(streamResult.usage),
 		ReasoningEffort:               call.request.reasoningEffort,
 		ClientDisconnect:              streamResult.clientDisconnect,
 	}, nil

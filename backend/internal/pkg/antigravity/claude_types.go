@@ -149,6 +149,13 @@ type ClaudeUsage struct {
 	CacheCreationInputTokens int `json:"cache_creation_input_tokens,omitempty"`
 	CacheReadInputTokens     int `json:"cache_read_input_tokens,omitempty"`
 	ImageOutputTokens        int `json:"image_output_tokens,omitempty"`
+
+	// ThoughtsTokens 是上游原始上报的 thoughtsTokenCount（折叠进 OutputTokens 前），
+	// 仅用于计费遥测，不参与响应序列化。
+	ThoughtsTokens        int  `json:"-"`
+	ThoughtsTokensPresent bool `json:"-"`
+	// RawStopReason 是上游原始结束原因（Gemini finishReason 或 promptFeedback.blockReason）；空表示未观测到。
+	RawStopReason string `json:"-"`
 }
 
 // ClaudeError Claude 错误响应

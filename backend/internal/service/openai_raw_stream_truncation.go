@@ -36,6 +36,9 @@ type openAIRawStreamTerminalState struct {
 	sawDone         bool
 	sawUsage        bool
 	sawFinishReason bool
+	// finishReason keeps the first non-empty choices[].finish_reason so the
+	// usage row records the raw upstream stop reason.
+	finishReason string
 }
 
 // ObserveDataLine 从单行 SSE `data:` 载荷中提取终止信号。payload 需已 TrimSpace。
@@ -56,8 +59,9 @@ func (t *openAIRawStreamTerminalState) ObserveDataLine(payload string) {
 	}
 	for _, choice := range gjson.Get(payload, "choices").Array() {
 		// finish_reason 为 null 时 String() 返回空串，不算终止。
-		if strings.TrimSpace(choice.Get("finish_reason").String()) != "" {
+		if reason := strings.TrimSpace(choice.Get("finish_reason").String()); reason != "" {
 			t.sawFinishReason = true
+			t.finishReason = reason
 			return
 		}
 	}
@@ -66,6 +70,14 @@ func (t *openAIRawStreamTerminalState) ObserveDataLine(payload string) {
 // Terminated 表示上游给出过终止信号。
 func (t *openAIRawStreamTerminalState) Terminated() bool {
 	return t != nil && (t.sawDone || t.sawUsage || t.sawFinishReason)
+}
+
+// FinishReason 返回观测到的首个非空 finish_reason。
+func (t *openAIRawStreamTerminalState) FinishReason() string {
+	if t == nil {
+		return ""
+	}
+	return t.finishReason
 }
 
 // IsTruncated 判定上游是否在任何终止信号之前结束。clientOutputStarted 用于放行

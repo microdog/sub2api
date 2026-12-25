@@ -125,6 +125,8 @@ func geminiResponseToResponses(
 				usageMap["cache_read_input_tokens"] = usage.CacheReadInputTokens
 			}
 		}
+	} else {
+		mergeGeminiTelemetryUsage(usage, usageOverride)
 	}
 
 	claudeBytes, err := json.Marshal(claudeRespMap)

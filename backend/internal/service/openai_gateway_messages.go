@@ -764,6 +764,7 @@ func (s *OpenAIGatewayService) handleAnthropicBufferedStreamingResponse(
 		UpstreamResponseModelConflict: observedUpstreamResponseModelConflict(c),
 		UpstreamResponseServiceTier:   observedUpstreamResponseServiceTier(c),
 		Stream:                        false,
+		StopReason:                    openAIResponsesStopReasonFromResponse(finalResponse),
 		Duration:                      time.Since(startTime),
 	}
 	// Grok /v1/messages uses Responses upstream; count native search for surcharge.
@@ -1116,6 +1117,7 @@ func (s *OpenAIGatewayService) handleAnthropicStreamingResponse(
 	var streamFailoverErr error
 	var streamNonFailoverErr error
 	terminalEventType := ""
+	stopReason := ""
 	searchCount := 0
 	streamSearchSeen := make(map[string]struct{})
 	countSearch := account != nil && account.IsGrok()
@@ -1154,6 +1156,7 @@ func (s *OpenAIGatewayService) handleAnthropicStreamingResponse(
 			UpstreamResponseModelConflict: observedUpstreamResponseModelConflict(c),
 			UpstreamResponseServiceTier:   observedUpstreamResponseServiceTier(c),
 			Stream:                        true,
+			StopReason:                    stopReason,
 			Duration:                      time.Since(startTime),
 			FirstTokenMs:                  firstTokenMs,
 			ClientDisconnect:              clientDisconnected,
@@ -1221,6 +1224,9 @@ func (s *OpenAIGatewayService) handleAnthropicStreamingResponse(
 		isTerminalEvent := isOpenAICompatResponsesTerminalEvent(eventType) || isBareErrorEvent
 		if isTerminalEvent {
 			terminalEventType = eventType
+			if reason := openAIResponsesStopReasonFromJSONBytes([]byte(payload)); reason != "" {
+				stopReason = reason
+			}
 			if event.Usage != nil {
 				usage = copyOpenAIUsageFromResponsesUsage(event.Usage)
 			}
@@ -1629,5 +1635,23 @@ func copyOpenAIUsageFromResponsesUsage(usage *apicompat.ResponsesUsage) OpenAIUs
 	if usage.InputTokensDetails != nil {
 		result.CacheReadInputTokens = usage.InputTokensDetails.CachedTokens
 	}
+	if usage.OutputTokensDetails != nil {
+		result.ReasoningTokens = max(usage.OutputTokensDetails.ReasoningTokens, 0)
+		result.HasReasoningTokens = true
+	}
 	return result
+}
+
+// openAIResponsesStopReasonFromResponse returns the raw terminal reason from a
+// decoded Responses response: incomplete_details.reason when present, else status.
+func openAIResponsesStopReasonFromResponse(resp *apicompat.ResponsesResponse) string {
+	if resp == nil {
+		return ""
+	}
+	if resp.IncompleteDetails != nil {
+		if reason := strings.TrimSpace(resp.IncompleteDetails.Reason); reason != "" {
+			return reason
+		}
+	}
+	return strings.TrimSpace(resp.Status)
 }

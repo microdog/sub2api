@@ -306,6 +306,8 @@ type ccStreamScanState struct {
 	FirstTokenMs *int
 	// SawDone 表示上游发出了 [DONE] 哨兵。
 	SawDone bool
+	// StopReason 是首个非空 choices[].finish_reason。
+	StopReason string
 	// Err 为 scanner 读错误或读间隔超时 errAnthropicNativeStreamIdle（客户端
 	// context 取消不属于此类，会原样带出）。
 	// 非 nil 时调用方必须跳过 finalize 并返回 usage-incomplete 错误，避免
@@ -372,6 +374,16 @@ func (s *OpenAIGatewayService) scanCCStream(
 			ms := int(time.Since(startTime).Milliseconds())
 			st.FirstTokenMs = &ms
 		}
+		if st.StopReason == "" {
+			for _, choice := range chunk.Choices {
+				if choice.FinishReason != nil {
+					if reason := strings.TrimSpace(*choice.FinishReason); reason != "" {
+						st.StopReason = reason
+						break
+					}
+				}
+			}
+		}
 		emit(&chunk)
 		return false
 	}
@@ -430,6 +442,20 @@ func logCCStreamMissingDoneSentinel(logPrefix, requestID string) {
 	logger.L().Debug(logPrefix+": upstream stream ended without done sentinel",
 		zap.String("request_id", requestID),
 	)
+}
+
+// openAIChatCompletionsStopReasonFromResponse returns the first non-empty
+// choices[].finish_reason from a decoded Chat Completions response.
+func openAIChatCompletionsStopReasonFromResponse(resp *apicompat.ChatCompletionsResponse) string {
+	if resp == nil {
+		return ""
+	}
+	for _, choice := range resp.Choices {
+		if reason := strings.TrimSpace(choice.FinishReason); reason != "" {
+			return reason
+		}
+	}
+	return ""
 }
 
 // readCCUpstreamJSONResponse 读取并解析 CC 非流式 JSON 响应，失败时以调用方

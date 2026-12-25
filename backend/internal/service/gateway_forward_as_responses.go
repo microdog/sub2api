@@ -571,6 +571,9 @@ func (s *GatewayService) handleResponsesBufferedStreamingResponse(
 		if event.Type == "message_start" && event.Message != nil {
 			finalResp = event.Message
 			mergeAnthropicUsage(&usage, event.Message.Usage)
+			if reason := apicompat.AnthropicStopReasonString(event.Message.StopReason); reason != "" {
+				usage.stopReason = reason
+			}
 		}
 
 		// message_delta carries final usage and stop_reason
@@ -578,8 +581,11 @@ func (s *GatewayService) handleResponsesBufferedStreamingResponse(
 			if event.Usage != nil {
 				mergeAnthropicUsage(&usage, *event.Usage)
 			}
-			if event.Delta != nil && event.Delta.StopReason != "" && finalResp != nil {
-				finalResp.StopReason = apicompat.AnthropicStopReasonPtr(event.Delta.StopReason)
+			if event.Delta != nil && event.Delta.StopReason != "" {
+				usage.stopReason = event.Delta.StopReason
+				if finalResp != nil {
+					finalResp.StopReason = apicompat.AnthropicStopReasonPtr(event.Delta.StopReason)
+				}
 			}
 		}
 
@@ -627,7 +633,8 @@ func (s *GatewayService) handleResponsesBufferedStreamingResponse(
 			UpstreamResponseServiceTier:   observer.ServiceTier(),
 			RequestID:                     requestID, UpstreamHeaders: resp.Header, Usage: usage,
 			Model: originalModel, UpstreamModel: mappedModel, ReasoningEffort: reasoningEffort,
-			Duration: time.Since(startTime),
+			StopReason: usage.stopReason,
+			Duration:   time.Since(startTime),
 		}, failure.err
 	}
 
@@ -676,6 +683,7 @@ func (s *GatewayService) handleResponsesBufferedStreamingResponse(
 		Model:                         originalModel,
 		UpstreamModel:                 mappedModel,
 		ReasoningEffort:               reasoningEffort,
+		StopReason:                    usage.stopReason,
 		Stream:                        false,
 		Duration:                      time.Since(startTime),
 	}, nil
@@ -728,6 +736,7 @@ func (s *GatewayService) handleResponsesStreamingResponse(
 			Model:                         originalModel,
 			UpstreamModel:                 mappedModel,
 			ReasoningEffort:               reasoningEffort,
+			StopReason:                    usage.stopReason,
 			Stream:                        true,
 			Duration:                      time.Since(startTime),
 			FirstTokenMs:                  firstTokenMs,
@@ -744,12 +753,20 @@ func (s *GatewayService) handleResponsesStreamingResponse(
 		}
 
 		// Extract usage from message_delta
-		if event.Type == "message_delta" && event.Usage != nil {
-			mergeAnthropicUsage(&usage, *event.Usage)
+		if event.Type == "message_delta" {
+			if event.Usage != nil {
+				mergeAnthropicUsage(&usage, *event.Usage)
+			}
+			if event.Delta != nil && event.Delta.StopReason != "" {
+				usage.stopReason = event.Delta.StopReason
+			}
 		}
 		// Also capture usage from message_start
 		if event.Type == "message_start" && event.Message != nil {
 			mergeAnthropicUsage(&usage, event.Message.Usage)
+			if reason := apicompat.AnthropicStopReasonString(event.Message.StopReason); reason != "" {
+				usage.stopReason = reason
+			}
 		}
 		if stream.clientDisconnected {
 			return

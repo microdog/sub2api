@@ -40,11 +40,14 @@ type StreamingProcessor struct {
 	dropTextSignatures bool
 
 	// 累计 usage
-	inputTokens       int
-	outputTokens      int
-	cacheReadTokens   int
-	imageOutputTokens int
-	hasContent        bool
+	inputTokens           int
+	outputTokens          int
+	cacheReadTokens       int
+	imageOutputTokens     int
+	thoughtsTokens        int
+	thoughtsTokensPresent bool
+	rawStopReason         string
+	hasContent            bool
 
 	promptBlocked bool
 	// visibleContent 表示已开始过 text 或 tool_use 块（思考块不算）。
@@ -148,6 +151,10 @@ func (p *StreamingProcessor) ProcessLine(line string) []byte {
 		p.outputTokens = geminiResp.UsageMetadata.CandidatesTokenCount + geminiResp.UsageMetadata.ThoughtsTokenCount
 		p.cacheReadTokens = cached
 		p.imageOutputTokens = geminiResp.UsageMetadata.ImageOutputTokens()
+		if thoughts, present := geminiResp.UsageMetadata.ReportedThoughtsTokens(); present {
+			p.thoughtsTokens = thoughts
+			p.thoughtsTokensPresent = true
+		}
 	}
 
 	if p.streamFailed {
@@ -168,6 +175,9 @@ func (p *StreamingProcessor) ProcessLine(line string) []byte {
 	// 检查是否结束
 	if len(geminiResp.Candidates) > 0 {
 		finishReason := geminiResp.Candidates[0].FinishReason
+		if finishReason != "" {
+			p.rawStopReason = finishReason
+		}
 		if finishReason == "MALFORMED_FUNCTION_CALL" {
 			log.Printf("[Antigravity] MALFORMED_FUNCTION_CALL detected in stream for model %s", p.originalModel)
 			if geminiResp.Candidates[0].Content != nil {
@@ -182,6 +192,9 @@ func (p *StreamingProcessor) ProcessLine(line string) []byte {
 	}
 	if geminiResp.promptBlocked() {
 		p.promptBlocked = true
+		if p.rawStopReason == "" {
+			p.rawStopReason = geminiResp.PromptFeedback.BlockReason
+		}
 		_, _ = result.Write(p.emitFinish(geminiResp.PromptFeedback.BlockReason))
 	}
 
@@ -193,10 +206,13 @@ func (p *StreamingProcessor) ProcessLine(line string) []byte {
 // 则不补发任何结束事件，防止客户端收到没有 message_start 的残缺流。
 func (p *StreamingProcessor) Finish() ([]byte, *ClaudeUsage) {
 	usage := &ClaudeUsage{
-		InputTokens:          p.inputTokens,
-		OutputTokens:         p.outputTokens,
-		CacheReadInputTokens: p.cacheReadTokens,
-		ImageOutputTokens:    p.imageOutputTokens,
+		InputTokens:           p.inputTokens,
+		OutputTokens:          p.outputTokens,
+		CacheReadInputTokens:  p.cacheReadTokens,
+		ImageOutputTokens:     p.imageOutputTokens,
+		ThoughtsTokens:        p.thoughtsTokens,
+		ThoughtsTokensPresent: p.thoughtsTokensPresent,
+		RawStopReason:         p.rawStopReason,
 	}
 
 	if !p.messageStartSent {
@@ -234,6 +250,7 @@ func (p *StreamingProcessor) emitMessageStart(v1Resp *V1InternalResponse) []byte
 		usage.OutputTokens = v1Resp.Response.UsageMetadata.CandidatesTokenCount + v1Resp.Response.UsageMetadata.ThoughtsTokenCount
 		usage.CacheReadInputTokens = cached
 		usage.ImageOutputTokens = v1Resp.Response.UsageMetadata.ImageOutputTokens()
+		usage.ThoughtsTokens, usage.ThoughtsTokensPresent = v1Resp.Response.UsageMetadata.ReportedThoughtsTokens()
 	}
 
 	responseID := v1Resp.ResponseID
@@ -591,10 +608,13 @@ func (p *StreamingProcessor) emitFinish(finishReason string) []byte {
 	}
 
 	usage := ClaudeUsage{
-		InputTokens:          p.inputTokens,
-		OutputTokens:         p.outputTokens,
-		CacheReadInputTokens: p.cacheReadTokens,
-		ImageOutputTokens:    p.imageOutputTokens,
+		InputTokens:           p.inputTokens,
+		OutputTokens:          p.outputTokens,
+		CacheReadInputTokens:  p.cacheReadTokens,
+		ImageOutputTokens:     p.imageOutputTokens,
+		ThoughtsTokens:        p.thoughtsTokens,
+		ThoughtsTokensPresent: p.thoughtsTokensPresent,
+		RawStopReason:         p.rawStopReason,
 	}
 
 	var usageValue any = usage

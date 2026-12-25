@@ -252,6 +252,34 @@ func (usage OpenAIUsage) billingUsageTokens() UsageTokens {
 	return tokens
 }
 
+// openAIUsageLogReasoningTokens returns the reasoning token count to persist.
+// For multi-turn results (e.g. video_read) it sums the per-turn values that
+// reported reasoning tokens, and returns nil unless at least one turn did.
+func openAIUsageLogReasoningTokens(result *OpenAIForwardResult) *int {
+	if result == nil {
+		return nil
+	}
+	if len(result.TurnUsages) > 0 {
+		total := 0
+		reported := false
+		for _, turn := range result.TurnUsages {
+			if turn.HasReasoningTokens {
+				total += turn.ReasoningTokens
+				reported = true
+			}
+		}
+		if reported {
+			return &total
+		}
+		return nil
+	}
+	if !result.Usage.HasReasoningTokens {
+		return nil
+	}
+	tokens := result.Usage.ReasoningTokens
+	return &tokens
+}
+
 // RecordUsage records usage and deducts balance
 func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRecordUsageInput) error {
 	if input == nil {
@@ -576,7 +604,16 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 	usageLog.OpenAIWSMode = result.OpenAIWSMode
 	usageLog.DurationMs = &durationMs
 	usageLog.FirstTokenMs = result.FirstTokenMs
+	if !input.CyberBlocked {
+		usageLog.ReasoningTokens = openAIUsageLogReasoningTokens(result)
+		if stopReason := strings.TrimSpace(result.StopReason); stopReason != "" {
+			usageLog.StopReason = &stopReason
+		}
+	}
 	CompleteLiveRequestUsage(ctx, s.liveRequests, usageLog)
+	if !input.CyberBlocked {
+		ApplyLiveRequestTelemetry(ctx, usageLog)
+	}
 	usageLog.CreatedAt = time.Now()
 	// 设置渠道信息
 	usageLog.ChannelID = optionalInt64Ptr(input.ChannelID)

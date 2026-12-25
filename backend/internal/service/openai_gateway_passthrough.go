@@ -364,6 +364,7 @@ func (s *OpenAIGatewayService) forwardOpenAIPassthrough(
 	var usage *OpenAIUsage
 	var firstTokenMs *int
 	responseID := ""
+	stopReason := ""
 	upstreamPassthroughModel := ""
 	imageCount := 0
 	var imageOutputSizes []string
@@ -477,6 +478,7 @@ func (s *OpenAIGatewayService) forwardOpenAIPassthrough(
 			usage = result.usage
 			firstTokenMs = result.firstTokenMs
 			responseID = strings.TrimSpace(result.responseID)
+			stopReason = result.stopReason
 			imageCount = result.imageCount
 			imageOutputSizes = result.imageOutputSizes
 		} else {
@@ -502,6 +504,7 @@ func (s *OpenAIGatewayService) forwardOpenAIPassthrough(
 			}
 			usage = result.usage
 			responseID = strings.TrimSpace(result.responseID)
+			stopReason = result.stopReason
 			imageCount = result.imageCount
 			imageOutputSizes = result.imageOutputSizes
 		}
@@ -538,6 +541,7 @@ func (s *OpenAIGatewayService) forwardOpenAIPassthrough(
 		ReasoningEffort:               reasoningEffort,
 		Stream:                        reqStream,
 		OpenAIWSMode:                  false,
+		StopReason:                    stopReason,
 		Duration:                      time.Since(startTime),
 		FirstTokenMs:                  firstTokenMs,
 	}
@@ -1262,6 +1266,7 @@ type openaiStreamingResultPassthrough struct {
 	usage            *OpenAIUsage
 	firstTokenMs     *int
 	responseID       string
+	stopReason       string
 	imageCount       int
 	imageOutputSizes []string
 }
@@ -1270,6 +1275,7 @@ type openaiNonStreamingResultPassthrough struct {
 	*OpenAIUsage
 	usage            *OpenAIUsage
 	responseID       string
+	stopReason       string
 	imageCount       int
 	imageOutputSizes []string
 }
@@ -2313,6 +2319,7 @@ func (s *OpenAIGatewayService) handleStreamingResponsePassthrough(
 	sawBareError := false
 	sawResponseFailed := false
 	terminalEventType := ""
+	stopReason := ""
 	semanticOutputSeen := false
 	capacityFailoverSuppressedLogged := false
 	failedMessage := ""
@@ -2435,6 +2442,7 @@ func (s *OpenAIGatewayService) handleStreamingResponsePassthrough(
 			usage:            usage,
 			firstTokenMs:     firstTokenMs,
 			responseID:       responseID,
+			stopReason:       stopReason,
 			imageCount:       imageCounter.Count(),
 			imageOutputSizes: imageCounter.Sizes(),
 		}
@@ -2595,6 +2603,9 @@ func (s *OpenAIGatewayService) handleStreamingResponsePassthrough(
 				sawTerminalEvent = true
 				if trimmedData != "[DONE]" {
 					terminalEventType = eventType
+					if reason := openAIResponsesStopReasonFromEventPayload(dataBytes); reason != "" {
+						stopReason = reason
+					}
 				}
 			}
 			if responseID == "" {
@@ -2836,6 +2847,7 @@ func (s *OpenAIGatewayService) handleNonStreamingResponsePassthrough(
 		OpenAIUsage:      usage,
 		usage:            usage,
 		responseID:       extractOpenAIResponseIDFromJSONBytes(body),
+		stopReason:       openAIResponsesStopReasonFromJSONBytes(body),
 		imageCount:       countOpenAIResponseImageOutputsFromJSONBytes(body),
 		imageOutputSizes: collectOpenAIResponseImageOutputSizesFromJSONBytes(body),
 	}, nil
@@ -2929,9 +2941,20 @@ func (s *OpenAIGatewayService) handlePassthroughSSEToJSON(resp *http.Response, c
 		OpenAIUsage:      usage,
 		usage:            usage,
 		responseID:       extractOpenAIResponseIDFromJSONBytes(body),
+		stopReason:       openAIPassthroughSSEToJSONStopReason(body, terminalPayload, terminalOK),
 		imageCount:       countOpenAIImageOutputsFromSSEBody(bodyText),
 		imageOutputSizes: collectOpenAIImageOutputSizesFromSSEBody(bodyText),
 	}, nil
+}
+
+func openAIPassthroughSSEToJSONStopReason(body, terminalPayload []byte, terminalOK bool) string {
+	if reason := openAIResponsesStopReasonFromJSONBytes(body); reason != "" {
+		return reason
+	}
+	if terminalOK {
+		return openAIResponsesStopReasonFromJSONBytes(terminalPayload)
+	}
+	return ""
 }
 
 func writeOpenAIPassthroughResponseHeaders(dst http.Header, src http.Header, filter *responseheaders.CompiledHeaderFilter) {

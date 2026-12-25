@@ -328,6 +328,7 @@ func (s *GeminiMessagesCompatService) forwardClaudeBodyAsOpenAI(
 		Stream:           clientStream,
 		Duration:         time.Since(startTime),
 		FirstTokenMs:     firstTokenMs,
+		StopReason:       claudeUsageStopReason(usage),
 		ReasoningEffort:  reasoningEffort,
 		ImageEndpoint:    imageCount > 0,
 		ImageCount:       imageCount,
@@ -594,10 +595,12 @@ func (s *GeminiMessagesCompatService) handleOpenAIStreamingResponseFromGemini(
 	var firstTokenMs *int
 	firstChunk := true
 	finishReason := ""
+	terminalReason := ""
 	clientDisconnect := false
 	var finalResponse *apicompat.ResponsesResponse
 	stateSaved := false
 	streamResult := func() *geminiStreamResult {
+		usage.stopReason = terminalReason
 		return &geminiStreamResult{usage: &usage, firstTokenMs: firstTokenMs, clientDisconnect: clientDisconnect, finished: finishReason != ""}
 	}
 
@@ -735,6 +738,9 @@ func (s *GeminiMessagesCompatService) handleOpenAIStreamingResponseFromGemini(
 						}
 						if fr := extractGeminiFinishReason(geminiResp); fr != "" {
 							finishReason = fr
+						}
+						if tr := geminiTerminalReasonFromMap(geminiResp); tr != "" {
+							terminalReason = tr
 						}
 						grounding.Observe(geminiResp)
 						if u := counters.observe(rawBytes); u != nil {

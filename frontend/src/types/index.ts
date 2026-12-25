@@ -1887,6 +1887,17 @@ export interface UsageLog {
   duration_ms: number | null
   first_token_ms: number | null
 
+  // Per-request telemetry (nullable; older rows omit them)
+  ttfb_ms?: number | null
+  first_text_ms?: number | null
+  first_reasoning_ms?: number | null
+  request_bytes?: number | null
+  response_bytes?: number | null
+  upstream_bytes?: number | null
+  reasoning_tokens?: number | null
+  stop_reason?: string | null
+  session_id?: string | null
+
   // 图片生成字段
   image_count: number
   image_size: string | null

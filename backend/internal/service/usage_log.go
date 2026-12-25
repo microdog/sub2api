@@ -182,6 +182,14 @@ type UsageLog struct {
 	NativeCompactionV2 bool
 	DurationMs         *int
 	FirstTokenMs       *int
+	TTFBMs             *int
+	FirstTextMs        *int
+	FirstReasoningMs   *int
+	RequestBytes       *int64
+	ResponseBytes      *int64
+	UpstreamBytes      *int64
+	ReasoningTokens    *int
+	StopReason         *string
 	UserAgent          *string
 	IPAddress          *string
 	// SessionID is the explicit client-provided request correlation identifier

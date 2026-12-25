@@ -346,6 +346,17 @@ func TestParseUsageAndAccumulateIncludesIndependentReasoningTokens(t *testing.T)
 		nil,
 	)
 	require.Equal(t, 119, got.OutputTokens, "inclusive Responses output must not double-count reasoning")
+
+	state = &relayState{}
+	got = parseUsageAndAccumulate(
+		state,
+		[]byte(`{"type":"response.completed","response":{"usage":{"input_tokens":32,"output_tokens":9,"total_tokens":151,"output_tokens_details":{"reasoning_tokens":0},"completion_tokens_details":{"reasoning_tokens":10}}}}`),
+		"response.completed",
+		nil,
+	)
+	require.Equal(t, 19, got.OutputTokens, "explicit zero in output details must not disable the completion-details fallback")
+	require.True(t, got.HasReasoningTokens)
+	require.Equal(t, 10, got.ReasoningTokens)
 }
 
 func TestParseUsageAndAccumulateAcceptsChatUsageAliases(t *testing.T) {

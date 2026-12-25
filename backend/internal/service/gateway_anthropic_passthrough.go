@@ -289,6 +289,7 @@ func (s *GatewayService) forwardAnthropicAPIKeyPassthroughWithInput(
 		Duration:                      time.Since(input.StartTime),
 		FirstTokenMs:                  firstTokenMs,
 		ClientDisconnect:              clientDisconnect,
+		StopReason:                    usage.stopReason,
 	}, nil
 }
 
@@ -1015,6 +1016,9 @@ func parseSSEUsagePassthrough(data string, usage *ClaudeUsage) {
 	parsed := gjson.Parse(data)
 	switch parsed.Get("type").String() {
 	case "message_start":
+		if reason, ok := anthropicStopReasonFromGJSON(parsed.Get("message.stop_reason")); ok {
+			usage.stopReason = reason
+		}
 		msgUsage := parsed.Get("message.usage")
 		if msgUsage.Exists() {
 			usage.InputTokens = int(msgUsage.Get("input_tokens").Int())
@@ -1026,6 +1030,9 @@ func parseSSEUsagePassthrough(data string, usage *ClaudeUsage) {
 			mergeRawAnthropicCacheCreationUsage(msgUsage, usage)
 		}
 	case "message_delta":
+		if reason, ok := anthropicStopReasonFromGJSON(parsed.Get("delta.stop_reason")); ok {
+			usage.stopReason = reason
+		}
 		deltaUsage := parsed.Get("usage")
 		if deltaUsage.Exists() {
 			if v := deltaUsage.Get("input_tokens").Int(); v > 0 {
@@ -1055,6 +1062,10 @@ func parseSSEUsagePassthrough(data string, usage *ClaudeUsage) {
 	}
 	if !usageNode.Exists() || usageNode.Type == gjson.Null {
 		usageNode = parsed.Get("message.usage")
+	}
+	if v, ok := anthropicThinkingTokensFromGJSON(usageNode); ok {
+		usage.thinkingTokens = v
+		usage.thinkingTokensPresent = true
 	}
 	for _, path := range []string{"cache_read_input_tokens", "cached_tokens", "prompt_tokens_details.cached_tokens", "prompt_cache_hit_tokens"} {
 		if value := usageNode.Get(path); value.Exists() && value.Type != gjson.Null {
@@ -1112,9 +1123,16 @@ func parseClaudeUsageFromResponseBody(body []byte) *ClaudeUsage {
 	}
 
 	parsed := gjson.ParseBytes(body)
+	if reason, ok := anthropicStopReasonFromGJSON(parsed.Get("stop_reason")); ok {
+		usage.stopReason = reason
+	}
 	usageNode := parsed.Get("usage")
 	if !usageNode.Exists() {
 		return usage
+	}
+	if v, ok := anthropicThinkingTokensFromGJSON(usageNode); ok {
+		usage.thinkingTokens = v
+		usage.thinkingTokensPresent = true
 	}
 
 	usage.InputTokens = int(usageNode.Get("input_tokens").Int())

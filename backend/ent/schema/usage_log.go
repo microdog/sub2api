@@ -136,6 +136,32 @@ func (UsageLog) Fields() []ent.Field {
 		field.Int("first_token_ms").
 			Optional().
 			Nillable(),
+		// 请求级遥测字段（全部可空，历史行保持 NULL）
+		field.Int("ttfb_ms").
+			Optional().
+			Nillable(),
+		field.Int("first_text_ms").
+			Optional().
+			Nillable(),
+		field.Int("first_reasoning_ms").
+			Optional().
+			Nillable(),
+		field.Int64("request_bytes").
+			Optional().
+			Nillable(),
+		field.Int64("response_bytes").
+			Optional().
+			Nillable(),
+		field.Int64("upstream_bytes").
+			Optional().
+			Nillable(),
+		field.Int("reasoning_tokens").
+			Optional().
+			Nillable(),
+		field.String("stop_reason").
+			MaxLen(64).
+			Optional().
+			Nillable(),
 		field.String("user_agent").
 			MaxLen(512).
 			Optional().
