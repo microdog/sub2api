@@ -492,7 +492,11 @@ func (s *testProcessStream) Recv() (*pluginv1.ContentProcessRequest, error) {
 func (s *testProcessStream) Send(response *pluginv1.ContentProcessResponse) error {
 	// gRPC copies a message onto the wire; the writer reuses its buffer, so
 	// recorded chunks must be detached from it the same way.
-	s.responses = append(s.responses, proto.Clone(response).(*pluginv1.ContentProcessResponse))
+	cloned, ok := proto.Clone(response).(*pluginv1.ContentProcessResponse)
+	if !ok {
+		return status.Error(codes.Internal, "unexpected process response type")
+	}
+	s.responses = append(s.responses, cloned)
 	return nil
 }
 func (s *testProcessStream) SendMsg(message any) error {
