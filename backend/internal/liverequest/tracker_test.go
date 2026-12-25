@@ -186,6 +186,7 @@ func TestTrackerRatioAndEstimate(t *testing.T) {
 		Stream:      true,
 	})
 	tk.SetModel(ctx, "cal")
+	waitTrackerRatio(t, tk, "cal", 0.5)
 	tk.ObserveSSE([]byte("data: {\"type\":\"response.output_text.delta\",\"delta\":\"abcdefgh\"}\n\n"))
 	snap := tk.Snapshot()
 	require.Equal(t, "cal", snap.Model)
@@ -336,4 +337,22 @@ func TestTrackerLastFlushAndFinishWithRedis(t *testing.T) {
 	_, recent, err := s.List(ctx, Filter{UserID: 1})
 	require.NoError(t, err)
 	require.Len(t, recent, 1)
+}
+
+func waitTrackerRatio(t *testing.T, tk *Tracker, model string, want float64) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		tk.mu.Lock()
+		got := tk.ratio
+		cur := tk.entry.Model
+		tk.mu.Unlock()
+		if cur == model && got == want {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("ratio for %s not applied: model=%s ratio=%v want=%v", model, cur, got, want)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 }

@@ -179,3 +179,38 @@ func TestLiveRequestsFinishesOnPanic(t *testing.T) {
 	entry := waitForLiveEntry(t, store, liverequest.Filter{UserID: 3}, func(e liverequest.Entry) bool { return e.Done })
 	require.True(t, entry.Failed)
 }
+
+func TestLiveRequestsSkipsNonInferencePaths(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	store := newLiveTestStore(t)
+
+	tracked := map[string]bool{}
+	router := gin.New()
+	router.Use(liveTestAuth())
+	router.Use(LiveRequests(store))
+	handler := func(c *gin.Context) {
+		tracked[c.FullPath()] = liverequest.TrackerFromContext(c.Request.Context()) != nil
+		c.Status(http.StatusOK)
+	}
+	router.POST("/v1/messages/count_tokens", handler)
+	router.POST("/v1/embeddings", handler)
+	router.POST("/v1/images/generations", handler)
+	router.POST("/v1beta/models/*modelAction", handler)
+	router.POST("/v1/messages", handler)
+
+	for _, p := range []string{"/v1/messages/count_tokens", "/v1/embeddings", "/v1/images/generations"} {
+		router.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, p, nil))
+	}
+	require.False(t, tracked["/v1/messages/count_tokens"])
+	require.False(t, tracked["/v1/embeddings"])
+	require.False(t, tracked["/v1/images/generations"])
+
+	router.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/v1beta/models/gemini-2.5:streamGenerateContent", nil))
+	require.True(t, tracked["/v1beta/models/*modelAction"])
+
+	router.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/v1/messages", nil))
+	require.True(t, tracked["/v1/messages"])
+
+	router.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/v1beta/models/gemini-2.5:countTokens", nil))
+	require.False(t, tracked["/v1beta/models/*modelAction"])
+}

@@ -3,6 +3,7 @@ package liverequest
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"testing"
 	"time"
 
@@ -175,7 +176,7 @@ func TestStoreRegisterListFiltersAndPerUserIndex(t *testing.T) {
 	require.NotContains(t, user1Members, "r2")
 }
 
-func TestStoreListCapsRecentAt20(t *testing.T) {
+func TestStoreListCapsRecent(t *testing.T) {
 	s, _, _ := newTestStore(t)
 	ctx := context.Background()
 	now := time.UnixMilli(1_800_000_000_000)
@@ -378,13 +379,27 @@ func TestStoreCalibrationAndRatio(t *testing.T) {
 	require.NoError(t, s.Complete(ctx, "ns", nil, "cal-model", 500, nil, nil, nil))
 	require.InDelta(t, 100.0/300.0, s.Ratio(ctx, "cal-model"), 1e-9)
 
-	// Empty model does not feed calibration.
+	// Entries without a model do not feed calibration.
 	st := base
 	st.RequestID = "st"
+	st.Model = ""
 	st.ContentBytes = 1000
 	require.NoError(t, s.Register(ctx, st))
 	require.NoError(t, s.Complete(ctx, "st", nil, "", 500, nil, nil, nil))
 	require.InDelta(t, 100.0/300.0, s.Ratio(ctx, "cal-model"), 1e-9)
+
+	// Calibration follows the entry's requested model even when the usage
+	// record carries a mapped/upstream model name.
+	for i := range 3 {
+		mapped := base
+		mapped.RequestID = fmt.Sprintf("mapped-%d", i)
+		mapped.Model = "requested-model"
+		mapped.ContentBytes = 100
+		require.NoError(t, s.Register(ctx, mapped))
+		require.NoError(t, s.Complete(ctx, mapped.RequestID, nil, "upstream-model", 10, nil, nil, nil))
+	}
+	require.Zero(t, s.Ratio(ctx, "upstream-model"))
+	require.InDelta(t, 10.0/100.0, s.Ratio(ctx, "requested-model"), 1e-9)
 
 	// Zero output tokens and zero content bytes do not create samples.
 	zeroOut := base

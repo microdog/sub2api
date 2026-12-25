@@ -19,7 +19,7 @@ const (
 	liveTTL         = 5 * time.Minute
 	doneRetention   = 60 * time.Second
 	maxIndexEntries = 500
-	maxRecent       = 20
+	maxRecent       = 10
 	calibrationTTL  = 7 * 24 * time.Hour
 )
 
@@ -209,7 +209,8 @@ func (s *Store) Update(ctx context.Context, e Entry) error {
 }
 
 // Finish marks an entry done, keeps it for the retention window, and merges
-// with exact values already written by Complete.
+// with exact values already written by Complete. The read-merge-write runs
+// under WATCH so a concurrent Complete (usage worker) cannot be lost.
 func (s *Store) Finish(ctx context.Context, e Entry) error {
 	if !s.enabled() || e.RequestID == "" {
 		return nil
@@ -218,105 +219,108 @@ func (s *Store) Finish(ctx context.Context, e Entry) error {
 	key := reqKey(e.RequestID)
 	nowMs := s.nowMs()
 
-	res := cloneEntry(e)
-	res.Done = true
+	return s.rdb.Watch(ctx, func(tx *redis.Tx) error {
+		res := cloneEntry(e)
+		res.Done = true
 
-	var stored Entry
-	storedFound := false
-	cur, err := s.rdb.Get(ctx, key).Result()
-	switch err {
-	case nil:
-		if json.Unmarshal([]byte(cur), &stored) == nil {
-			storedFound = true
+		var stored Entry
+		storedFound := false
+		cur, err := tx.Get(ctx, key).Result()
+		switch err {
+		case nil:
+			if json.Unmarshal([]byte(cur), &stored) == nil {
+				storedFound = true
+			}
+		case redis.Nil:
+		default:
+			return err
 		}
-	case redis.Nil:
-	default:
-		return err
-	}
 
-	if storedFound {
-		if res.RequestID == "" {
-			res.RequestID = stored.RequestID
+		if storedFound {
+			if res.RequestID == "" {
+				res.RequestID = stored.RequestID
+			}
+			if res.Model == "" {
+				res.Model = stored.Model
+			}
+			if res.ReasoningEffort == "" {
+				res.ReasoningEffort = stored.ReasoningEffort
+			}
+			if res.APIKeyName == "" {
+				res.APIKeyName = stored.APIKeyName
+			}
+			if res.GroupName == "" {
+				res.GroupName = stored.GroupName
+			}
+			if res.GroupID == nil {
+				res.GroupID = clonePtr(stored.GroupID)
+			}
+			if res.Endpoint == "" {
+				res.Endpoint = stored.Endpoint
+			}
+			if res.StartedAtMs == 0 {
+				res.StartedAtMs = stored.StartedAtMs
+			}
+
+			exact := stored.Done && stored.OutputTokens != nil
+			if exact {
+				res.OutputTokens = clonePtr(stored.OutputTokens)
+				res.InputTokens = clonePtr(stored.InputTokens)
+				res.FirstTokenMs = clonePtr(stored.FirstTokenMs)
+				res.DurationMs = clonePtr(stored.DurationMs)
+				res.Done = true
+				res.Failed = stored.Failed
+				if stored.FinishedAtMs > 0 {
+					res.FinishedAtMs = stored.FinishedAtMs
+				}
+				if stored.EstOutputTokens > 0 {
+					res.EstOutputTokens = stored.EstOutputTokens
+				}
+			} else {
+				if res.OutputTokens == nil {
+					res.OutputTokens = clonePtr(stored.OutputTokens)
+				}
+				if res.InputTokens == nil {
+					res.InputTokens = clonePtr(stored.InputTokens)
+				}
+				if res.FirstTokenMs == nil {
+					res.FirstTokenMs = clonePtr(stored.FirstTokenMs)
+				}
+				if res.EstOutputTokens == 0 {
+					res.EstOutputTokens = stored.EstOutputTokens
+				}
+			}
 		}
-		if res.Model == "" {
-			res.Model = stored.Model
+
+		if res.FinishedAtMs == 0 {
+			res.FinishedAtMs = nowMs
 		}
-		if res.ReasoningEffort == "" {
-			res.ReasoningEffort = stored.ReasoningEffort
-		}
-		if res.APIKeyName == "" {
-			res.APIKeyName = stored.APIKeyName
-		}
-		if res.GroupName == "" {
-			res.GroupName = stored.GroupName
-		}
-		if res.GroupID == nil {
-			res.GroupID = clonePtr(stored.GroupID)
-		}
-		if res.Endpoint == "" {
-			res.Endpoint = stored.Endpoint
+		if res.DurationMs == nil {
+			d := res.FinishedAtMs - res.StartedAtMs
+			if d < 0 {
+				d = 0
+			}
+			res.DurationMs = new(int(d))
 		}
 		if res.StartedAtMs == 0 {
-			res.StartedAtMs = stored.StartedAtMs
+			res.StartedAtMs = nowMs
 		}
 
-		exact := stored.Done && stored.OutputTokens != nil
-		if exact {
-			res.OutputTokens = clonePtr(stored.OutputTokens)
-			res.InputTokens = clonePtr(stored.InputTokens)
-			res.FirstTokenMs = clonePtr(stored.FirstTokenMs)
-			res.DurationMs = clonePtr(stored.DurationMs)
-			res.Done = true
-			res.Failed = stored.Failed
-			if stored.FinishedAtMs > 0 {
-				res.FinishedAtMs = stored.FinishedAtMs
-			}
-			if stored.EstOutputTokens > 0 {
-				res.EstOutputTokens = stored.EstOutputTokens
-			}
-		} else {
-			if res.OutputTokens == nil {
-				res.OutputTokens = clonePtr(stored.OutputTokens)
-			}
-			if res.InputTokens == nil {
-				res.InputTokens = clonePtr(stored.InputTokens)
-			}
-			if res.FirstTokenMs == nil {
-				res.FirstTokenMs = clonePtr(stored.FirstTokenMs)
-			}
-			if res.EstOutputTokens == 0 {
-				res.EstOutputTokens = stored.EstOutputTokens
-			}
+		payload, err := json.Marshal(res)
+		if err != nil {
+			return err
 		}
-	}
-
-	if res.FinishedAtMs == 0 {
-		res.FinishedAtMs = nowMs
-	}
-	if res.DurationMs == nil {
-		d := res.FinishedAtMs - res.StartedAtMs
-		if d < 0 {
-			d = 0
-		}
-		res.DurationMs = new(int(d))
-	}
-	if res.StartedAtMs == 0 {
-		res.StartedAtMs = nowMs
-	}
-
-	payload, err := json.Marshal(res)
-	if err != nil {
+		score := float64(res.StartedAtMs)
+		_, err = tx.TxPipelined(ctx, func(pipe redis.Pipeliner) error {
+			pipe.Set(ctx, key, payload, doneRetention)
+			pipe.ZAdd(ctx, globalIndexKey, redis.Z{Score: score, Member: res.RequestID})
+			if res.UserID > 0 {
+				pipe.ZAdd(ctx, userIndex(res.UserID), redis.Z{Score: score, Member: res.RequestID})
+			}
+			return nil
+		})
 		return err
-	}
-	score := float64(res.StartedAtMs)
-	pipe := s.rdb.Pipeline()
-	pipe.Set(ctx, key, payload, doneRetention)
-	pipe.ZAdd(ctx, globalIndexKey, redis.Z{Score: score, Member: res.RequestID})
-	if res.UserID > 0 {
-		pipe.ZAdd(ctx, userIndex(res.UserID), redis.Z{Score: score, Member: res.RequestID})
-	}
-	_, err = pipe.Exec(ctx)
-	return err
+	}, key)
 }
 
 // Complete merges exact usage values into an entry that was identified by any
@@ -379,7 +383,6 @@ func (s *Store) Complete(ctx context.Context, requestID string, fallbackIDs []st
 	if e.FinishedAtMs == 0 {
 		e.FinishedAtMs = s.nowMs()
 	}
-	e.Failed = false
 	e.EstOutputTokens = outputTokens
 
 	payload, err := json.Marshal(e)
@@ -387,10 +390,18 @@ func (s *Store) Complete(ctx context.Context, requestID string, fallbackIDs []st
 		return err
 	}
 
+	// Calibrate under the entry's own (requested) model so the ratio lookup in
+	// Tracker.SetModel finds it even when channel/model mapping rewrites the
+	// model recorded on the usage log.
+	calModel := e.Model
+	if calModel == "" {
+		calModel = model
+	}
+
 	pipe := s.rdb.TxPipeline()
 	pipe.Set(ctx, foundKey, payload, doneRetention)
-	if model != "" && outputTokens > 0 && e.ContentBytes > 0 && (e.Stream || e.RequestType == "stream") {
-		ck := calKey(model)
+	if calModel != "" && outputTokens > 0 && e.ContentBytes > 0 && (e.Stream || e.RequestType == "stream") {
+		ck := calKey(calModel)
 		pipe.HIncrBy(ctx, ck, "bytes", e.ContentBytes)
 		pipe.HIncrBy(ctx, ck, "tokens", int64(outputTokens))
 		pipe.HIncrBy(ctx, ck, "samples", 1)

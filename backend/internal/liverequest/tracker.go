@@ -9,7 +9,14 @@ import (
 const (
 	trackerStoreTimeout  = 300 * time.Millisecond
 	trackerFlushInterval = 500 * time.Millisecond
-	sseBufferLimit       = 1 << 20
+	// trackerHeartbeatInterval refreshes the live key TTL for requests that
+	// produce no content updates (sync requests, long silent thinking). It must
+	// stay well below liveTTL.
+	trackerHeartbeatInterval = 60 * time.Second
+	// trackerFinishWait bounds how long Finish blocks the handler return on the
+	// final store write; slow Redis must not hold the connection open.
+	trackerFinishWait = 100 * time.Millisecond
+	sseBufferLimit    = 1 << 20
 )
 
 type trackerCtxKey struct{}
@@ -25,7 +32,6 @@ type Tracker struct {
 	heuristicTokens int
 	ratio           float64
 	ratioModel      string
-	ratioFetched    bool
 
 	sseBuf []byte
 
@@ -35,7 +41,8 @@ type Tracker struct {
 
 	writeMu  sync.Mutex
 	regReady chan struct{}
-	storeWG  sync.WaitGroup
+	hbStop   chan struct{}
+	hbOnce   sync.Once
 }
 
 // NewTracker creates a Tracker for base and begins registering it in the
@@ -72,8 +79,39 @@ func NewTracker(store *Store, base Entry) *Tracker {
 			defer cancel()
 			_ = store.Register(ctx, snap)
 		}()
+		t.hbStop = make(chan struct{})
+		go t.heartbeat()
 	}
 	return t
+}
+
+// heartbeat keeps the live key alive while a request produces no content
+// updates. It stops when Finish closes hbStop.
+func (t *Tracker) heartbeat() {
+	ticker := time.NewTicker(trackerHeartbeatInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-t.hbStop:
+			return
+		case <-ticker.C:
+			t.mu.Lock()
+			if t.finished {
+				t.mu.Unlock()
+				return
+			}
+			snap := cloneEntry(t.entry)
+			t.mu.Unlock()
+			t.flushAsync(snap)
+		}
+	}
+}
+
+func (t *Tracker) stopHeartbeat() {
+	if t.hbStop == nil {
+		return
+	}
+	t.hbOnce.Do(func() { close(t.hbStop) })
 }
 
 // WithTracker attaches t to ctx.
@@ -113,9 +151,7 @@ func (t *Tracker) flushAsync(snap Entry) {
 	if !t.store.enabled() {
 		return
 	}
-	t.storeWG.Add(1)
 	go func() {
-		defer t.storeWG.Done()
 		t.waitRegistered()
 		t.writeMu.Lock()
 		defer t.writeMu.Unlock()
@@ -147,7 +183,9 @@ func (t *Tracker) recomputeEstimateLocked() {
 	}
 }
 
-// SetModel records the resolved model and fetches its token/byte ratio once.
+// SetModel records the resolved model and refreshes its token/byte ratio in
+// the background. The ratio lookup must never add a Redis round-trip to the
+// gateway path: until it arrives the heuristic estimate is used.
 func (t *Tracker) SetModel(ctx context.Context, model string) {
 	if t == nil {
 		return
@@ -163,41 +201,35 @@ func (t *Tracker) SetModel(ctx context.Context, model string) {
 		t.lastFlush = time.Time{}
 	}
 	t.entry.Model = model
+	needFetch := t.store.enabled() && model != "" && model != t.ratioModel
 	if model == "" {
 		t.ratio = 0
+		t.ratioModel = ""
 		t.recomputeEstimateLocked()
-		t.dirty = true
-		t.maybeFlushLocked()
-		t.mu.Unlock()
-		return
-	}
-	needFetch := t.store.enabled() && (model != t.ratioModel || !t.ratioFetched)
-	if !needFetch {
-		t.dirty = true
-		t.maybeFlushLocked()
-		t.mu.Unlock()
-		return
-	}
-	t.mu.Unlock()
-
-	base := ctx
-	if base == nil {
-		base = context.Background()
-	}
-	rctx, cancel := context.WithTimeout(base, trackerStoreTimeout)
-	r := t.store.Ratio(rctx, model)
-	cancel()
-
-	t.mu.Lock()
-	if !t.finished && t.entry.Model == model {
-		t.ratio = r
+	} else if needFetch {
+		t.ratio = 0
 		t.ratioModel = model
-		t.ratioFetched = true
 		t.recomputeEstimateLocked()
 	}
 	t.dirty = true
 	t.maybeFlushLocked()
 	t.mu.Unlock()
+
+	if needFetch {
+		go func() {
+			rctx, cancel := context.WithTimeout(context.Background(), trackerStoreTimeout)
+			r := t.store.Ratio(rctx, model)
+			cancel()
+			t.mu.Lock()
+			if !t.finished && t.entry.Model == model {
+				t.ratio = r
+				t.recomputeEstimateLocked()
+				t.dirty = true
+				t.maybeFlushLocked()
+			}
+			t.mu.Unlock()
+		}()
+	}
 }
 
 // SetStream sets Stream and updates RequestType without clobbering ws_v2.
@@ -371,6 +403,7 @@ func (t *Tracker) Finish(failed bool) {
 		return
 	}
 	t.finished = true
+	t.stopHeartbeat()
 	t.entry.Done = true
 	t.entry.Failed = failed
 	now := t.nowMs()
@@ -393,13 +426,24 @@ func (t *Tracker) Finish(failed bool) {
 	if !store.enabled() {
 		return
 	}
-	t.waitRegistered()
-	t.storeWG.Wait()
-	t.writeMu.Lock()
-	defer t.writeMu.Unlock()
-	ctx, cancel := context.WithTimeout(context.Background(), trackerStoreTimeout)
-	defer cancel()
-	_ = store.Finish(ctx, snap)
+	// Write the final row in the background and wait only briefly: a slow Redis
+	// must not delay the end of the request. Store.Update skips entries that are
+	// already done, so a late flush cannot clobber this write, and Store.Finish
+	// merges under WATCH with any exact values written by Complete.
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		t.waitRegistered()
+		t.writeMu.Lock()
+		defer t.writeMu.Unlock()
+		ctx, cancel := context.WithTimeout(context.Background(), trackerStoreTimeout)
+		defer cancel()
+		_ = store.Finish(ctx, snap)
+	}()
+	select {
+	case <-done:
+	case <-time.After(trackerFinishWait):
+	}
 }
 
 // Snapshot returns a copy of the tracker's current state.

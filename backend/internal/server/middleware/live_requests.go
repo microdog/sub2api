@@ -24,7 +24,7 @@ func LiveRequests(store *liverequest.Store) gin.HandlerFunc {
 		}
 		// Only inference requests: discovery/status GETs and the hijacked
 		// Responses WebSocket are not observable through the response writer.
-		if c.Request.Method != http.MethodPost {
+		if c.Request.Method != http.MethodPost || !liveTrackedPath(c.Request.URL.Path) {
 			c.Next()
 			return
 		}
@@ -74,6 +74,42 @@ func LiveRequests(store *liverequest.Store) gin.HandlerFunc {
 		}()
 		c.Next()
 	}
+}
+
+// liveTrackedPath reports whether a POST path is an inference request worth
+// showing on the live page. Non-inference endpoints (token counting,
+// embeddings, media generation, file uploads, realtime handshakes) are skipped
+// so they do not add noise to the live and recently-finished lists.
+func liveTrackedPath(path string) bool {
+	p := strings.ToLower(strings.TrimSuffix(path, "/"))
+	if p == "" {
+		return false
+	}
+	if strings.HasSuffix(p, ":counttokens") {
+		return false
+	}
+	nonInference := []string{
+		"/count_tokens",
+		"/counttokens",
+		"/embeddings",
+		"/images",
+		"/videos",
+		"/files",
+		"/contents/generations",
+		"/realtime",
+		"/cachedcontents",
+		"/audio",
+		"/tts",
+		"/stt",
+		"/custom-voices",
+		"/live",
+	}
+	for _, seg := range nonInference {
+		if p == seg || strings.HasSuffix(p, seg) || strings.Contains(p, seg+"/") {
+			return false
+		}
+	}
+	return true
 }
 
 // liveRequestIDFromContext mirrors resolveUsageBillingRequestID for regular
