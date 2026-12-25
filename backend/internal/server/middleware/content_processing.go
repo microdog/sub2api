@@ -277,6 +277,9 @@ func writeContentProcessingError(c *gin.Context, err error) {
 			message = "Content processing unavailable"
 		}
 		attrs := []any{"path", requestPath(c), "status", status, "error_type", processingErr.Type}
+		if processingErr.Reason != "" {
+			attrs = append(attrs, "reason", processingErr.Reason)
+		}
 		if status >= 500 {
 			slog.Warn("content_processing_failed", attrs...)
 		} else {
@@ -285,7 +288,7 @@ func writeContentProcessingError(c *gin.Context, err error) {
 		writeContentError(c, status, message)
 		return
 	}
-	slog.Warn("content_processing_failed", "path", requestPath(c), "status", http.StatusServiceUnavailable, "error_type", "content_processing_unavailable")
+	slog.Warn("content_processing_failed", "path", requestPath(c), "status", http.StatusServiceUnavailable, "error_type", "content_processing_unavailable", "reason", "unexpected_error")
 	writeContentError(c, http.StatusServiceUnavailable, "Content processing unavailable")
 }
 

@@ -1,9 +1,12 @@
 package middleware
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -392,4 +395,71 @@ func TestContentDiscoverySkipsAdmission(t *testing.T) {
 	require.True(t, called)
 	require.Equal(t, http.StatusNoContent, response.Code)
 	require.Zero(t, processor.admitCalls)
+}
+
+func findContentFailureLog(t *testing.T, logs *bytes.Buffer) map[string]any {
+	t.Helper()
+	for _, line := range strings.Split(strings.TrimSpace(logs.String()), "\n") {
+		var entry map[string]any
+		require.NoError(t, json.Unmarshal([]byte(line), &entry))
+		if entry["msg"] == "content_processing_failed" {
+			return entry
+		}
+	}
+	t.Fatalf("missing content_processing_failed log: %s", logs.String())
+	return nil
+}
+
+func TestContentProcessingFailureLogsReasonWithoutClientLeak(t *testing.T) {
+	cases := []struct {
+		name      string
+		processor *fakeContentProcessor
+		status    int
+		reason    string
+	}{
+		{
+			name: "processing error warn",
+			processor: &fakeContentProcessor{enabledValue: true, startErr: &service.ContentProcessingError{
+				StatusCode: http.StatusServiceUnavailable,
+				Type:       "content_processing_unavailable",
+				Message:    "safe unavailable",
+				Reason:     "stream_recv:Unavailable",
+			}},
+			status: http.StatusServiceUnavailable,
+			reason: "stream_recv:Unavailable",
+		},
+		{
+			name: "processing error debug",
+			processor: &fakeContentProcessor{enabledValue: true, startErr: &service.ContentProcessingError{
+				StatusCode: http.StatusBadRequest,
+				Type:       "content_policy_violation",
+				Message:    "Request blocked by content processing policy",
+				Reason:     "plugin_denied:privacy_policy_blocked",
+			}},
+			status: http.StatusBadRequest,
+			reason: "plugin_denied:privacy_policy_blocked",
+		},
+		{
+			name:      "unexpected error",
+			processor: &fakeContentProcessor{enabledValue: true, admitErr: errors.New("private plugin failure")},
+			status:    http.StatusServiceUnavailable,
+			reason:    "unexpected_error",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var logs bytes.Buffer
+			previous := slog.Default()
+			slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+			t.Cleanup(func() { slog.SetDefault(previous) })
+			router := contentTestRouter(tc.processor, func(*gin.Context) {})
+			response := httptest.NewRecorder()
+			router.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(`{}`)))
+			require.Equal(t, tc.status, response.Code)
+			require.NotContains(t, response.Body.String(), tc.reason)
+			require.NotContains(t, response.Body.String(), "private plugin failure")
+			entry := findContentFailureLog(t, &logs)
+			require.Equal(t, tc.reason, entry["reason"])
+		})
+	}
 }

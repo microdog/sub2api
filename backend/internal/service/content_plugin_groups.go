@@ -34,7 +34,7 @@ func (m *PluginManager) contentGroupRepository(ctx context.Context, id int64) (P
 	}
 	repo, ok := m.repo.(PluginGroupScopeRepository)
 	if !ok {
-		return nil, contentUnavailableError()
+		return nil, contentUnavailableError("group_scope_repository")
 	}
 	return repo, nil
 }

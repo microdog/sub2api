@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"log"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -196,8 +197,8 @@ func TestClientSettingsAndVerifiedTrust(t *testing.T) {
 		}
 		_, err = client.Scan(context.Background(), testRequest)
 		client.Close()
-		if err == nil || strings.Contains(err.Error(), server.URL) || strings.Contains(err.Error(), testToken) {
-			t.Fatal("untrusted certificate accepted or endpoint leaked")
+		if err == nil || !errors.Is(err, errUnavailable) || strings.Contains(err.Error(), testToken) {
+			t.Fatal("untrusted certificate accepted or credential leaked")
 		}
 	}
 	client := trustedClient(t, server, "")
@@ -488,6 +489,64 @@ func TestMalformedResponsesFailClosed(t *testing.T) {
 		index.Store(int32(i))
 		if _, err := client.Scan(context.Background(), req); err == nil || strings.Contains(err.Error(), "jane@example.org") {
 			t.Errorf("malformed response %d accepted or leaked content", i)
+		}
+	}
+}
+
+func TestClientErrorsWrapUnavailableWithDetail(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer server.Close()
+	client := trustedClient(t, server, "")
+	if _, err := client.Scan(context.Background(), testRequest); !errors.Is(err, errUnavailable) || !strings.Contains(err.Error(), "status 503") || strings.Contains(err.Error(), testToken) {
+		t.Fatalf("scan error did not carry status detail: %v", err)
+	}
+	if _, err := client.Generation(context.Background(), testRequest.Models); !errors.Is(err, errUnavailable) || !strings.Contains(err.Error(), "status 503") || strings.Contains(err.Error(), testToken) {
+		t.Fatalf("generation error did not carry status detail: %v", err)
+	}
+	malformed := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"results":`)
+	}))
+	defer malformed.Close()
+	broken := trustedClient(t, malformed, "")
+	if _, err := broken.Scan(context.Background(), testRequest); !errors.Is(err, errUnavailable) || !strings.Contains(err.Error(), "decode response") || strings.Contains(err.Error(), testToken) {
+		t.Fatalf("decode error did not carry detail: %v", err)
+	}
+}
+
+func TestWorkerLogsInferenceFailure(t *testing.T) {
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn})))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	handler := fixtureHandler(t, scannerFunc(func(context.Context, inference.Request) ([]inference.Result, error) {
+		return nil, errors.New("native engine failed\nwith newline")
+	}))
+	payload, _ := json.Marshal(testRequest)
+	reply := httptest.NewRecorder()
+	handler.ServeHTTP(reply, authenticatedRequest(http.MethodPost, "/v1/detect", string(payload)))
+	if reply.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status %d, want 503", reply.Code)
+	}
+	found := false
+	for _, line := range strings.Split(strings.TrimSpace(logs.String()), "\n") {
+		var event map[string]any
+		if json.Unmarshal([]byte(line), &event) != nil || event["msg"] != "privacy_inference_failed" {
+			continue
+		}
+		found = true
+		if event["reason"] != "scan_failed" || event["status"] != float64(http.StatusServiceUnavailable) || event["detail"] != "native engine failed with newline" {
+			t.Fatalf("unexpected failure event %v", event)
+		}
+	}
+	if !found {
+		t.Fatal("missing privacy_inference_failed event")
+	}
+	for _, secret := range []string{"jane@example.org", "Jane Doe", testToken} {
+		if strings.Contains(logs.String(), secret) {
+			t.Fatal("failure log leaked request content or credential")
 		}
 	}
 }

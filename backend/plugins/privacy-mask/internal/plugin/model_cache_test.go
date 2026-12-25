@@ -294,7 +294,13 @@ func TestModelCacheRawSpanLimitsIncludeAllModelsAndDuplicates(t *testing.T) {
 				}
 			}
 			result, err := c.detect(t.Context(), texts, store)
-			require.Error(t, err)
+			if scenario.name == "all models" {
+				// Combined model spans exceed the wire limit during validation.
+				typed := requireDetectFailure(t, err, "predict_failed")
+				require.ErrorIs(t, typed.cause, masking.ErrDetection)
+			} else {
+				_ = requireDetectFailure(t, err, "prediction_limit")
+			}
 			require.Nil(t, result)
 			if scenario.name == "duplicates" {
 				// This must fail identically after warming the valid per-field
