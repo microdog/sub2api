@@ -80,6 +80,14 @@ class Handler(BaseHTTPRequestHandler):
         data = b"".join(chunks)
         self.write_body(200, "text/event-stream; charset=utf-8", data, {"Cache-Control": "no-cache"})
 
+    def send_named_sse(self, events):
+        chunks = []
+        for event in events:
+            name = event.get("type", "")
+            chunks.append(b"event: " + name.encode("utf-8") + b"\ndata: " + json.dumps(event, separators=(",", ":")).encode("utf-8") + b"\n\n")
+        data = b"".join(chunks)
+        self.write_body(200, "text/event-stream; charset=utf-8", data, {"Cache-Control": "no-cache"})
+
     def do_GET(self):
         if self.path.rstrip("/").endswith("/models"):
             self.send_json(200, {"object": "list", "data": [{"id": "mock-model", "object": "model"}]})
@@ -134,6 +142,29 @@ class Handler(BaseHTTPRequestHandler):
                 ], done=True)
                 return
         if path.endswith("/responses"):
+            if payload.get("stream"):
+                message = {
+                    "id": "msg_mock", "type": "message", "role": "assistant", "status": "completed",
+                    "content": [{"type": "output_text", "text": text, "annotations": []}],
+                }
+                response = {
+                    "id": "resp_mock", "object": "response", "status": "completed",
+                    "model": payload.get("model", "mock-model"), "output": [message],
+                    "usage": {"input_tokens": 1, "output_tokens": 1, "total_tokens": 2},
+                }
+                self.send_named_sse([
+                    {"type": "response.created", "response": {**response, "status": "in_progress", "output": []}},
+                    {"type": "response.output_item.added", "output_index": 0, "item": {**message, "status": "in_progress", "content": []}},
+                    {"type": "response.content_part.added", "item_id": "msg_mock", "output_index": 0, "content_index": 0,
+                     "part": {"type": "output_text", "text": "", "annotations": []}},
+                    {"type": "response.output_text.delta", "item_id": "msg_mock", "output_index": 0, "content_index": 0, "delta": text},
+                    {"type": "response.output_text.done", "item_id": "msg_mock", "output_index": 0, "content_index": 0, "text": text},
+                    {"type": "response.content_part.done", "item_id": "msg_mock", "output_index": 0, "content_index": 0,
+                     "part": {"type": "output_text", "text": text, "annotations": []}},
+                    {"type": "response.output_item.done", "output_index": 0, "item": message},
+                    {"type": "response.completed", "response": response},
+                ])
+                return
             self.send_json(200, {
                 "id": "resp_mock",
                 "object": "response",

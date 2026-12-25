@@ -33,6 +33,7 @@ type Server struct {
 	completed  atomic.Int64
 	blocked    atomic.Int64
 	failed     atomic.Int64
+	canceled   atomic.Int64
 	hits       atomic.Int64
 	unresolved atomic.Int64
 	rules      *masking.RuleCache
@@ -76,7 +77,7 @@ func (s *Server) status() string {
 		"config_ready": s.config.Load() != nil,
 		"host_ready":   s.hostClient() != nil,
 		"active":       s.active.Load(), "completed": s.completed.Load(),
-		"blocked": s.blocked.Load(), "failed": s.failed.Load(),
+		"blocked": s.blocked.Load(), "failed": s.failed.Load(), "canceled": s.canceled.Load(),
 		"hits": s.hits.Load(), "unresolved": s.unresolved.Load(),
 	})
 	return string(value)

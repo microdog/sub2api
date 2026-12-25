@@ -33,10 +33,19 @@ func (s *Server) Process(stream pluginv1.ContentPlugin_ProcessServer) (resultErr
 	s.active.Add(1)
 	defer func() {
 		s.active.Add(-1)
-		if resultErr != nil {
-			s.failed.Add(1)
-			s.logger.Warn("privacy_process_failed", "reason", "stream_error", "error_code", status.Code(resultErr).String())
+		if resultErr == nil {
+			return
 		}
+		if status.Code(resultErr) == codes.Canceled {
+			// The host cancels the stream when the client disconnects or closes
+			// the connection after the terminal event. That is the client's
+			// outcome, not a plugin failure.
+			s.canceled.Add(1)
+			s.logger.Info("privacy_process_canceled", "reason", "stream_closed")
+			return
+		}
+		s.failed.Add(1)
+		s.logger.Warn("privacy_process_failed", "reason", "stream_error", "error_code", status.Code(resultErr).String())
 	}()
 	frame, err := stream.Recv()
 	if err != nil {

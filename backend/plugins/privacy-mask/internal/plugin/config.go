@@ -14,7 +14,7 @@ import (
 
 const (
 	ID             = "microdog.privacy-mask"
-	Version        = "0.6.0"
+	Version        = "0.6.1"
 	capability     = "gateway.content_processor.v1"
 	defaultTTL     = int64(86400)
 	maxTTL         = int64(90 * 86400)

@@ -264,7 +264,10 @@ the gateway log as `plugin_log` records with the `plugin`, `stream` and
 `message` fields. Failure events use `privacy_request_denied` with a `reason`
 such as `storage_unavailable`, `inference_unavailable`,
 `unsupported_content`, `body_limit`, `policy_blocked` or `config_missing`, and
-`privacy_process_failed` for stream or protocol errors. `privacy_response_degraded`
+`privacy_process_failed` for stream or protocol errors. A host-canceled stream —
+the client disconnected, including right after the terminal response event —
+is logged as `privacy_process_canceled` at info level and counted as `canceled`
+in the plugin status, not as a failure. `privacy_response_degraded`
 with a `parts` count reports response parts that were forwarded without
 restoration because they were too large or could not be decoded; those parts
 keep their placeholders instead of failing the response. Logs contain metadata

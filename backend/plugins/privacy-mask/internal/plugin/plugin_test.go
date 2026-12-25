@@ -389,6 +389,9 @@ func TestProcessCancellationAndStorageFailureFailClosed(t *testing.T) {
 	if server.active.Load() != 0 || len(cancelled.responses) != 0 {
 		t.Fatal("canceled processing leaked an active session or emitted content")
 	}
+	if server.canceled.Load() != 1 || server.failed.Load() != 0 {
+		t.Fatalf("canceled stream counted as canceled=%d failed=%d", server.canceled.Load(), server.failed.Load())
+	}
 
 	config, err := parseConfig([]byte(`{"mapping_key":"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=","mapping_ttl_seconds":86400,"policy":{"personal":true}}`), nil, false)
 	if err != nil {
@@ -474,6 +477,56 @@ func TestProcessRelaysOversizedResponsePartWithoutFailing(t *testing.T) {
 	}
 	if bytes.Contains(relayed, []byte("customer@example.com")) {
 		t.Fatal("relayed event carried the original value")
+	}
+}
+
+func TestProcessClientDisconnectIsCanceledNotFailed(t *testing.T) {
+	config, err := parseConfig([]byte(`{"mapping_key":"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=","mapping_ttl_seconds":86400,"policy":{"personal":true}}`), nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity := &pluginv1.ContentRequestStart{UserId: 5, ApiKeyId: 9, GroupId: 13, Protocol: "responses", Path: "/v1/responses", MaxBodyBytes: 1 << 20}
+	requestBody := []byte(`{"input":"contact customer@example.com"}`)
+	engine, err := masking.NewEngineWithPlaceholderTag(deriveKey(config.key, "placeholder", identity), nil, config.config.placeholderTag())
+	if err != nil {
+		t.Fatal(err)
+	}
+	prepared, err := engine.MaskJSON(requestBody, "responses", config.config.Policy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var placeholder string
+	for placeholder = range engine.Mappings() {
+	}
+	if placeholder == "" || bytes.Contains(prepared.Body, []byte("customer@example.com")) {
+		t.Fatal("request was not masked")
+	}
+	// The gateway closes the stream without ResponseEnd when the client
+	// disconnects, including right after the terminal response event.
+	event := []byte(`data: {"type":"response.output_text.delta","delta":"` + placeholder + `"}` + "\n\n")
+	server := New()
+	server.config.Store(config)
+	server.host = newMemoryHost()
+	stream := &testProcessStream{ctx: context.Background(), requests: []*pluginv1.ContentProcessRequest{
+		{Frame: &pluginv1.ContentProcessRequest_Start{Start: identity}},
+		{Frame: &pluginv1.ContentProcessRequest_BodyChunk{BodyChunk: requestBody}},
+		{Frame: &pluginv1.ContentProcessRequest_BodyEnd{BodyEnd: true}},
+		{Frame: &pluginv1.ContentProcessRequest_ResponseStart{ResponseStart: &pluginv1.ContentResponseStart{StatusCode: 200, Headers: map[string]*pluginv1.HeaderValues{"Content-Type": {Values: []string{"text/event-stream"}}}}}},
+		{Frame: &pluginv1.ContentProcessRequest_ResponseChunk{ResponseChunk: event}},
+	}}
+	if err := server.Process(stream); status.Code(err) != codes.Canceled {
+		t.Fatalf("client disconnect error = %v, want canceled", err)
+	}
+	if server.canceled.Load() != 1 || server.failed.Load() != 0 || server.completed.Load() != 0 || server.active.Load() != 0 {
+		t.Fatalf("client disconnect counted as canceled=%d failed=%d completed=%d active=%d",
+			server.canceled.Load(), server.failed.Load(), server.completed.Load(), server.active.Load())
+	}
+	var relayed []byte
+	for _, response := range stream.responses {
+		relayed = append(relayed, response.GetResponseChunk()...)
+	}
+	if !bytes.Contains(relayed, []byte("customer@example.com")) {
+		t.Fatal("response chunk before the disconnect was not restored")
 	}
 }
 

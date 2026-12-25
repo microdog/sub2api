@@ -68,3 +68,7 @@ fault injection: `[[mock:plain]]` returns a 502 `text/html` response,
 `[[mock:large-sse]]` returns one SSE event above the 1 MiB parse guard, which
 the plugin forwards as it came and logs as `privacy_response_degraded`, and
 `[[mock:slow]]` delays the response by two seconds for concurrency tests.
+`POST /v1/responses` with `"stream": true` returns a Responses API SSE stream
+with named events ending in `response.completed`; a client that closes the
+connection right after that event leaves the gateway log at
+`privacy_process_canceled`, not a failure.
