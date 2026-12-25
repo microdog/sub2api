@@ -10,6 +10,7 @@ import (
 	"errors"
 	"io"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 
@@ -173,7 +174,10 @@ func TestMappingStoreEncryptsScopesAndRejectsFailures(t *testing.T) {
 	host.mu.Lock()
 	host.fail = true
 	host.mu.Unlock()
-	if err := store.persist(map[string]string{placeholder: "another-secret-value"}); err == nil {
+	// placeholder was resolved above, so re-persisting it is intentionally
+	// skipped to preserve its retention period; use a fresh mapping here.
+	fresh := "__D.0123456789abcdef__"
+	if err := store.persist(map[string]string{fresh: "another-secret-value"}); err == nil {
 		t.Fatal("storage failure was ignored")
 	}
 	if _, err := store.resolve(placeholder); err == nil {
@@ -244,7 +248,7 @@ func TestProcessMasksPersistsBeforeAllowedAndRestoresResponse(t *testing.T) {
 	if bytes.Contains(prepared.Body, []byte("customer@example.com")) {
 		t.Fatal("request was not masked")
 	}
-	if !bytes.Contains(prepared.Body, []byte("Keep tokens exactly.")) || !bytes.Contains(prepared.Body, []byte("__TEAM_MASK-PII_")) {
+	if !bytes.Contains(prepared.Body, []byte("Keep tokens exactly.")) || !bytes.Contains(prepared.Body, []byte("__TEAM_MASK-PII.")) {
 		t.Fatalf("configured note or placeholder tag missing: %s", prepared.Body)
 	}
 	responseBody := []byte(`{"choices":[{"message":{"content":"Use ` + placeholder + ` only here"}}]}`)
@@ -289,7 +293,7 @@ func TestProcessMasksPersistsBeforeAllowedAndRestoresResponse(t *testing.T) {
 			if bytes.Contains(chunk, []byte("placeholder_instructions")) {
 				t.Fatal("the default wrapper was added to a custom note")
 			}
-			if !bytes.Contains(chunk, []byte("Keep tokens exactly.")) || !bytes.Contains(chunk, []byte("__TEAM_MASK-PII_")) {
+			if !bytes.Contains(chunk, []byte("Keep tokens exactly.")) || !bytes.Contains(chunk, []byte("__TEAM_MASK-PII.")) {
 				t.Fatalf("plugin did not apply configured placeholder settings: %s", chunk)
 			}
 		}
@@ -413,6 +417,66 @@ func TestProcessCancellationAndStorageFailureFailClosed(t *testing.T) {
 	}
 }
 
+func TestProcessRelaysOversizedResponsePartWithoutFailing(t *testing.T) {
+	config, err := parseConfig([]byte(`{"mapping_key":"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=","mapping_ttl_seconds":86400,"policy":{"personal":true},"placeholder_tag":"TEAM_MASK"}`), nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity := &pluginv1.ContentRequestStart{UserId: 5, ApiKeyId: 9, GroupId: 13, Protocol: "chat", Path: "/v1/chat/completions", MaxBodyBytes: 1 << 20}
+	requestBody := []byte(`{"messages":[{"role":"user","content":"contact customer@example.com"}]}`)
+	engine, err := masking.NewEngineWithPlaceholderTag(deriveKey(config.key, "placeholder", identity), nil, config.config.placeholderTag())
+	if err != nil {
+		t.Fatal(err)
+	}
+	prepared, err := engine.MaskJSON(requestBody, "chat", config.config.Policy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var placeholder string
+	for placeholder = range engine.Mappings() {
+	}
+	if placeholder == "" || bytes.Contains(prepared.Body, []byte("customer@example.com")) {
+		t.Fatal("request was not masked")
+	}
+	// One SSE event above the writer's 1 MiB parse guard: it must reach the
+	// client as it came instead of failing the response.
+	event := []byte(`data: {"choices":[{"delta":{"content":"` + strings.Repeat("x", 1200<<10) + placeholder + `"}}]}` + "\r\n\r\n")
+	frames := []*pluginv1.ContentProcessRequest{
+		{Frame: &pluginv1.ContentProcessRequest_Start{Start: identity}},
+		{Frame: &pluginv1.ContentProcessRequest_BodyChunk{BodyChunk: requestBody}},
+		{Frame: &pluginv1.ContentProcessRequest_BodyEnd{BodyEnd: true}},
+		{Frame: &pluginv1.ContentProcessRequest_ResponseStart{ResponseStart: &pluginv1.ContentResponseStart{StatusCode: 200, Headers: map[string]*pluginv1.HeaderValues{"Content-Type": {Values: []string{"text/event-stream"}}}}}},
+	}
+	for offset := 0; offset < len(event); offset += pluginv1.ContentMaxChunkBytes {
+		end := min(offset+pluginv1.ContentMaxChunkBytes, len(event))
+		frames = append(frames, &pluginv1.ContentProcessRequest{Frame: &pluginv1.ContentProcessRequest_ResponseChunk{ResponseChunk: event[offset:end]}})
+	}
+	frames = append(frames, &pluginv1.ContentProcessRequest{Frame: &pluginv1.ContentProcessRequest_ResponseEnd{ResponseEnd: true}})
+	server := New()
+	server.config.Store(config)
+	server.host = newMemoryHost()
+	stream := &testProcessStream{ctx: context.Background(), requests: frames}
+	if err := server.Process(stream); err != nil {
+		t.Fatalf("oversized response part failed the request: %v", err)
+	}
+	if failed := server.failed.Load(); failed != 0 {
+		t.Fatalf("oversized response part counted as failed: %d", failed)
+	}
+	if completed := server.completed.Load(); completed != 1 {
+		t.Fatalf("completed = %d, want 1", completed)
+	}
+	var relayed []byte
+	for _, response := range stream.responses {
+		relayed = append(relayed, response.GetResponseChunk()...)
+	}
+	if !bytes.Equal(relayed, event) {
+		t.Fatal("oversized event was not relayed as it came")
+	}
+	if bytes.Contains(relayed, []byte("customer@example.com")) {
+		t.Fatal("relayed event carried the original value")
+	}
+}
+
 func (s *testProcessStream) Context() context.Context { return s.ctx }
 func (s *testProcessStream) Recv() (*pluginv1.ContentProcessRequest, error) {
 	if err := s.ctx.Err(); err != nil {
@@ -426,7 +490,9 @@ func (s *testProcessStream) Recv() (*pluginv1.ContentProcessRequest, error) {
 	return request, nil
 }
 func (s *testProcessStream) Send(response *pluginv1.ContentProcessResponse) error {
-	s.responses = append(s.responses, response)
+	// gRPC copies a message onto the wire; the writer reuses its buffer, so
+	// recorded chunks must be detached from it the same way.
+	s.responses = append(s.responses, proto.Clone(response).(*pluginv1.ContentProcessResponse))
 	return nil
 }
 func (s *testProcessStream) SendMsg(message any) error {

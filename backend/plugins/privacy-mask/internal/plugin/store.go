@@ -10,7 +10,6 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
-	"regexp"
 	"time"
 	"unicode/utf8"
 
@@ -25,20 +24,19 @@ const (
 	storeTimeout       = 5 * time.Second
 )
 
-var placeholderPattern = regexp.MustCompile(`^__[A-Za-z0-9_-]{1,32}_[a-f0-9]{64}__$`)
 var errStore = errors.New("mapping storage is unavailable or invalid")
 
 type mappingStore struct {
-	ctx             context.Context
-	client          pluginv1.HostServiceClient
-	scope           string
-	shapeKey        []byte
-	cacheKey        []byte
-	partition       string
-	aead            cipher.AEAD
-	ttl             int64
-	lookups         int
-	replayedAliases map[string]struct{}
+	ctx              context.Context
+	client           pluginv1.HostServiceClient
+	scope            string
+	shapeKey         []byte
+	cacheKey         []byte
+	partition        string
+	aead             cipher.AEAD
+	ttl              int64
+	lookups          int
+	replayedMappings map[string]struct{}
 }
 
 func deriveKey(key []byte, domain string, identity *pluginv1.ContentRequestStart) []byte {
@@ -78,7 +76,7 @@ func newMappingStore(ctx context.Context, client pluginv1.HostServiceClient, con
 }
 
 func (s *mappingStore) storageKey(placeholder string) (string, error) {
-	if len(placeholder) <= 128 && placeholderPattern.MatchString(placeholder) {
+	if masking.IsPlaceholder(placeholder) {
 		return s.scope + "." + placeholder, nil
 	}
 	if !masking.IsKeyAlias(placeholder) {
@@ -96,9 +94,9 @@ func (s *mappingStore) persist(mappings map[string]string) error {
 		if err != nil || original == "" || !utf8.ValidString(original) || len(original)+1+s.aead.NonceSize()+s.aead.Overhead() > maxStoredValue {
 			return errStore
 		}
-		// The engine snapshot includes aliases resolved from incoming history.
+		// The engine snapshot includes mappings resolved from incoming history.
 		// A read must not extend an old credential's retention period.
-		if _, replayed := s.replayedAliases[key]; replayed {
+		if _, replayed := s.replayedMappings[key]; replayed {
 			continue
 		}
 		nonce := make([]byte, s.aead.NonceSize())
@@ -144,11 +142,9 @@ func (s *mappingStore) resolve(placeholder string) (string, error) {
 	if err != nil || !utf8.Valid(original) {
 		return "", errStore
 	}
-	if masking.IsKeyAlias(placeholder) {
-		if s.replayedAliases == nil {
-			s.replayedAliases = make(map[string]struct{})
-		}
-		s.replayedAliases[key] = struct{}{}
+	if s.replayedMappings == nil {
+		s.replayedMappings = make(map[string]struct{})
 	}
+	s.replayedMappings[key] = struct{}{}
 	return string(original), nil
 }

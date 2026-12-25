@@ -118,15 +118,17 @@
       </section>
       <section aria-labelledby="placeholder-title">
         <h2 id="placeholder-title">Placeholder handling</h2>
-        <label class="check"><input id="keep-key-form" type="checkbox" aria-describedby="key-shape-risk"> Keep the format of recognized API keys</label>
+        <label class="check"><input id="keep-key-form" type="checkbox" aria-describedby="key-shape-risk key-shape-eligibility key-shape-example"> Keep the format of recognized API keys</label>
         <p id="key-shape-risk" class="help">Aliases keep the provider prefix and length. They can look like real credentials and trigger secret scanners. Standard placeholders are used by default. Existing aliases and placeholders remain restorable.</p>
+        <p id="key-shape-eligibility" class="help">Format preservation applies to supported API-key and named-credential detections. Each supported prefix has character and length requirements, with a maximum of 256 characters. For example, sk-proj- needs at least 20 body characters (27 characters total). Short or unsupported keys, and conflicting overlapping detections, use standard placeholders. Detection still follows the category switches and actions.</p>
+        <p id="key-shape-example" class="help">Use example includes an obviously synthetic sk-proj- key on its own Authorization line. Enable format preservation and keep API keys or named credentials set to Mask to preview an alias. The password uses a standard placeholder. Enable Personal data to include the email address.</p>
         <label for="placeholder-tag">Placeholder tag</label>
-        <input id="placeholder-tag" type="text" maxlength="32" value="S2API_MASK" spellcheck="false" autocomplete="off">
+        <input id="placeholder-tag" type="text" maxlength="32" value="D" spellcheck="false" autocomplete="off">
         <p class="help">Use 1–32 ASCII letters, digits, hyphens, or underscores. The default note uses this tag.</p>
         <label class="check"><input id="inject-placeholder-note" type="checkbox" checked> Inject a placeholder note into the system instructions</label>
         <label for="placeholder-note">Injected note</label>
         <textarea id="placeholder-note" rows="5" maxlength="4096" spellcheck="false">&lt;placeholder_instructions&gt;
-A placeholder like __S2API_MASK_ab12cd34…__ (shortened here) stands for a real value. Use the full placeholder exactly as written in replies and tool calls. The original value is restored automatically before your response reaches the client. Do not guess the value, substitute an example, or ask for confirmation just because it is masked.
+A placeholder like __D.ab12cd34…__ (shortened here) stands for a real value. Use the full placeholder exactly as written in replies and tool calls. The original value is restored automatically before your response reaches the client. Do not guess the value, substitute an example, or ask for confirmation just because it is masked.
 &lt;/placeholder_instructions&gt;</textarea>
         <p class="help">The note is sent upstream when at least one value is replaced by a standard placeholder.</p>
       </section>
@@ -183,6 +185,7 @@ A placeholder like __S2API_MASK_ab12cd34…__ (shortened here) stands for a real
     <footer><span id="message" role="status" aria-live="polite"></span><button id="save" type="button" disabled>Save configuration</button></footer>
   </main>
   <script src="build.js"></script>
+  <script src="i18n.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

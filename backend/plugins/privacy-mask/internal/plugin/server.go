@@ -3,8 +3,8 @@ package plugin
 import (
 	"context"
 	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
+	"log/slog"
 	"maps"
 	"sync"
 	"sync/atomic"
@@ -36,10 +36,11 @@ type Server struct {
 	hits       atomic.Int64
 	unresolved atomic.Int64
 	rules      *masking.RuleCache
+	logger     *slog.Logger
 }
 
 func New() *Server {
-	return &Server{sessions: make(chan struct{}, maxSessions), rules: masking.NewRuleCache()}
+	return &Server{sessions: make(chan struct{}, maxSessions), rules: masking.NewRuleCache(), logger: newLogger()}
 }
 
 func (s *Server) SetHostBroker(broker *hcplugin.GRPCBroker) {
@@ -174,22 +175,29 @@ func (s *Server) TestConfig(ctx context.Context, request *pluginv1.TestConfigReq
 			return result, nil
 		}
 	}
-	store, _, err := newMappingStore(ctx, s.hostClient(), config, &pluginv1.ContentRequestStart{})
+	store, scope, err := newMappingStore(ctx, s.hostClient(), config, &pluginv1.ContentRequestStart{})
 	if err != nil {
 		result.Message = "Host mapping storage is unavailable"
 		return result, nil
 	}
-	var random [32]byte
-	if _, err = rand.Read(random[:]); err != nil {
+	engine, err := masking.NewEngineWithPlaceholderTag(scope, nil, config.config.placeholderTag())
+	if err != nil {
 		result.Message = "Unable to initialize the storage test"
 		return result, nil
 	}
-	placeholder := "__S2API_MASK_" + hex.EncodeToString(random[:]) + "__"
+	// Use a unique value so concurrent tests can delete their own mappings.
+	probe := rand.Text()
+	masked, err := engine.MaskJSON([]byte(`"`+probe+`"`), "text", masking.Policy{Words: []string{probe}})
+	var placeholder string
+	if err != nil || json.Unmarshal(masked.Body, &placeholder) != nil || !masking.IsPlaceholder(placeholder) {
+		result.Message = "Unable to initialize the storage test"
+		return result, nil
+	}
 	store.ttl = 60
-	if err = store.persist(map[string]string{placeholder: "privacy-mask-storage-test"}); err == nil {
+	if err = store.persist(engine.Mappings()); err == nil {
 		var restored string
 		restored, err = store.resolve(placeholder)
-		if restored != "privacy-mask-storage-test" {
+		if restored != probe {
 			err = errStore
 		}
 	}

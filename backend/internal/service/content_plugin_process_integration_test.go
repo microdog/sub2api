@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"os"
 	"sort"
@@ -17,6 +18,23 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+type contentProcessLogBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *contentProcessLogBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *contentProcessLogBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
 
 type contentProcessTestKV struct {
 	mu     sync.Mutex
@@ -162,7 +180,7 @@ func TestContentPluginRealProcessIntegration(t *testing.T) {
 	} else {
 		require.Contains(t, preview.Text, "Jane Doe")
 	}
-	require.Contains(t, preview.Text, "__S2API_MASK_")
+	require.Regexp(t, `__D\.[A-Za-z0-9_-]{16}__`, preview.Text)
 	require.NotEmpty(t, preview.Hits)
 	require.Empty(t, store.values)
 	require.Equal(t, before, installation.ConfigEncrypted)
@@ -176,7 +194,7 @@ func TestContentPluginRealProcessIntegration(t *testing.T) {
 		require.NoError(t, err)
 		defer probe.Close()
 		require.NotContains(t, string(prepared), "Jane Doe")
-		require.Contains(t, string(prepared), "__S2API_MASK_")
+		require.Regexp(t, `__D\.[A-Za-z0-9_-]{16}__`, string(prepared))
 		require.NoError(t, probe.StartResponse(200, http.Header{"Content-Type": {"application/json"}}))
 		var echo bytes.Buffer
 		require.NoError(t, probe.WriteResponse(prepared, &echo))
@@ -378,9 +396,22 @@ func TestContentPluginRealProcessIntegration(t *testing.T) {
 	store.mu.Lock()
 	store.failed = true
 	store.mu.Unlock()
+	logBuffer := &contentProcessLogBuffer{}
+	previousLogger := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(logBuffer, nil)))
+	t.Cleanup(func() { slog.SetDefault(previousLogger) })
 	session, allowedBody, err := manager.StartContentProcessing(ctx, info, body)
 	require.Error(t, err)
 	assert.Nil(t, session)
 	assert.Nil(t, allowedBody)
 	assert.Zero(t, restarted.inFlight.Load())
+	// The real plugin process must report a content-free failure reason through
+	// its stderr, forwarded by the host logger.
+	require.Eventually(t, func() bool {
+		logs := logBuffer.String()
+		return strings.Contains(logs, "plugin_log") &&
+			strings.Contains(logs, "privacy_request_denied") &&
+			strings.Contains(logs, "storage_unavailable")
+	}, 3*time.Second, 20*time.Millisecond, "logs: %s", logBuffer.String())
+	assert.NotContains(t, logBuffer.String(), "integration-secret")
 }

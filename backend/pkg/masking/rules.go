@@ -74,9 +74,11 @@ type detector struct {
 // Copyright (c) 2026 yetone. See LICENSE.magpie for the MIT notice.
 var secrets = []detector{
 	{kind: "private_key", re: regexp.MustCompile(`-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----[\s\S]+?-----END (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----`)},
-	{kind: "api_key", re: regexp.MustCompile(`\b(?:sk-(?:ant-|proj-|or-|svcacct-|admin-)?[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{40,}|glpat-[A-Za-z0-9_-]{20,}|AIza[0-9A-Za-z_-]{35}|xox[abposr]-[0-9A-Za-z-]{10,}|(?:sk|rk)_live_[0-9A-Za-z]{20,}|(?:AKIA|ASIA)[0-9A-Z]{16}|hf_[A-Za-z0-9]{30,}|gsk_[A-Za-z0-9]{40,}|xai-[A-Za-z0-9]{40,}|npm_[A-Za-z0-9]{36}|pypi-[A-Za-z0-9_-]{50,}|dop_v1_[a-f0-9]{64}|SG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43})`)},
+	{kind: "api_key", scan: scanAPIKeys},
 	{kind: "jwt", re: regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{2,}\.[A-Za-z0-9_-]{2,}\.[A-Za-z0-9_-]*`), check: validJWT},
 }
+
+var apiKeyRE = regexp.MustCompile(`\b(?:sk-(?:ant-|proj-|or-|svcacct-|admin-)?[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{40,}|glpat-[A-Za-z0-9_-]{20,}|AIza[0-9A-Za-z_-]{35}|xox[abposr]-[0-9A-Za-z-]{10,}|(?:sk|rk)_live_[0-9A-Za-z]{20,}|(?:AKIA|ASIA)[0-9A-Z]{16}|hf_[A-Za-z0-9]{30,}|gsk_[A-Za-z0-9]{40,}|xai-[A-Za-z0-9]{40,}|npm_[A-Za-z0-9]{36}|pypi-[A-Za-z0-9_-]{50,}|dop_v1_[a-f0-9]{64}|SG\.[A-Za-z0-9_-]{22,}\.[A-Za-z0-9_-]{43,})`)
 
 var personal = []detector{
 	{kind: "email", re: regexp.MustCompile(`(?i)\b[A-Z0-9._%+\-]{1,64}@[A-Z0-9](?:[A-Z0-9-]{0,61}[A-Z0-9])?(?:\.[A-Z0-9](?:[A-Z0-9-]{0,61}[A-Z0-9])?)*\.[A-Z]{2,63}\b`)},
@@ -328,8 +330,14 @@ func (r *requestMasker) maskText(text string, forcedKind ruleKind, label string)
 		}
 		if len(placeholders) != 0 {
 			i := sort.Search(len(placeholders), func(i int) bool { return placeholders[i][1] > start })
-			if i < len(placeholders) && placeholders[i][0] <= start && placeholders[i][1] >= end {
-				return nil
+			if i < len(placeholders) {
+				if placeholders[i][0] <= start && placeholders[i][1] >= end {
+					return nil
+				}
+				keyStart, keyEnd, ok := keyFormRange(text[start:end], kind)
+				if kind == "named_secret" && ok && placeholders[i][0] == start+keyStart && placeholders[i][1] == start+keyEnd {
+					return nil
+				}
 			}
 		}
 		if len(candidates) == maxMatches {
@@ -613,10 +621,15 @@ func (r *requestMasker) applyText(text string, candidates []span, placeholders [
 	for i := 0; i < len(masks); {
 		start, end := masks[i].start, masks[i].end
 		i++
-		keyEligible := masks[i-1].kind == "api_key" || masks[i-1].kind == "named_secret"
+		keyStart, keyEnd, keyEligible := 0, 0, false
+		if r.policy.KeepKeyForm {
+			keyStart, keyEnd, keyEligible = keyFormRange(text[start:end], masks[i-1].kind)
+			keyStart, keyEnd = start+keyStart, start+keyEnd
+		}
 		for i < len(masks) && masks[i].start < end {
-			if masks[i].start != start || masks[i].end != end || masks[i].kind != "api_key" && masks[i].kind != "named_secret" {
-				keyEligible = false
+			if keyEligible {
+				otherStart, otherEnd, ok := keyFormRange(text[masks[i].start:masks[i].end], masks[i].kind)
+				keyEligible = ok && masks[i].start+otherStart == keyStart && masks[i].start+otherEnd == keyEnd
 			}
 			end = max(end, masks[i].end)
 			i++
@@ -643,6 +656,9 @@ func (r *requestMasker) applyText(text string, candidates []span, placeholders [
 			placeholders = placeholders[1:]
 		}
 		if start < end {
+			if keyEligible {
+				start, end = keyStart, keyEnd
+			}
 			if err := r.writeMask(&b, text, cursor, start, end, keyEligible); err != nil {
 				return "", err
 			}

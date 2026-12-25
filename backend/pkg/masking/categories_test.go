@@ -38,7 +38,7 @@ func TestLabelledValuesStayLocalToTheirField(t *testing.T) {
 		if err := json.Unmarshal([]byte(msg.Messages[0].Calls[0].Function.Arguments), &got); err != nil {
 			t.Fatal(err)
 		}
-		if got["other_date"] != date || got["other_words"] != seed || !validPlaceholder(got["birthday"]) || !validPlaceholder(got["mnemonic"]) || !validPlaceholder(got["hostname"]) || len(result.Hits) != 3 {
+		if got["other_date"] != date || got["other_words"] != seed || !IsPlaceholder(got["birthday"]) || !IsPlaceholder(got["mnemonic"]) || !IsPlaceholder(got["hostname"]) || len(result.Hits) != 3 {
 			t.Fatalf("label leaked between fields or was lost: %v", result.Hits)
 		}
 	}

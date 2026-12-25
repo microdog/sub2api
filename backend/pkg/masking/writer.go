@@ -16,8 +16,17 @@ const (
 	maxPendingStreams  = 1024
 	maxStreamPathBytes = 1024
 	oversizedPath      = "\x00"
-	maxPendingBytes    = 2 << 20
-	maxJSONDepth       = 128
+	// maxPendingBytes bounds frames held while a placeholder tail or an
+	// encoded tool argument completes. With maxEventBytes and
+	// maxArgumentBytes it keeps one response near 9 MiB of unemitted bytes.
+	maxPendingBytes = 6 << 20
+	// maxArgumentBytes bounds one streamed tool argument decoded as a whole,
+	// which is what makes escaped and doubly encoded placeholders exact.
+	maxArgumentBytes = 2 << 20
+	maxJSONDepth     = 128
+	// rawEventFlush is how much of an event too large to parse is held while
+	// its terminating blank line is looked for.
+	rawEventFlush = 32 << 10
 )
 
 // Writer restores JSON and streaming SSE without changing protocol structure.
@@ -40,6 +49,8 @@ type Writer struct {
 	arguments   map[string]*argumentDelta
 	queue       []*sseFrame
 	queuedBytes int
+	degraded    int  // response parts relayed without restoration
+	raw         bool // relaying an unparsable SSE event, or the rest of a JSON body
 }
 
 var _ http.ResponseWriter = (*Writer)(nil)
@@ -101,27 +112,135 @@ func (w *Writer) Write(p []byte) (int, error) {
 		return 0, err
 	}
 	if w.mode == "json" {
+		if w.raw {
+			return w.writeBody(p)
+		}
 		if len(p) > maxResponseBytes-len(w.body) {
-			w.err = errBodyTooLarge
-			return 0, w.err
+			// Too large to transform: relay what came, then the rest.
+			w.degraded++
+			w.raw = true
+			body := w.body
+			w.body = nil
+			if err := w.emit(body); err != nil {
+				w.err = err
+				return 0, err
+			}
+			return w.writeBody(p)
 		}
 		w.body = append(w.body, p...)
 		return len(p), nil
 	}
-	for offset := 0; offset < len(p); {
-		n := min(len(p)-offset, maxEventBytes+1-len(w.body))
-		w.body = append(w.body, p[offset:offset+n]...)
-		offset += n
-		if err := w.consumeFrames(); err != nil {
-			w.err = err
-			return 0, err
-		}
-		if len(w.body) > maxEventBytes {
-			w.err = errBodyTooLarge
-			return 0, w.err
-		}
+	return w.writeSSE(p)
+}
+
+// writeBody relays upstream bytes with no restoration. The part that started
+// relaying is counted where the response degraded.
+func (w *Writer) writeBody(p []byte) (int, error) {
+	if err := w.emit(p); err != nil {
+		w.err = err
+		return 0, err
 	}
 	return len(p), nil
+}
+
+// writeSSE cuts complete events out of p and hands each to handleFrame.
+func (w *Writer) writeSSE(p []byte) (int, error) {
+	consumed := 0
+	for consumed < len(p) {
+		if w.raw {
+			if err := w.writeRaw(p[consumed:]); err != nil {
+				w.err = err
+				return consumed, err
+			}
+			consumed = len(p)
+			if !w.raw && len(w.body) > maxEventBytes {
+				if err := w.enterRaw(); err != nil {
+					w.err = err
+					return consumed, err
+				}
+			}
+			continue
+		}
+		w.body = append(w.body, p[consumed:]...)
+		consumed = len(p)
+		if err := w.consumeFrames(); err != nil {
+			w.err = err
+			return consumed, err
+		}
+		if len(w.body) > maxEventBytes {
+			if err := w.enterRaw(); err != nil {
+				w.err = err
+				return consumed, err
+			}
+		}
+	}
+	return consumed, nil
+}
+
+// enterRaw relays an event too large to parse. Bytes read so far go out as
+// they came; writeRaw follows the rest up to the event's blank line.
+func (w *Writer) enterRaw() error {
+	w.degraded++
+	if err := w.drain(); err != nil {
+		return err
+	}
+	body := w.body
+	w.body = nil
+	w.scan, w.lineStart = 0, 0
+	w.raw = true
+	return w.emit(body)
+}
+
+// writeRaw emits an unparsable event up to its terminating blank line, then
+// returns to parsing. Three bytes are held so a boundary split across two
+// writes is still found.
+func (w *Writer) writeRaw(p []byte) error {
+	w.body = append(w.body, p...)
+	if i, n, ok := eventBoundary(w.body); ok {
+		if err := w.emit(w.body[:i+n]); err != nil {
+			return err
+		}
+		w.body = append(w.body[:0], w.body[i+n:]...)
+		w.raw = false
+		w.scan, w.lineStart = 0, 0
+		return w.consumeFrames()
+	}
+	if len(w.body) > rawEventFlush {
+		cut := len(w.body) - 3
+		if err := w.emit(w.body[:cut]); err != nil {
+			return err
+		}
+		w.body = append(w.body[:0], w.body[cut:]...)
+	}
+	return nil
+}
+
+// eventBoundary is where the first complete event in b ends, and the length of
+// the blank line that ends it. Line endings follow consumeFrames: CR, LF and
+// CRLF all terminate a line.
+func eventBoundary(b []byte) (int, int, bool) {
+	lineStart := 0
+	for scan := 0; scan < len(b); scan++ {
+		end := scan + 1
+		switch b[scan] {
+		case '\n':
+		case '\r':
+			if end == len(b) {
+				return 0, 0, false // a CR whose LF may still arrive
+			}
+			if b[end] == '\n' {
+				end++
+			}
+		default:
+			continue
+		}
+		if scan == lineStart {
+			return scan, end - scan, true
+		}
+		lineStart = end
+		scan = end - 1
+	}
+	return 0, 0, false
 }
 
 // Flush flushes the destination. Comment keepalives bypass waiting deltas.
@@ -164,38 +283,20 @@ func (w *Writer) Finish() error {
 	}
 	if w.mode == "sse" {
 		if len(w.body) != 0 {
-			w.err = w.handleFrame(w.body)
+			if w.raw {
+				w.err = w.emit(w.body)
+			} else {
+				w.err = w.handleFrame(w.body)
+			}
 			w.body = nil
 		}
 		if w.err == nil {
 			w.err = w.drain()
 		}
+	} else if w.raw {
+		return w.err
 	} else if len(w.body) != 0 {
-		var value any
-		if err := jsonDecode(w.body, &value); err != nil {
-			w.err = errInvalidJSON
-			return w.err
-		}
-		frame := sseFrame{}
-		w.budget = maxResponseBytes
-		if err := w.restoreRoot(&value, &frame, false); err != nil {
-			w.err = err
-			return err
-		}
-		output := w.body
-		if frame.changed {
-			var err error
-			output, err = json.Marshal(value)
-			if err != nil {
-				w.err = errInvalidJSON
-				return w.err
-			}
-		}
-		if len(output) > maxResponseBytes {
-			w.err = errBodyTooLarge
-			return w.err
-		}
-		w.err = w.emit(output)
+		w.err = w.finishBody()
 	}
 	if w.err == nil && w.status != 0 && !w.started {
 		w.dst.WriteHeader(w.status)
@@ -207,6 +308,55 @@ func (w *Writer) Finish() error {
 // Unresolved reports the bounded number of distinct unmapped placeholders
 // left unchanged in the response.
 func (w *Writer) Unresolved() int { return w.engine.unresolvedCount() }
+
+// Degraded reports how many parts of the response were relayed without
+// restoration because they were too large or could not be decoded.
+func (w *Writer) Degraded() int { return w.degraded }
+
+// finishBody restores a whole JSON body, relaying it unchanged when it cannot
+// be transformed. Mapping errors still fail: they mean the store holding the
+// originals is unusable, not that the body is too large to parse.
+func (w *Writer) finishBody() error {
+	body := w.body
+	var value any
+	if err := jsonDecode(body, &value); err != nil {
+		return w.relay(body, err)
+	}
+	frame := sseFrame{}
+	w.budget = maxResponseBytes
+	if err := w.restoreRoot(&value, &frame, false); err != nil {
+		return w.relay(body, err)
+	}
+	output := body
+	if frame.changed {
+		encoded, err := json.Marshal(value)
+		if err != nil {
+			return w.relay(body, err)
+		}
+		output = encoded
+	}
+	if len(output) > maxResponseBytes {
+		return w.relay(body, errBodyTooLarge)
+	}
+	return w.emit(output)
+}
+
+// relay emits body as it came, or returns the failure that must not be hidden.
+func (w *Writer) relay(body []byte, err error) error {
+	if !degradable(err) {
+		return err
+	}
+	w.degraded++
+	w.raw = true
+	w.body = nil
+	return w.emit(body)
+}
+
+// degradable reports size and decoding failures, which cost restoration rather
+// than the response. Mapping and destination errors still fail.
+func degradable(err error) bool {
+	return errors.Is(err, errBodyTooLarge) || errors.Is(err, errInvalidJSON) || errors.Is(err, errUnsupportedInput)
+}
 
 func (w *Writer) commitHeader() {
 	if !w.started {
@@ -295,7 +445,7 @@ type pendingDelta struct {
 
 func (w *Writer) handleFrame(raw []byte) error {
 	if len(raw) > maxEventBytes {
-		return errBodyTooLarge
+		return w.relayFrame(raw)
 	}
 	frame := &sseFrame{raw: raw, start: -1}
 	var payload []byte
@@ -335,10 +485,13 @@ func (w *Writer) handleFrame(raw []byte) error {
 	}
 	if frame.start >= 0 && len(bytes.TrimSpace(payload)) != 0 && !bytes.Equal(bytes.TrimSpace(payload), []byte("[DONE]")) {
 		if err := jsonDecode(payload, &frame.value); err != nil {
-			return errInvalidJSON
+			return w.relayFrame(raw)
 		}
 		w.budget = maxEventBytes
 		if err := w.restoreRoot(&frame.value, frame, true); err != nil {
+			if degradable(err) {
+				return w.relayFrame(raw)
+			}
 			return err
 		}
 	}
@@ -351,7 +504,7 @@ func (w *Writer) handleFrame(raw []byte) error {
 		return w.emitFrame(frame)
 	}
 	if len(w.queue) >= maxPendingFrames || w.queuedBytes+frame.retainedBytes() > maxPendingBytes {
-		return errBodyTooLarge
+		return w.relayFrame(raw)
 	}
 	frame.raw = bytes.Clone(raw)
 	frame.queued = true
@@ -361,6 +514,16 @@ func (w *Writer) handleFrame(raw []byte) error {
 		return w.flushQueue()
 	}
 	return nil
+}
+
+// relayFrame emits one event as it came, after releasing what was held for it.
+// A placeholder inside stays visible rather than failing the response.
+func (w *Writer) relayFrame(raw []byte) error {
+	w.degraded++
+	if err := w.drain(); err != nil {
+		return err
+	}
+	return w.emit(raw)
 }
 
 func commentOnly(raw []byte) bool {
@@ -389,8 +552,9 @@ func (w *Writer) emitFrame(frame *sseFrame) error {
 	if err != nil {
 		return errInvalidJSON
 	}
-	if len(frame.raw)-frame.end+frame.start+len(payload)+len(frame.endings)+6 > maxEventBytes {
-		return errBodyTooLarge
+	if len(frame.raw)-frame.end+frame.start+len(payload)+len(frame.endings)+6 > maxResponseBytes {
+		w.degraded++
+		return w.emit(frame.raw)
 	}
 	out := make([]byte, 0, len(frame.raw)-frame.end+frame.start+len(payload)+len(frame.endings)+6)
 	out = append(out, frame.raw[:frame.start]...)
@@ -423,14 +587,49 @@ func (w *Writer) drain() error {
 	for _, arg := range w.arguments {
 		w.budget = maxEventBytes
 		if err := w.finishArgument(arg); err != nil {
-			return err
+			if !degradable(err) {
+				return err
+			}
+			// An argument that never completed goes out as it was written.
+			w.degraded++
 		}
 	}
 	clear(w.arguments)
 	// A suffix may contain a complete token after an unfinished prefix.
 	// With no future delta, restore what can be matched and retain the rest.
+	if err := w.releaseTails(); err != nil {
+		return err
+	}
+	return w.flushQueue()
+}
+
+func (w *Writer) flushQueue() error {
+	for _, frame := range w.queue {
+		if err := w.emitFrame(frame); err != nil {
+			return err
+		}
+	}
+	clear(w.queue)
+	w.queue = w.queue[:0]
+	w.queuedBytes = 0
+	return nil
+}
+
+// overflowPending emits a text whose tail cannot be carried because every slot
+// is taken. Other paths release what they held first, so nothing is lost.
+func (w *Writer) overflowPending(restored, pending string, sent int, set func(string)) error {
+	w.degraded++
+	if err := w.releaseTails(); err != nil {
+		return err
+	}
+	set(restored[min(sent, len(restored)):] + pending)
+	return nil
+}
+
+// releaseTails hands every path the bytes its held tail withheld.
+func (w *Writer) releaseTails() error {
 	for _, p := range w.pending {
-		if p.sent == len(p.text) {
+		if p.set == nil || p.sent == len(p.text) {
 			continue
 		}
 		text, err := w.engine.restoreTextWithLimit(p.text, false, len(p.text)+maxEventBytes)
@@ -441,21 +640,6 @@ func (w *Writer) drain() error {
 	}
 	clear(w.pending)
 	w.visible = 0
-	return w.flushQueue()
-}
-
-func (w *Writer) flushQueue() error {
-	if w.queuedBytes > maxPendingBytes {
-		return errBodyTooLarge
-	}
-	for _, frame := range w.queue {
-		if err := w.emitFrame(frame); err != nil {
-			return err
-		}
-	}
-	clear(w.queue)
-	w.queue = w.queue[:0]
-	w.queuedBytes = 0
 	return nil
 }
 
@@ -656,7 +840,11 @@ func (w *Writer) restoreString(text, path string, delta, embedded bool, set, app
 	sent := 0
 	if stream {
 		if path == oversizedPath {
-			return errBodyTooLarge
+			// A path too deep to key cannot carry a tail across deltas, so
+			// relay this text as it came instead of a partial restore.
+			w.degraded++
+			set(text)
+			return nil
 		}
 		if embedded {
 			return w.acceptArgument(path, text, set)
@@ -680,7 +868,7 @@ func (w *Writer) restoreString(text, path string, delta, embedded bool, set, app
 	}
 	if pending != "" {
 		if w.waiting() >= maxPendingStreams {
-			return errBodyTooLarge
+			return w.overflowPending(restored, pending, sent, set)
 		}
 		if w.pending == nil {
 			w.pending = make(map[string]pendingDelta)

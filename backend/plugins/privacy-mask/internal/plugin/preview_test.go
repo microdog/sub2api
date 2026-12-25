@@ -25,7 +25,7 @@ func TestPreviewIsolatedFromLivePolicyAndStorage(t *testing.T) {
 	req := &pluginv1.ContentPreviewRequest{Text: "live draft user@example.org 13800138000", ConfigJson: draft}
 	first, err := server.Preview(t.Context(), req)
 	require.NoError(t, err)
-	require.Regexp(t, `^live __PREVIEW_[a-f0-9]{64}__ user@example.org 13800138000$`, first.Text)
+	require.Regexp(t, `^live __PREVIEW\.[A-Za-z0-9_-]{16}__ user@example.org 13800138000$`, first.Text)
 	require.Len(t, first.Hits, 2)
 	require.Equal(t, "email", first.Hits[0].Kind)
 	require.Equal(t, "warn", first.Hits[0].Action)
@@ -57,7 +57,7 @@ func TestPreviewRejectsInvalidDraftAndUnboundedOutput(t *testing.T) {
 		{`{"policy":{"thresholds":{"word":0.5}}}`, "sample", codes.InvalidArgument},
 		{`{"policy":{"thresholds":{"url":1.1}}}`, "sample", codes.InvalidArgument},
 		{`{"policy":{"rules":[{"kind":"test","pattern":"private-value("}]}}`, "sample", codes.InvalidArgument},
-		{`{"policy":{"words":["x"]}}`, strings.Repeat("x", 5000), codes.ResourceExhausted},
+		{`{"policy":{"words":["x"]}}`, strings.Repeat("x", 12000), codes.ResourceExhausted},
 	} {
 		result, err := server.Preview(t.Context(), &pluginv1.ContentPreviewRequest{Text: tc.text, ConfigJson: []byte(tc.config)})
 		require.Nil(t, result)

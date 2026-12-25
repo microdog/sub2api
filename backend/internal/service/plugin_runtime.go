@@ -78,6 +78,9 @@ func startPluginRuntimeWithProcessContext(ctx, processCtx context.Context, insta
 		return nil, errors.New("插件二进制哈希无效")
 	}
 	cmd := exec.CommandContext(processCtx, installation.BinaryPath)
+	pluginKey := installation.PluginKey
+	stderrLog := newPluginLogWriter(pluginKey, "stderr")
+	stdoutLog := newPluginLogWriter(pluginKey, "stdout")
 	client := hcplugin.NewClient(&hcplugin.ClientConfig{
 		HandshakeConfig:  pluginv1.HandshakeConfig,
 		Plugins:          pluginv1.ClientPluginMap(),
@@ -88,9 +91,9 @@ func startPluginRuntimeWithProcessContext(ctx, processCtx context.Context, insta
 			Checksum: checksum,
 			Hash:     sha256.New(),
 		},
-		Logger:           hclog.NewNullLogger(),
-		SyncStdout:       io.Discard,
-		SyncStderr:       io.Discard,
+		Logger:           hclog.New(&hclog.LoggerOptions{Name: "plugin", Level: hclog.Warn, Output: stderrLog}),
+		SyncStdout:       stdoutLog,
+		SyncStderr:       stderrLog,
 		UnixSocketConfig: &hcplugin.UnixSocketConfig{TempDir: socketDir},
 		SkipHostEnv:      true,
 	})

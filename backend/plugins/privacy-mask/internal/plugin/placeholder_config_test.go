@@ -24,7 +24,7 @@ func TestLegacyConfigRetainsPlaceholderDefaultsAndCanonicalJSON(t *testing.T) {
 	if !bytes.Equal(canonical, raw) {
 		t.Fatalf("legacy normalized config changed:\n got %s\nwant %s", canonical, raw)
 	}
-	if parsed.config.placeholderTag() != masking.DefaultPlaceholderTag || !strings.Contains(parsed.note, "__"+masking.DefaultPlaceholderTag+"_") {
+	if parsed.config.placeholderTag() != masking.DefaultPlaceholderTag || !strings.Contains(parsed.note, "__"+masking.DefaultPlaceholderTag+".") {
 		t.Fatal("legacy config did not use the enabled default note and tag")
 	}
 	if parsed.config.InjectPlaceholderNote != nil || parsed.config.PlaceholderNote != nil || parsed.config.PlaceholderTag != "" {
@@ -50,7 +50,7 @@ func TestDefaultNoteUsesTagWithoutRepeatingRealTokens(t *testing.T) {
 	if !strings.HasPrefix(note, "<placeholder_instructions>\n") || !strings.HasSuffix(note, "\n</placeholder_instructions>") {
 		t.Fatal("the default note must be enclosed in a placeholder_instructions block")
 	}
-	if !strings.HasPrefix(token, "__TEAM-PII_") || !strings.Contains(note, "__TEAM-PII_") || strings.Contains(note, token) {
+	if !strings.HasPrefix(token, "__TEAM-PII.") || !strings.Contains(note, "__TEAM-PII.") || strings.Contains(note, token) {
 		t.Fatal("the example should use the configured tag, not the user's actual token")
 	}
 }

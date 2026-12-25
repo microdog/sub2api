@@ -10,7 +10,7 @@ All participating groups share one policy and retention period. Mapping identity
 
 The plugin injects a configurable placeholder note into the upstream system instructions **by default**, but only when a request actually replaces at least one value with a placeholder. The note is appended to an existing protocol system instruction or added as a new one; for raw text requests it is prepended. Requests without replacements, warn-only matches and blocked requests do not receive the note. The default note shows a shortened example using the configured tag and tells the model to copy the full placeholder in replies and tool calls. The `<placeholder_instructions>` tags are part of the editable default, not added to custom notes. Changing the tag updates the default example, not an explicitly saved note. Administrators can edit the note or disable injection. The note itself is sent upstream. Placeholder tags default to `S2API_MASK` and accept 1–32 ASCII letters, digits, hyphens or underscores. Changing the tag affects new placeholders; existing placeholders remain recognizable and restorable.
 
-For each non-discovery gateway request, the host checks the active binding, group selection and saved configuration together. If the database read fails or a group exclusion cannot be verified, the gateway returns 503. Protected traffic also fails closed when a replica has stale plugin state. Discovery-only requests are not subject to this content policy. The host receives the original ingress request before masking, so existing ingress logging behavior is unchanged; this plugin does not redact host-side request logs. Streaming tool arguments may be buffered until complete JSON is available to preserve nested escaping, within the host and engine's bounded processing limits; requests that exceed those limits fail closed.
+For each non-discovery gateway request, the host checks the active binding, group selection and saved configuration together. If the database read fails or a group exclusion cannot be verified, the gateway returns 503. Protected traffic also fails closed when a replica has stale plugin state. Discovery-only requests are not subject to this content policy. The host receives the original ingress request before masking, so existing ingress logging behavior is unchanged; this plugin does not redact host-side request logs. Streaming tool arguments may be buffered until complete JSON is available to preserve nested escaping, within the host and engine's bounded processing limits. Response parts that exceed a limit, or that cannot be decoded, are forwarded exactly as the upstream sent them: the answer still reaches the client and any placeholder inside stays visible to it, while the request itself stays masked. Request JSON above the plugin's limit is still rejected with 413 `body_limit`.
 
 Save a configuration once before enabling the plugin. The host encrypts its normalized config, including a generated stable 32-byte Base64 mapping key. The UI holds this key in memory only and retains it automatically; policy updates must not rotate it or prior mappings will no longer be restorable. Choose retention from 1 to 90 days. Content processing runs at 100% for participating groups.
 
@@ -76,7 +76,7 @@ Both modes run exactly the same request selection, policy, threshold, overlap, a
 
 The plugin keeps raw tenant IDs, mapping keys, original-to-placeholder mappings and policy decisions out of the inference protocol. With caching enabled it includes a stable, opaque partition fingerprint. A worker can correlate requests from that partition, but receives no user, API-key or group ID. **External mode sends potentially sensitive text to the operator’s service and its TLS terminator.** Trust and isolate both. Disable body, header, and diagnostic capture on that path, including at the reverse proxy. This is not a hosted inference API. Internal mode does not send text to a second process or download anything during inference.
 
-A model-enabled policy fails closed on load errors, saturation, timeout, invalid spans, missing model results, or a failed connection. Requests needing detection get a generic 503, never an automatic downgrade to rules only or another device. The configured timeout covers all model batches in one request (default 30 seconds, range 100–120000 ms). Cancellation releases the caller; a running native kernel may still finish before its worker becomes available. The plugin allows 16 active sessions including streaming responses, with at most 4 MiB of request JSON. Model-enabled requests may defer up to 16,384 fields and 16,384 rule matches. Each detector batch carries at most 128 separate texts, 4 MiB decoded, and 16,384 spans total; the same span limit applies across all batches of a request.
+A model-enabled policy fails closed on load errors, saturation, timeout, invalid spans, missing model results, or a failed connection. Requests needing detection get a generic 503, never an automatic downgrade to rules only or another device. The configured timeout covers all model batches in one request (default 30 seconds, range 100–120000 ms). Cancellation releases the caller; a running native kernel may still finish before its worker becomes available. The plugin allows 16 active sessions including streaming responses, with at most 8 MiB of request JSON. Model-enabled requests may defer up to 16,384 fields and 16,384 rule matches. Each detector batch carries at most 128 separate texts, 4 MiB decoded, and 16,384 spans total; the same span limit applies across all batches of a request.
 
 ### Reuse and batching
 
@@ -256,6 +256,24 @@ Root `LICENSE`, GPLv3 `COPYING`, and `backend/pkg/masking/LICENSE.magpie` are in
 ### Activation and recovery
 
 Save and test on a disabled installation first. Saving writes the policy **before** the active test, which performs synthetic inference and an encrypted storage round trip. The host limits a configuration test to 30 seconds, including cold start. Passive status does not send text or start inference. On activation, the first real request may wait for warm-up. If a test fails, fix provisioning and retest, or explicitly save the previous working policy. A failed test does not roll back the save. Keep the original mapping key across upgrades and mode switches.
+
+### Diagnose failures
+
+The plugin writes structured JSON events to stderr; the host forwards them into
+the gateway log as `plugin_log` records with the `plugin`, `stream` and
+`message` fields. Failure events use `privacy_request_denied` with a `reason`
+such as `storage_unavailable`, `inference_unavailable`,
+`unsupported_content`, `body_limit`, `policy_blocked` or `config_missing`, and
+`privacy_process_failed` for stream or protocol errors. `privacy_response_degraded`
+with a `parts` count reports response parts that were forwarded without
+restoration because they were too large or could not be decoded; those parts
+keep their placeholders instead of failing the response. Logs contain metadata
+only; request text, originals and mapping values are never logged. Set
+`PRIVACY_MASK_LOG_LEVEL=debug` for debug events. The gateway also logs rejected
+requests as `content_processing_failed` with the path, status and error type.
+
+For a complete local gateway, mock upstream and unsigned development package,
+use the stack in `deploy/privacy-mask-local/` (see its README).
 
 ### Measure a deployment
 

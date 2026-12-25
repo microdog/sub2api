@@ -3,31 +3,24 @@ package masking
 
 import (
 	"bytes"
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
-	"regexp"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
 )
 
 const (
-	maxRequestBytes       = 8 << 20
-	maxResponseBytes      = 8 << 20
-	maxEventBytes         = 256 << 10
-	maxMappingEntries     = 8192
-	maxMappingValueBytes  = (256 << 10) - 64 // room for authenticated storage overhead
-	maxMappingTotalBytes  = 4 << 20
-	maxUnresolved         = 1000
-	DefaultPlaceholderTag = "S2API_MASK"
-	marker                = "__S2API_MASK_" // Default format retained for package tests and fixtures.
+	maxRequestBytes      = 8 << 20
+	maxResponseBytes     = 8 << 20
+	maxEventBytes        = 1 << 20 // parse guard; larger events are relayed as they came
+	maxMappingEntries    = 8192
+	maxMappingValueBytes = (256 << 10) - 64 // room for authenticated storage overhead
+	maxMappingTotalBytes = 4 << 20
+	maxUnresolved        = 1000
 )
 
 var (
@@ -40,8 +33,6 @@ var (
 	errBodyTooLarge     = errors.New("masking: body exceeds resource limit")
 	errMappings         = errors.New("masking: mapping resource limit exceeded")
 	errInvalidMapping   = errors.New("masking: invalid scope mapping")
-	placeholderRE       = regexp.MustCompile(`__[A-Za-z0-9_-]{1,32}_[a-f0-9]{64}__`)
-	placeholderTagRE    = regexp.MustCompile(`^[A-Za-z0-9_-]{1,32}$`)
 )
 
 // Detection identifies a half-open UTF-8 byte range in one input field.
@@ -87,15 +78,6 @@ type Engine struct {
 // previously returned by Mappings. The key is copied.
 func NewEngine(scopeKey []byte, mappings map[string]string) (*Engine, error) {
 	return NewEngineWithPlaceholderTag(scopeKey, mappings, DefaultPlaceholderTag)
-}
-
-// ValidatePlaceholderTag checks the configurable text between the placeholder
-// delimiters. Existing tags remain valid for restoring earlier conversations.
-func ValidatePlaceholderTag(tag string) error {
-	if !placeholderTagRE.MatchString(tag) {
-		return errors.New("masking: invalid placeholder tag")
-	}
-	return nil
 }
 
 // NewEngineWithPlaceholderTag prepares placeholders with tag while accepting
@@ -170,38 +152,14 @@ func (e *Engine) NewResponseWriter(dst http.ResponseWriter) *Writer {
 	return &Writer{engine: e, dst: dst}
 }
 
-func (e *Engine) token(value string, attempt int) string {
-	return e.tokenWithTag(e.placeholderTag, value, attempt)
-}
-
-func (e *Engine) tokenWithTag(tag, value string, attempt int) string {
-	mac := hmac.New(sha256.New, e.key)
-	_, _ = io.WriteString(mac, "sub2api-mask-v1\x00")
-	_, _ = io.WriteString(mac, strconv.Itoa(attempt))
-	_, _ = io.WriteString(mac, "\x00")
-	_, _ = io.WriteString(mac, value)
-	var digest [sha256.Size]byte
-	return "__" + tag + "_" + hex.EncodeToString(mac.Sum(digest[:0])) + "__"
-}
-
-func placeholderTagOf(key string) (string, bool) {
-	if !validPlaceholder(key) {
-		return "", false
-	}
-	tagEnd := len(key) - 67
-	return key[2:tagEnd], true
-}
-
 func (e *Engine) importMapping(key, value string) error {
 	if value == "" || len(value) > maxMappingValueBytes || !utf8.ValidString(value) {
 		return errInvalidMapping
 	}
 	// Regenerate the key in this scope before trusting the resolver's value.
-	if tag, valid := placeholderTagOf(key); valid {
-		for i := range 4 {
-			if e.tokenWithTag(tag, value, i) == key {
-				return e.addMapping(strings.Clone(key), value)
-			}
+	if p, _ := ordinaryPlaceholderPrefix(key); p.id != "" && p.length() == len(key) {
+		if e.authenticPlaceholder(p, value) {
+			return e.addMapping(strings.Clone(key), value)
 		}
 	} else if IsKeyAlias(key) && e.keyAlias(value) == key {
 		return e.addMapping(strings.Clone(key), value)
@@ -266,11 +224,6 @@ func (e *Engine) unresolvedCount() int {
 	return count
 }
 
-func validPlaceholder(s string) bool {
-	match := placeholderRE.FindStringIndex(s)
-	return match != nil && match[0] == 0 && match[1] == len(s)
-}
-
 func (e *Engine) restoreTextWithLimit(text string, embedded bool, limit int) (string, error) {
 	restored, _, err := e.restoreTextPrefix(text, embedded, false, limit)
 	return restored, err
@@ -279,11 +232,11 @@ func (e *Engine) restoreTextWithLimit(text string, embedded bool, limit int) (st
 func (e *Engine) restoreTextPrefix(text string, embedded, stream bool, limit int) (string, string, error) {
 	var b strings.Builder
 	cursor := 0
-	consumed, err := scanPlaceholders(text, stream, func(start, end int, shaped bool) (bool, error) {
+	consumed, err := scanPlaceholders(text, stream, func(start, end int, kind placeholderKind) (bool, error) {
 		key := text[start:end]
 		value, err := e.resolveValue(key, true)
 		if err != nil || value == key {
-			return !shaped, err
+			return kind == legacyPlaceholder, err
 		}
 		if embedded {
 			quoted, _ := json.Marshal(value)
@@ -420,7 +373,7 @@ func (r *requestMasker) placeholder(value string, keyEligible bool) (string, err
 			}
 		}
 	}
-	for i := range 4 {
+	for i := range placeholderAttempts {
 		key := r.engine.token(value, i)
 		if accepted, err := r.reserveMapping(key, value); accepted || err != nil {
 			r.usedRegular = accepted

@@ -14,7 +14,9 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-const maxRequestBytes = 4 << 20
+// maxRequestBytes matches the masking engine's own request limit, so a body is
+// rejected for one reason at one size rather than failing later in MaskJSON.
+const maxRequestBytes = 8 << 20
 
 var errFrame = status.Error(codes.InvalidArgument, "Invalid privacy masking frame sequence")
 var errResponse = status.Error(codes.Unavailable, "Privacy response processing failed")
@@ -24,6 +26,8 @@ func (s *Server) Process(stream pluginv1.ContentPlugin_ProcessServer) (resultErr
 	case s.sessions <- struct{}{}:
 		defer func() { <-s.sessions }()
 	default:
+		s.failed.Add(1)
+		s.logger.Warn("privacy_process_failed", "reason", "session_limit")
 		return status.Error(codes.ResourceExhausted, "Privacy masking session limit reached")
 	}
 	s.active.Add(1)
@@ -31,6 +35,7 @@ func (s *Server) Process(stream pluginv1.ContentPlugin_ProcessServer) (resultErr
 		s.active.Add(-1)
 		if resultErr != nil {
 			s.failed.Add(1)
+			s.logger.Warn("privacy_process_failed", "reason", "stream_error", "error_code", status.Code(resultErr).String())
 		}
 	}()
 	frame, err := stream.Recv()
@@ -39,15 +44,16 @@ func (s *Server) Process(stream pluginv1.ContentPlugin_ProcessServer) (resultErr
 	}
 	start := frame.GetStart()
 	if start == nil || start.UserId <= 0 || start.ApiKeyId <= 0 || start.GroupId < 0 || start.MaxBodyBytes <= 0 {
+		s.logger.Warn("privacy_request_failed", "reason", "invalid_start")
 		return errFrame
 	}
 	config := s.config.Load()
 	if config == nil {
-		return sendDenied(stream, 503, "privacy_unavailable", "Save plugin configuration before enabling privacy masking", nil)
+		return s.deny(stream, "config_missing", 503, "privacy_unavailable", "Save plugin configuration before enabling privacy masking", nil)
 	}
 	store, scopeKey, err := newMappingStore(stream.Context(), s.hostClient(), config, start)
 	if err != nil {
-		return sendDenied(stream, 503, "privacy_unavailable", "Privacy mapping storage is unavailable", nil)
+		return s.deny(stream, "storage_unavailable", 503, "privacy_unavailable", "Privacy mapping storage is unavailable", nil)
 	}
 	limit := min(start.MaxBodyBytes, int64(maxRequestBytes))
 	var body []byte
@@ -59,15 +65,17 @@ func (s *Server) Process(stream pluginv1.ContentPlugin_ProcessServer) (resultErr
 		switch part := frame.Frame.(type) {
 		case *pluginv1.ContentProcessRequest_BodyChunk:
 			if len(part.BodyChunk) > pluginv1.ContentMaxChunkBytes || int64(len(body))+int64(len(part.BodyChunk)) > limit {
-				return sendDenied(stream, 413, "privacy_body_limit", "Text privacy processing body limit exceeded", nil)
+				return s.deny(stream, "body_limit", 413, "privacy_body_limit", "Text privacy processing body limit exceeded", nil)
 			}
 			body = append(body, part.BodyChunk...)
 		case *pluginv1.ContentProcessRequest_BodyEnd:
 			if !part.BodyEnd {
+				s.logger.Warn("privacy_request_failed", "reason", "invalid_frame")
 				return errFrame
 			}
 			return s.prepareResponse(stream, start, config, store, scopeKey, body)
 		default:
+			s.logger.Warn("privacy_request_failed", "reason", "invalid_frame")
 			return errFrame
 		}
 	}
@@ -76,11 +84,11 @@ func (s *Server) Process(stream pluginv1.ContentPlugin_ProcessServer) (resultErr
 func (s *Server) prepareResponse(stream pluginv1.ContentPlugin_ProcessServer, start *pluginv1.ContentRequestStart, config *settings, store *mappingStore, scopeKey, body []byte) error {
 	engine, err := masking.NewEngineWithPlaceholderTag(scopeKey, nil, config.config.placeholderTag())
 	if err != nil {
-		return sendDenied(stream, 503, "privacy_unavailable", "Privacy engine is unavailable", nil)
+		return s.deny(stream, "engine_unavailable", 503, "privacy_unavailable", "Privacy engine is unavailable", nil)
 	}
 	if note := config.note; note != "" {
 		if err := engine.SetPlaceholderNote(note); err != nil {
-			return sendDenied(stream, 503, "privacy_unavailable", "Privacy engine is unavailable", nil)
+			return s.deny(stream, "engine_unavailable", 503, "privacy_unavailable", "Privacy engine is unavailable", nil)
 		}
 	}
 	engine.SetResolver(store.resolve)
@@ -94,15 +102,13 @@ func (s *Server) prepareResponse(stream pluginv1.ContentPlugin_ProcessServer, st
 	}
 	masked, err := engine.MaskJSON(body, start.Protocol, config.config.Policy)
 	if errors.Is(err, errStore) {
-		s.failed.Add(1)
-		return sendDenied(stream, 503, "privacy_unavailable", "Privacy mapping storage is unavailable", nil)
+		return s.deny(stream, "storage_unavailable", 503, "privacy_unavailable", "Privacy mapping storage is unavailable", nil)
 	}
 	if errors.Is(err, masking.ErrDetection) {
-		s.failed.Add(1)
-		return sendDenied(stream, 503, "privacy_unavailable", "Privacy model inference is unavailable", nil)
+		return s.deny(stream, "inference_unavailable", 503, "privacy_unavailable", "Privacy model inference is unavailable", nil)
 	}
 	if err != nil {
-		return sendDenied(stream, 400, "privacy_unsupported_content", "Text privacy processing requires a supported bounded JSON request without unsupported attachments", nil)
+		return s.deny(stream, "unsupported_content", 400, "privacy_unsupported_content", "Text privacy processing requires a supported bounded JSON request without unsupported attachments", nil, "detail", err.Error())
 	}
 	hits := contentHits(masked.Hits)
 	for _, hit := range hits {
@@ -110,10 +116,10 @@ func (s *Server) prepareResponse(stream pluginv1.ContentPlugin_ProcessServer, st
 	}
 	if masked.Blocked {
 		s.blocked.Add(1)
-		return sendDenied(stream, 400, "privacy_policy_blocked", "Request blocked by the configured text privacy policy", hits)
+		return s.deny(stream, "policy_blocked", 400, "privacy_policy_blocked", "Request blocked by the configured text privacy policy", hits)
 	}
 	if err := store.persist(engine.Mappings()); err != nil {
-		return sendDenied(stream, 503, "privacy_unavailable", "Privacy mapping storage is unavailable", hits)
+		return s.deny(stream, "storage_unavailable", 503, "privacy_unavailable", "Privacy mapping storage is unavailable", hits)
 	}
 	for len(masked.Body) > 0 {
 		count := min(len(masked.Body), pluginv1.ContentMaxChunkBytes)
@@ -135,6 +141,7 @@ func (s *Server) processResponse(stream pluginv1.ContentPlugin_ProcessServer, en
 	}
 	start := frame.GetResponseStart()
 	if start == nil || start.StatusCode < 100 || start.StatusCode > 599 {
+		s.logger.Warn("privacy_response_failed", "reason", "invalid_start")
 		return errFrame
 	}
 	destination := &responseDestination{stream: stream, headers: make(http.Header)}
@@ -145,12 +152,18 @@ func (s *Server) processResponse(stream pluginv1.ContentPlugin_ProcessServer, en
 	}
 	encoding := strings.TrimSpace(destination.headers.Get("Content-Encoding"))
 	if encoding != "" && !strings.EqualFold(encoding, "identity") {
+		s.logger.Warn("privacy_response_failed", "reason", "unsupported_content_encoding", "content_encoding", logHeaderValue(encoding))
 		return errResponse
 	}
 	contentType := destination.headers.Get("Content-Type")
 	if contentType != "" {
 		mediaType, _, parseErr := mime.ParseMediaType(contentType)
-		if parseErr != nil || (mediaType != "application/json" && mediaType != "text/event-stream" && !strings.HasSuffix(mediaType, "+json")) {
+		if parseErr != nil {
+			s.logger.Warn("privacy_response_failed", "reason", "invalid_content_type", "content_type", logHeaderValue(contentType))
+			return errResponse
+		}
+		if mediaType != "application/json" && mediaType != "text/event-stream" && !strings.HasSuffix(mediaType, "+json") {
+			s.logger.Warn("privacy_response_failed", "reason", "unsupported_content_type", "content_type", logHeaderValue(contentType))
 			return errResponse
 		}
 	}
@@ -166,36 +179,60 @@ func (s *Server) processResponse(stream pluginv1.ContentPlugin_ProcessServer, en
 		switch part := frame.Frame.(type) {
 		case *pluginv1.ContentProcessRequest_ResponseChunk:
 			if len(part.ResponseChunk) > pluginv1.ContentMaxChunkBytes {
+				s.logger.Warn("privacy_response_failed", "reason", "invalid_frame", "chunk_bytes", len(part.ResponseChunk))
 				return errFrame
 			}
 			if _, err := writer.Write(part.ResponseChunk); err != nil {
+				s.logger.Warn("privacy_response_failed", "reason", "response_write", "detail", err.Error(), "chunk_bytes", len(part.ResponseChunk))
 				return errResponse
 			}
 		case *pluginv1.ContentProcessRequest_ResponseFlush:
 			if !part.ResponseFlush {
+				s.logger.Warn("privacy_response_failed", "reason", "invalid_frame")
 				return errFrame
 			}
 			writer.Flush()
 			if destination.err != nil {
+				s.logger.Warn("privacy_response_failed", "reason", "response_flush", "error_code", status.Code(destination.err).String())
 				return errResponse
 			}
 		case *pluginv1.ContentProcessRequest_ResponseEnd:
 			if !part.ResponseEnd {
+				s.logger.Warn("privacy_response_failed", "reason", "invalid_frame")
 				return errFrame
 			}
 			if err := writer.Finish(); err != nil {
+				s.logger.Warn("privacy_response_failed", "reason", "response_finish", "detail", err.Error())
 				return errResponse
 			}
 			s.unresolved.Add(int64(writer.Unresolved()))
+			if parts := writer.Degraded(); parts > 0 {
+				s.logger.Warn("privacy_response_degraded", "parts", parts)
+			}
 			s.completed.Add(1)
 			return stream.Send(&pluginv1.ContentProcessResponse{Frame: &pluginv1.ContentProcessResponse_Finished{Finished: true}})
 		default:
+			s.logger.Warn("privacy_response_failed", "reason", "invalid_frame")
 			return errFrame
 		}
 		if err := sendAck(stream); err != nil {
 			return err
 		}
 	}
+}
+
+// deny records a safe, content-free diagnostic for a rejected request and
+// counts internal failures once. Policy blocks and client errors are not
+// counted as failures.
+func (s *Server) deny(stream pluginv1.ContentPlugin_ProcessServer, reason string, code int32, kind, message string, hits []*pluginv1.ContentHit, extra ...any) error {
+	attrs := append([]any{"reason", reason, "status", code, "error_type", kind, "hits", len(hits)}, extra...)
+	if code >= 500 {
+		s.failed.Add(1)
+		s.logger.Warn("privacy_request_denied", attrs...)
+	} else {
+		s.logger.Info("privacy_request_denied", attrs...)
+	}
+	return sendDenied(stream, code, kind, message, hits)
 }
 
 func sendDenied(stream pluginv1.ContentPlugin_ProcessServer, code int32, kind, message string, hits []*pluginv1.ContentHit) error {
@@ -239,4 +276,13 @@ func (w *responseDestination) Write(body []byte) (int, error) {
 		body = body[count:]
 	}
 	return written, nil
+}
+
+const maxLoggedHeaderValue = 128
+
+func logHeaderValue(value string) string {
+	if len(value) > maxLoggedHeaderValue {
+		return value[:maxLoggedHeaderValue] + "…"
+	}
+	return value
 }

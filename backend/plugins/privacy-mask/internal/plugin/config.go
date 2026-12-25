@@ -14,7 +14,7 @@ import (
 
 const (
 	ID             = "microdog.privacy-mask"
-	Version        = "0.5.0"
+	Version        = "0.6.0"
 	capability     = "gateway.content_processor.v1"
 	defaultTTL     = int64(86400)
 	maxTTL         = int64(90 * 86400)
@@ -49,7 +49,7 @@ func (c Config) placeholderNote() string {
 	}
 	// Keep the example stable and too short to resolve as a real placeholder.
 	return "<placeholder_instructions>\n" +
-		"A placeholder like __" + c.placeholderTag() + "_ab12cd34…__ (shortened here) stands for a real value. " +
+		"A placeholder like __" + c.placeholderTag() + ".ab12cd34…__ (shortened here) stands for a real value. " +
 		"Use the full placeholder exactly as written in replies and tool calls. " +
 		"The original value is restored automatically before your response reaches the client. " +
 		"Do not guess the value, substitute an example, or ask for confirmation just because it is masked.\n" +

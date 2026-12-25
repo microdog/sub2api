@@ -243,6 +243,7 @@ func packageTo(destination io.Writer, config options) error {
 	inputs := map[string]string{
 		binaryPath:       config.binary,
 		"ui/index.html":  filepath.Join(config.ui, "index.html"),
+		"ui/i18n.js":     filepath.Join(config.ui, "i18n.js"),
 		"ui/app.js":      filepath.Join(config.ui, "app.js"),
 		"ui/style.css":   filepath.Join(config.ui, "style.css"),
 		"LICENSE":        filepath.Join(config.root, "LICENSE"),
