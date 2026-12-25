@@ -551,6 +551,7 @@ export default {
       noRecent: 'No recently finished requests',
       loading: 'Loading...',
       loadFailed: 'Failed to load live requests',
+      time: 'Time',
       status: 'Status',
       ttft: 'TTFT',
       tps: 'tok/s',
