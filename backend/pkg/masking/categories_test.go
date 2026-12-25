@@ -2,8 +2,10 @@ package masking
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestLabelledValuesStayLocalToTheirField(t *testing.T) {
@@ -41,6 +43,52 @@ func TestLabelledValuesStayLocalToTheirField(t *testing.T) {
 		if got["other_date"] != date || got["other_words"] != seed || !IsPlaceholder(got["birthday"]) || !IsPlaceholder(got["mnemonic"]) || !IsPlaceholder(got["hostname"]) || len(result.Hits) != 3 {
 			t.Fatalf("label leaked between fields or was lost: %v", result.Hits)
 		}
+	}
+}
+
+func TestCurrentYearBirthdayMasksAndBlocksToolArgument(t *testing.T) {
+	date := fmt.Sprintf("%04d-01-01", time.Now().Year())
+	body := func(t *testing.T) map[string]any {
+		t.Helper()
+		args, err := json.Marshal(map[string]string{"birthday": date, "other_date": date})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return map[string]any{"messages": []any{map[string]any{
+			"role": "assistant",
+			"tool_calls": []any{map[string]any{"function": map[string]string{
+				"name":      "run_task",
+				"arguments": string(args),
+			}}},
+		}}}
+	}
+	mask := requestFor(t, engineFor(t, 11, nil), "chat", body(t), Policy{
+		Personal: true,
+		Kinds:    map[string]bool{"birthday": true},
+	})
+	var decoded struct {
+		Messages []struct {
+			Calls []struct{ Function struct{ Arguments string } } `json:"tool_calls"`
+		}
+	}
+	if err := json.Unmarshal(mask.Body, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]string
+	if err := json.Unmarshal([]byte(decoded.Messages[0].Calls[0].Function.Arguments), &got); err != nil {
+		t.Fatal(err)
+	}
+	if !IsPlaceholder(got["birthday"]) || got["other_date"] != date || len(mask.Hits) != 1 {
+		t.Fatalf("current-year birthday masking leaked or missed a value: hits=%v args=%v", mask.Hits, got)
+	}
+
+	block := requestFor(t, engineFor(t, 12, nil), "chat", body(t), Policy{
+		Personal: true,
+		Kinds:    map[string]bool{"birthday": true},
+		Actions:  map[string]string{"birthday": "block"},
+	})
+	if !block.Blocked || block.Body != nil || len(block.Hits) != 1 || block.Hits[0].Action != "block" {
+		t.Fatalf("current-year birthday block failed: blocked=%t body=%v hits=%v", block.Blocked, block.Body, block.Hits)
 	}
 }
 

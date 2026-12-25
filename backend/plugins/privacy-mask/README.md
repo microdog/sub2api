@@ -48,11 +48,15 @@ Version 0.5.0 adds individual detector switches. A group switch turns the group 
 
 Wallet rules recognize supported prefix and checksum formats, not every possible export. A hex private key needs nearby key context to distinguish it from a hash. Recovery phrases require a cue and a run of English BIP39 words; this is not a checksum test. The IP patterns deliberately exclude documentation ranges and well-known public DNS resolvers. The home-path and bucket rules replace the user or bucket component, not the entire path. The plugin includes the English wordlist notice in `LICENSE.bip39` and adapted Magpie rule notices in `LICENSE.magpie`.
 
+Payment-card rules check the Luhn checksum and support contiguous numbers, four-digit grouping, and American Express 4-6-5 grouping with spaces or hyphens. Labeled birthdays must be valid calendar dates from 1900 through the current local year. Birthday validation is year-based, so later dates within the current year are also included.
+
 ### Custom rules and exceptions
 
 Use one word per line. Whole-word matching avoids fragments of identifiers and numbers. A custom rule has a kind (for example, `internal_ticket`) and either a prefix followed by a nonempty value, or a bounded Go regular expression that cannot match an empty string. Actions and switches are by kind; use a distinct name for each independently managed rule family. A custom rule with a built-in kind shares its action and individual switch, but follows the Custom group rather than the built-in detector’s group. You can store up to 256 words, 64 rules, 256 whole-value exclusions and 64 exceptions in a 256 KiB configuration.
 
 An allowlist entry exempts an exact field or detected value. Case-insensitive comparisons are opt-in. For narrower exceptions, select a kind and enter a literal or a regular expression matching the **entire detected value**. A rule such as `ops@[a-z]+\.example` for `email` will not exempt other kinds in the same sentence. Exceptions don't guarantee that another overlapping detection will leave a value intact.
+
+Kind switches, actions and scoped exceptions must name a built-in kind or a kind declared by a custom rule. Disabled kinds and rules remain valid references. Unknown kinds are rejected when saving or loading a configuration. The settings editor discards obsolete switches and actions when saving after a custom rule is removed or renamed. Update or remove exceptions scoped to the old kind. API configurations must also remove obsolete switches and actions.
 
 ### Preserve API key format
 

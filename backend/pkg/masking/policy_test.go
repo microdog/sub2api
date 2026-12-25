@@ -107,6 +107,58 @@ func TestDisabledPolicyKindsAndCustomMaster(t *testing.T) {
 	}
 }
 
+func TestPolicyKindReferences(t *testing.T) {
+	customOff := false
+	for _, test := range []struct {
+		name   string
+		policy Policy
+		valid  bool
+	}{
+		{"unknown enabled kind", Policy{Kinds: map[string]bool{"emial": true}}, false},
+		{"unknown disabled kind", Policy{Kinds: map[string]bool{"emial": false}}, false},
+		{"unknown mask action", Policy{Actions: map[string]string{"emial": "mask"}}, false},
+		{"unknown block action", Policy{Actions: map[string]string{"emial": "block"}}, false},
+		{"unknown exception", Policy{Exceptions: []Exception{{Kind: "emial", Value: "sample"}}}, false},
+		{"kind switches remain lowercase", Policy{Kinds: map[string]bool{"EMAIL": false}}, false},
+		{"disabled and model-only builtins", Policy{
+			Kinds:      map[string]bool{"wallet_key": false, "person": false},
+			Actions:    map[string]string{"PERSON": "block"},
+			Exceptions: []Exception{{Kind: "EMAIL", Value: "sample"}},
+		}, true},
+		{"disabled custom references", Policy{
+			Custom:     &customOff,
+			Rules:      []Rule{{Kind: "Ticket", Prefix: "TKT-"}},
+			Kinds:      map[string]bool{"ticket": false},
+			Actions:    map[string]string{"TICKET": "block"},
+			Exceptions: []Exception{{Kind: "Ticket", Value: "TKT-123"}, {Value: "global"}},
+		}, true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if err := ValidatePolicy(test.policy); (err == nil) != test.valid {
+				t.Fatalf("policy valid = %t, want %t: %v", err == nil, test.valid, err)
+			}
+		})
+	}
+}
+
+func TestDeclaredCustomKindActionsAndExceptions(t *testing.T) {
+	policy := Policy{
+		Rules:      []Rule{{Kind: "Ticket", Prefix: "TKT-"}},
+		Kinds:      map[string]bool{"ticket": true},
+		Actions:    map[string]string{"TICKET": "block"},
+		Exceptions: []Exception{{Kind: "Ticket", Value: "TKT-123"}},
+	}
+	e := engineFor(t, 94, nil)
+	allowed := requestFor(t, e, "text", "TKT-123", policy)
+	if allowed.Blocked || len(allowed.Hits) != 0 || string(allowed.Body) != `"TKT-123"` {
+		t.Fatalf("declared custom exception was ignored: %+v", allowed.Hits)
+	}
+	blocked := requestFor(t, e, "text", "TKT-456", policy)
+	if !blocked.Blocked || blocked.Body != nil || len(e.Mappings()) != 0 {
+		t.Fatal("declared custom action did not block the request")
+	}
+}
+
 func TestInvalidDisabledPolicyRuleStillFailsValidation(t *testing.T) {
 	customOff := false
 	if err := ValidatePolicy(Policy{Custom: &customOff, Rules: []Rule{{Kind: "ticket", Pattern: "("}}}); err == nil {

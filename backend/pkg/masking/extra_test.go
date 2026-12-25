@@ -17,6 +17,7 @@ func TestExtraScanners(t *testing.T) {
 		{"passport", "Passport No.: A1234567", "A1234567"},
 		{"iban", "Account IBAN GB82 WEST 1234 5698 7654 32.", "GB82 WEST 1234 5698 7654 32"},
 		{"birthday", "DOB: 1990-02-28", "1990-02-28"},
+		{"birthday", "DOB: 2026-01-01", "2026-01-01"},
 		{"uscc", "USCC: " + validUSCC, validUSCC},
 		{"home_user", "Workspace: /home/alice/.config/tool", "alice"},
 		{"home_user", `Config: C:\\Users\\Alice Smith\\AppData\\Local`, "Alice Smith"},
@@ -63,8 +64,10 @@ func TestExtraScannerRejectsIncidentalValues(t *testing.T) {
 		{"passport", "Passport: A1234567suffix"},
 		{"iban", "IBAN: GB82 WEST 1234 5698 7654 31"},
 		{"iban", "IBAN: GB82WEST123456987654320"},
-		{"birthday", "Birthday: 2026-02-28"},
+		{"birthday", "Birthday: 2027-02-28"},
+		{"birthday", "Birthday: 2026-02-29"},
 		{"birthday", "Birthday: 2023-02-29"},
+		{"birthday", "Birthday: 1899-12-31"},
 		{"birthday", "Release date 1990-02-28"},
 		{"uscc", "USCC: 91350211M000100Y400"},
 		{"home_user", "Path: /home/user/.config"},
@@ -110,6 +113,7 @@ func TestExtraLabelledScanners(t *testing.T) {
 	}{
 		{"passport_number", "A1234567", "A1234567"},
 		{"dateOfBirth", "1990-02-28", "1990-02-28"},
+		{"dateOfBirth", "2026-01-01", "2026-01-01"},
 		{"uscc", validUSCC, validUSCC},
 		{"login_name", "deploy_user", "deploy_user"},
 		{"host_name", "devbox.local", "devbox.local"},
@@ -134,10 +138,24 @@ func TestExtraLabelledScanners(t *testing.T) {
 			}
 		})
 	}
+	leapCount := 0
+	if err := extraScanLabelled("birthday", "dateOfBirth", "2024-02-29", 2024, func(start, end int) error {
+		if start != 0 || end != len("2024-02-29") {
+			t.Fatalf("invalid leap-day labelled span [%d:%d]", start, end)
+		}
+		leapCount++
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if leapCount != 1 {
+		t.Fatalf("expected labelled leap-day match, got %d", leapCount)
+	}
 	for _, test := range []struct{ kind, label, value string }{
 		{"passport", "api_key", "A1234567"},
 		{"username", "username", "current_user"},
-		{"birthday", "birthday", "2026-02-28"},
+		{"birthday", "birthday", "2027-02-28"},
+		{"birthday", "birthday", "2026-02-29"},
 		{"serial", "serial_number", "123456"},
 	} {
 		count := 0
@@ -147,6 +165,28 @@ func TestExtraLabelledScanners(t *testing.T) {
 		if count != 0 {
 			t.Fatalf("unexpected labelled match for %s=%q", test.label, test.value)
 		}
+	}
+}
+
+func TestExtraBirthdayValidation(t *testing.T) {
+	tests := []struct {
+		name  string
+		value string
+		year  int
+		want  bool
+	}{
+		{"current year", "2026-12-31", 2026, true},
+		{"leap day", "2024-02-29", 2024, true},
+		{"invalid current-year leap day", "2026-02-29", 2026, false},
+		{"future year", "2027-01-01", 2026, false},
+		{"pre-1900", "1899-12-31", 2026, false},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := extraBirthdayOK(test.value, test.year); got != test.want {
+				t.Fatalf("extraBirthdayOK(%q, %d) = %t, want %t", test.value, test.year, got, test.want)
+			}
+		})
 	}
 }
 
