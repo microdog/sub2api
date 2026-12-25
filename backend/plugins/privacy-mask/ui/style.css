@@ -29,6 +29,13 @@ p { margin: 6px 0 0; }
 .notice { margin: 12px 0; padding: 10px 12px; border: 1px solid var(--notice-line); border-radius: 6px; background: var(--notice); }
 .build-warning { border-width: 2px; }
 section { margin: 12px 0; padding: 16px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
+.runtime-status { position: sticky; top: 0; z-index: 5; margin: 0 0 12px; padding: 10px 14px; background: var(--panel); border-color: var(--line); box-shadow: 0 2px 6px rgba(15, 23, 42, .08); }
+.runtime-status-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+.runtime-status-line h2, .runtime-status-line #status { margin: 0; }
+#status[data-state="down"] { color: var(--error); font-weight: 650; }
+.runtime-counters > summary { margin-top: 4px; color: var(--quiet); font-size: 12px; cursor: pointer; }
+.runtime-counters[open] > summary { margin-bottom: 2px; }
+.runtime-counters > p { margin: 3px 0 0; }
 fieldset { min-inline-size: 0; }
 .settings-fields { border: 0; margin: 0; padding: 0; }
 .settings-fields > section:first-child { margin-top: 0; }
