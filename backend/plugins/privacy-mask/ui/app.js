@@ -15,6 +15,7 @@ const configLimit = 256 * 1024
 const categories = Array.isArray(globalThis.privacyMaskCategories) ? globalThis.privacyMaskCategories : []
 const catalog = new Map(categories.map((category) => [category.kind, category]))
 const categoryRows = new Map()
+const observedCustomKinds = new Set()
 const listValues = new Map()
 const entryRows = { rules: [], exceptions: [] }
 const actions = Object.create(null)
@@ -363,6 +364,9 @@ function updatePolicy() {
   const groups = groupState()
   const models = selectedModels()
   const ruleKinds = new Set(entryRows.rules.map(({ kind }) => kind.value.trim().toLowerCase()).filter((kind) => kindPattern.test(kind)))
+  for (const kind of ruleKinds) {
+    if (!catalog.has(kind)) observedCustomKinds.add(kind)
+  }
   const customKinds = new Set([...ruleKinds, ...Object.keys(actions), ...Object.keys(kinds)].filter((kind) => !catalog.has(kind)))
   for (const [kind, metadata] of catalog) {
     if (!categoryRows.has(kind)) createCategoryRow(kind, metadata)
@@ -487,13 +491,16 @@ function displayEntries(id, entries) {
   updateEntryLabels(id)
 }
 
-function readEntries(id) {
+function readEntries(id, allowedKinds) {
   const isRule = id === 'rules'
   return entryRows[id].map(({ kind, match, readValue, anyCase }, index) => {
     const name = kind.value.trim().toLowerCase()
     const entry = () => t(isRule ? 'Rule {number}' : 'Exception {number}', { number: index + 1 })
     if ((isRule || name) && !kindPattern.test(name)) {
       throw uiError('{entry} kind must start with a letter and contain up to 32 ASCII letters, digits, or underscores.', { entry })
+    }
+    if (!isRule && name && !allowedKinds.has(name)) {
+      throw uiError('{entry} kind must match a built-in kind or a configured custom rule.', { entry })
     }
     const value = readValue()
     const limit = isRule || match.value === 'pattern' ? 256 : 4096
@@ -503,6 +510,7 @@ function readEntries(id) {
 }
 
 function display(value) {
+  observedCustomKinds.clear()
   config = value && typeof value === 'object' ? value : {}
   tagField.value = config.placeholder_tag || tagField.defaultValue
   byId('inject-placeholder-note').checked = config.inject_placeholder_note !== false
@@ -552,6 +560,13 @@ function currentConfig() {
   if (injectPlaceholderNote && !placeholderNote.trim()) throw uiError('Placeholder note cannot be empty when injection is enabled.')
   const groups = groupState()
   const infrastructure = byId('infrastructure').value
+  const rules = readEntries('rules')
+  const allowedKinds = new Set([...catalog.keys(), ...rules.map(({ kind }) => kind)])
+  const currentKinds = (values, message) => Object.fromEntries(Object.entries(values).filter(([kind]) => {
+    if (allowedKinds.has(kind)) return true
+    if (!observedCustomKinds.has(kind)) throw uiError(message, { kind })
+    return false
+  }))
   const thresholds = { ...config.policy?.thresholds }
   for (const [kind, { threshold, metadata }] of categoryRows) {
     if (!threshold) continue
@@ -575,18 +590,18 @@ function currentConfig() {
       personal: groups.personal,
       infrastructure: infrastructure === 'inherit' ? undefined : groups.infrastructure,
       custom: groups.custom && config.policy?.custom == null ? undefined : groups.custom,
-      kinds: { ...kinds },
+      kinds: currentKinds(kinds, 'Detection kind "{kind}" must match a built-in kind or a configured custom rule.'),
       thresholds,
       words: readList('words', 'Protected words', 256),
       words_any_case: byId('words-any-case').checked,
       words_whole: byId('words-whole').checked,
-      rules: readEntries('rules'),
+      rules,
       allow: readList('allow', 'Exact values', 4096),
       allow_any_case: byId('allow-any-case').checked,
-      exceptions: readEntries('exceptions'),
+      exceptions: readEntries('exceptions', allowedKinds),
       keep_key_form: byId('keep-key-form').checked,
       attachments: byId('reject-attachments').checked ? 'reject' : undefined,
-      actions: { ...actions },
+      actions: currentKinds(actions, 'Action kind "{kind}" must match a built-in kind or a configured custom rule.'),
     },
   }
   if (byteLength(JSON.stringify(options)) > configLimit) throw uiError('Configuration must be at most 256 KiB.')

@@ -62,7 +62,7 @@ var (
 	errPolicy      = errors.New("masking: invalid or oversized policy")
 	kindPattern    = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}$`)
 	nameSeparators = strings.NewReplacer("_", "", "-", "", ".", "")
-	assignmentRE   = regexp.MustCompile(`(?i)(?:^|[^a-z0-9_])["']?([a-z][a-z0-9_.-]{0,100})["']?\s*[:=]\s*(?:"([^"\r\n]+)"|'([^'\r\n]+)'|((?:bearer\s+|basic\s+)?[^\s,"';}&\]]+))`)
+	assignmentRE   = regexp.MustCompile(`(?i)(?:^|[^a-z0-9_])["']?([a-z][a-z0-9_.-]{0,100})["']?\s*[:=]\s*(?:"((?:\\[^\r\n]|[^"\\\r\n])+)"|'((?:\\[^\r\n]|[^'\\\r\n])+)'|((?:bearer\s+|basic\s+)?[^\s,"';}&\]]+))`)
 	urlPasswordRE  = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.-]*://[^\s:@/?#"'<>]*:([^\s/?#"'<>]+)@`)
 )
 
@@ -90,7 +90,7 @@ var personal = []detector{
 	{kind: "email", re: regexp.MustCompile(`(?i)\b[A-Z0-9._%+\-]{1,64}@[A-Z0-9](?:[A-Z0-9-]{0,61}[A-Z0-9])?(?:\.[A-Z0-9](?:[A-Z0-9-]{0,61}[A-Z0-9])?)*\.[A-Z]{2,63}\b`)},
 	{kind: "ssn", re: regexp.MustCompile(`\b[0-9]{3}-[0-9]{2}-[0-9]{4}\b`), check: validSSN},
 	{kind: "cn_id", re: regexp.MustCompile(`\b[1-9][0-9]{16}[0-9Xx]\b`), check: validCNID},
-	{kind: "bank_card", re: regexp.MustCompile(`\b[3-6][0-9]{3}(?:[ -]?[0-9]{4}){2,3}(?:[ -]?[0-9]{1,3})?\b`), check: luhn},
+	{kind: "bank_card", re: regexp.MustCompile(`\b(?:3[47][0-9]{2}(?:[ -]?[0-9]{6})(?:[ -]?[0-9]{5})|[3-6][0-9]{3}(?:[ -]?[0-9]{4}){2,3}(?:[ -]?[0-9]{1,3})?)\b`), check: luhn},
 	{kind: "phone", re: regexp.MustCompile(`(?:\+1[ .-]?)?(?:\([2-9][0-9]{2}\)|\b[2-9][0-9]{2})[ .-]?[2-9][0-9]{2}[ .-]?[0-9]{4}\b|(?:\+?86[ -]?)?\b1[3-9][0-9]{9}\b|\+[1-9][0-9]{0,2}(?:[ .-]?[0-9]{1,4}){2,4}\b`), check: validPhone},
 }
 
@@ -109,7 +109,7 @@ type compiledException struct {
 	re      *regexp.Regexp
 }
 
-// ValidatePolicy checks action names, custom rule syntax, and resource limits.
+// ValidatePolicy checks kind references, action names, custom rule syntax, and resource limits.
 func ValidatePolicy(policy Policy) error { _, err := compilePolicy(policy); return err }
 
 func compilePolicy(p Policy) (compiledPolicy, error) {
@@ -193,7 +193,7 @@ func compilePolicy(p Policy) (compiledPolicy, error) {
 	}
 	for _, exception := range p.Exceptions {
 		kind := strings.ToLower(exception.Kind)
-		if (kind != "" && !kindPattern.MatchString(kind)) || (exception.Value == "") == (exception.Pattern == "") {
+		if (kind != "" && (!kindPattern.MatchString(kind) || !p.knownKind(kind))) || (exception.Value == "") == (exception.Pattern == "") {
 			return c, errPolicy
 		}
 		e := compiledException{kind: kind, value: exception.Value, anyCase: exception.AnyCase}
@@ -213,7 +213,7 @@ func compilePolicy(p Policy) (compiledPolicy, error) {
 	c.actions = make(map[string]string, len(p.Actions))
 	for kind, action := range p.Actions {
 		kind = strings.ToLower(kind)
-		if !kindPattern.MatchString(kind) || (action != "mask" && action != "warn" && action != "block") {
+		if !kindPattern.MatchString(kind) || !p.knownKind(kind) || (action != "mask" && action != "warn" && action != "block") {
 			return c, errPolicy
 		}
 		if prev, ok := c.actions[kind]; ok && prev != action {

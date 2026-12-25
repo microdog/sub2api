@@ -128,6 +128,41 @@ func TestConfigCreatesStableKeyAndPreservesIt(t *testing.T) {
 	}
 }
 
+func TestConfigValidatesPolicyKindReferences(t *testing.T) {
+	for _, test := range []struct {
+		name, policy string
+		valid        bool
+	}{
+		{"unknown switch", `{"personal":true,"kinds":{"emial":true}}`, false},
+		{"unknown action", `{"personal":true,"actions":{"emial":"block"}}`, false},
+		{"unknown exception", `{"personal":true,"exceptions":[{"kind":"emial","value":"ops@example.org"}]}`, false},
+		{"builtin kinds", `{"personal":true,"kinds":{"email":false},"actions":{"email":"block","person":"warn"}}`, true},
+		{"disabled custom kind", `{"custom":false,"rules":[{"kind":"Ticket","prefix":"TKT-"}],"kinds":{"ticket":false},"actions":{"TICKET":"block"},"exceptions":[{"kind":"Ticket","value":"TKT-123"}]}`, true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			server := New()
+			raw := []byte(`{"mapping_key":"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=","policy":` + test.policy + `}`)
+			validated, err := server.ValidateConfig(t.Context(), &pluginv1.ValidateConfigRequest{ConfigJson: raw})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if validated.Valid != test.valid {
+				t.Fatalf("ValidateConfig valid = %v, want %v: %s", validated.Valid, test.valid, validated.Message)
+			}
+			if validated.Valid {
+				raw = validated.NormalizedConfigJson
+			}
+			applied, err := server.ApplyConfig(t.Context(), &pluginv1.ApplyConfigRequest{ConfigJson: raw})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if applied.Applied != test.valid {
+				t.Fatalf("ApplyConfig applied = %v, want %v: %s", applied.Applied, test.valid, applied.Message)
+			}
+		})
+	}
+}
+
 func TestMappingStoreEncryptsScopesAndRejectsFailures(t *testing.T) {
 	config := fixtureConfig(t, `{"mapping_key":"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=","policy":{"secrets":true},"mapping_ttl_seconds":86400}`)
 	identity := &pluginv1.ContentRequestStart{UserId: 3, ApiKeyId: 7, GroupId: 11}

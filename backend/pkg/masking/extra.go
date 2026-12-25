@@ -185,7 +185,9 @@ func extraBirthday(text string, year int, emit func(int, int) error) error {
 func extraBirthdayOK(v string, year int) bool {
 	nums := extraDateNumbersRE.FindAllString(v, 4)
 	valid := func(y, m, d int) bool {
-		if y < 1900 || y >= year || m < 1 || m > 12 || d < 1 || d > 31 {
+		// Birthday validation intentionally uses year granularity. Dates later
+		// within the current year remain valid birthday candidates.
+		if y < 1900 || y > year || m < 1 || m > 12 || d < 1 || d > 31 {
 			return false
 		}
 		date := time.Date(y, time.Month(m), d, 0, 0, 0, 0, time.UTC)

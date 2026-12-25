@@ -1,6 +1,9 @@
 package masking
 
-import "slices"
+import (
+	"slices"
+	"strings"
+)
 
 // Category describes a detector in the signed settings UI. Enabled is its
 // default within an enabled group. Model names identify sources, not switches.
@@ -146,12 +149,24 @@ func (r *requestMasker) scanLabelled(label, text string, add func(int, int, rule
 	return nil
 }
 
+func (p Policy) knownKind(kind string) bool {
+	if _, ok := categoryByKind[kind]; ok {
+		return true
+	}
+	for _, rule := range p.Rules {
+		if strings.ToLower(rule.Kind) == kind {
+			return true
+		}
+	}
+	return false
+}
+
 func (p Policy) validateCategories() error {
 	if len(p.Kinds) > len(categoryCatalog)+maxRules {
 		return errPolicy
 	}
 	for kind := range p.Kinds {
-		if !kindPattern.MatchString(kind) {
+		if !kindPattern.MatchString(kind) || !p.knownKind(kind) {
 			return errPolicy
 		}
 	}
