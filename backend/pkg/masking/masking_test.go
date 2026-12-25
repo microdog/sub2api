@@ -569,7 +569,7 @@ func TestLargeEventAndArgumentRestore(t *testing.T) {
 	var stream strings.Builder
 	for off := 0; off < len(argument); off += 400 << 10 {
 		end := min(off+(400<<10), len(argument))
-		stream.WriteString(streamEvent(map[string]any{"type": "response.function_call_arguments.delta", "output_index": 0, "delta": argument[off:end]}))
+		_, _ = stream.WriteString(streamEvent(map[string]any{"type": "response.function_call_arguments.delta", "output_index": 0, "delta": argument[off:end]}))
 	}
 	out, w = reply(t, e, "text/event-stream", stream.String())
 	if w.Degraded() != 0 {
@@ -585,7 +585,7 @@ func TestLargeEventAndArgumentRestore(t *testing.T) {
 		if err := json.Unmarshal([]byte(body), &event); err != nil {
 			t.Fatal(err)
 		}
-		restored.WriteString(event.Delta)
+		_, _ = restored.WriteString(event.Delta)
 	}
 	want, err := json.Marshal(map[string]string{"prompt": strings.Repeat("d", 1200<<10) + original})
 	if err != nil {
@@ -605,7 +605,7 @@ func TestPendingSlotOverflowKeepsHeldTails(t *testing.T) {
 	}
 	var stream strings.Builder
 	for index := range maxPendingStreams {
-		stream.WriteString(delta(index, "p"+head))
+		_, _ = stream.WriteString(delta(index, "p"+head))
 	}
 	stream.WriteString(delta(maxPendingStreams, key+"end"))
 	out, w := reply(t, e, "text/event-stream", stream.String())
