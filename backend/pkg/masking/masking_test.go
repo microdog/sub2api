@@ -254,6 +254,19 @@ func TestAttachmentPolicyPassesBlocksByDefaultAndRejectsOnRequest(t *testing.T) 
 	}
 }
 
+func TestRequestLimitAllowsAttachmentSizedBodies(t *testing.T) {
+	e := engineFor(t, 1, nil)
+	image := strings.Repeat("A", 9<<20)
+	body := []byte(`{"messages":[{"role":"user","content":[{"type":"text","text":"key sk-proj-abcdefghijklmnopqrstuvwxyz"},{"type":"image_url","image_url":{"url":"data:image/png;base64,` + image + `"}}]}]}`)
+	prepared, err := e.MaskJSON(body, "chat", Policy{Secrets: true})
+	if err != nil {
+		t.Fatalf("attachment-sized request failed: %v", err)
+	}
+	if bytes.Contains(prepared.Body, []byte("sk-proj-abcdefghijklmnopqrstuvwxyz")) || !bytes.Contains(prepared.Body, []byte(image)) {
+		t.Fatal("attachment-sized request was not masked correctly")
+	}
+}
+
 func streamEvent(value any) string {
 	data, _ := json.Marshal(value)
 	return "data: " + string(data) + "\r\n\r\n"

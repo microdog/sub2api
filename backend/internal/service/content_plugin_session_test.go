@@ -203,6 +203,29 @@ func TestContentSessionRequestFailuresAreSafeAndReleaseRuntime(t *testing.T) {
 	}
 }
 
+func TestContentDecisionErrorUsesStaticMessages(t *testing.T) {
+	cases := []struct {
+		decision *pluginv1.ContentDecision
+		status   int
+		kind     string
+		message  string
+	}{
+		{&pluginv1.ContentDecision{StatusCode: 413, ErrorType: "privacy_body_limit", Message: "plugin text"}, 413, "request_too_large", "Request exceeds the content processing body limit"},
+		{&pluginv1.ContentDecision{StatusCode: 400, ErrorType: "privacy_unsupported_content", Message: "plugin text"}, 400, "unsupported_content_type", "Request is not supported by content processing"},
+		{&pluginv1.ContentDecision{StatusCode: 400, ErrorType: "privacy_policy_blocked", Message: "plugin text"}, 400, "content_policy_violation", "Request blocked by content processing policy"},
+		{&pluginv1.ContentDecision{StatusCode: 403, ErrorType: "private-value", Message: "private-value"}, 403, "content_policy_violation", "Request rejected by content processing policy"},
+	}
+	for _, tc := range cases {
+		var safe *ContentProcessingError
+		require.ErrorAs(t, contentDecisionError(tc.decision), &safe)
+		assert.Equal(t, tc.status, safe.StatusCode)
+		assert.Equal(t, tc.kind, safe.Type)
+		assert.Equal(t, tc.message, safe.Message)
+		assert.NotContains(t, safe.Error(), "plugin text")
+		assert.NotContains(t, safe.Error(), "private-value")
+	}
+}
+
 func TestContentSessionCancellationInterruptsPreparation(t *testing.T) {
 	entered := make(chan struct{})
 	manager, runtime := contentSessionTestManager(t, func(stream pluginv1.ContentPlugin_ProcessServer) error {

@@ -196,11 +196,22 @@ func contentDecisionError(decision *pluginv1.ContentDecision) error {
 		return contentUnavailableError()
 	}
 	errorType := "content_policy_violation"
+	message := "Request rejected by content processing policy"
+	// The plugin's free-text message is never echoed; known kinds get a static
+	// host-side description instead.
 	switch decision.ErrorType {
 	case "invalid_request_error", "request_too_large", "unsupported_content_type", "content_policy_violation":
 		errorType = decision.ErrorType
+	case "privacy_body_limit":
+		errorType = "request_too_large"
+		message = "Request exceeds the content processing body limit"
+	case "privacy_unsupported_content":
+		errorType = "unsupported_content_type"
+		message = "Request is not supported by content processing"
+	case "privacy_policy_blocked":
+		message = "Request blocked by content processing policy"
 	}
-	return &ContentProcessingError{StatusCode: statusCode, Type: errorType, Message: "Request rejected by content processing policy"}
+	return &ContentProcessingError{StatusCode: statusCode, Type: errorType, Message: message}
 }
 
 func (s *ContentSession) StartResponse(status int, headers http.Header) error {

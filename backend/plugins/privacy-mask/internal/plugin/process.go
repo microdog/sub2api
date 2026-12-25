@@ -16,7 +16,8 @@ import (
 
 // maxRequestBytes matches the masking engine's own request limit, so a body is
 // rejected for one reason at one size rather than failing later in MaskJSON.
-const maxRequestBytes = 8 << 20
+// Attachments are forwarded unchanged, so inline images count toward the body.
+const maxRequestBytes = 32 << 20
 
 var errFrame = status.Error(codes.InvalidArgument, "Invalid privacy masking frame sequence")
 var errResponse = status.Error(codes.Unavailable, "Privacy response processing failed")
