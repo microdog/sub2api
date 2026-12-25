@@ -48,6 +48,37 @@ func CompleteLiveRequestUsage(ctx context.Context, store *liverequest.Store, log
 	_ = store.Complete(cctx, log.RequestID, liveRequestFallbackIDs(ctx), log.Model, log.OutputTokens, inputTokens, log.FirstTokenMs, log.DurationMs)
 }
 
+// ApplyLiveRequestTelemetry copies request-path timing and size measurements
+// from the tracker in ctx onto log. Best-effort and nil-safe.
+func ApplyLiveRequestTelemetry(ctx context.Context, log *UsageLog) {
+	if log == nil {
+		return
+	}
+	tracker := liverequest.TrackerFromContext(ctx)
+	if tracker == nil {
+		return
+	}
+	tel := tracker.Telemetry()
+	if tel.TTFBMs != nil {
+		log.TTFBMs = tel.TTFBMs
+	}
+	if tel.FirstTextMs != nil {
+		log.FirstTextMs = tel.FirstTextMs
+	}
+	if tel.FirstReasoningMs != nil {
+		log.FirstReasoningMs = tel.FirstReasoningMs
+	}
+	if tel.RequestBytes != nil {
+		log.RequestBytes = tel.RequestBytes
+	}
+	if tel.ResponseBytes != nil {
+		log.ResponseBytes = tel.ResponseBytes
+	}
+	if tel.UpstreamBytes != nil {
+		log.UpstreamBytes = tel.UpstreamBytes
+	}
+}
+
 func liveRequestFallbackIDs(ctx context.Context) []string {
 	if ctx == nil {
 		return nil

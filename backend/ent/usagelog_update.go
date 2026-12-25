@@ -754,6 +754,215 @@ func (_u *UsageLogUpdate) ClearFirstTokenMs() *UsageLogUpdate {
 	return _u
 }
 
+// SetTtfbMs sets the "ttfb_ms" field.
+func (_u *UsageLogUpdate) SetTtfbMs(v int) *UsageLogUpdate {
+	_u.mutation.ResetTtfbMs()
+	_u.mutation.SetTtfbMs(v)
+	return _u
+}
+
+// SetNillableTtfbMs sets the "ttfb_ms" field if the given value is not nil.
+func (_u *UsageLogUpdate) SetNillableTtfbMs(v *int) *UsageLogUpdate {
+	if v != nil {
+		_u.SetTtfbMs(*v)
+	}
+	return _u
+}
+
+// AddTtfbMs adds value to the "ttfb_ms" field.
+func (_u *UsageLogUpdate) AddTtfbMs(v int) *UsageLogUpdate {
+	_u.mutation.AddTtfbMs(v)
+	return _u
+}
+
+// ClearTtfbMs clears the value of the "ttfb_ms" field.
+func (_u *UsageLogUpdate) ClearTtfbMs() *UsageLogUpdate {
+	_u.mutation.ClearTtfbMs()
+	return _u
+}
+
+// SetFirstTextMs sets the "first_text_ms" field.
+func (_u *UsageLogUpdate) SetFirstTextMs(v int) *UsageLogUpdate {
+	_u.mutation.ResetFirstTextMs()
+	_u.mutation.SetFirstTextMs(v)
+	return _u
+}
+
+// SetNillableFirstTextMs sets the "first_text_ms" field if the given value is not nil.
+func (_u *UsageLogUpdate) SetNillableFirstTextMs(v *int) *UsageLogUpdate {
+	if v != nil {
+		_u.SetFirstTextMs(*v)
+	}
+	return _u
+}
+
+// AddFirstTextMs adds value to the "first_text_ms" field.
+func (_u *UsageLogUpdate) AddFirstTextMs(v int) *UsageLogUpdate {
+	_u.mutation.AddFirstTextMs(v)
+	return _u
+}
+
+// ClearFirstTextMs clears the value of the "first_text_ms" field.
+func (_u *UsageLogUpdate) ClearFirstTextMs() *UsageLogUpdate {
+	_u.mutation.ClearFirstTextMs()
+	return _u
+}
+
+// SetFirstReasoningMs sets the "first_reasoning_ms" field.
+func (_u *UsageLogUpdate) SetFirstReasoningMs(v int) *UsageLogUpdate {
+	_u.mutation.ResetFirstReasoningMs()
+	_u.mutation.SetFirstReasoningMs(v)
+	return _u
+}
+
+// SetNillableFirstReasoningMs sets the "first_reasoning_ms" field if the given value is not nil.
+func (_u *UsageLogUpdate) SetNillableFirstReasoningMs(v *int) *UsageLogUpdate {
+	if v != nil {
+		_u.SetFirstReasoningMs(*v)
+	}
+	return _u
+}
+
+// AddFirstReasoningMs adds value to the "first_reasoning_ms" field.
+func (_u *UsageLogUpdate) AddFirstReasoningMs(v int) *UsageLogUpdate {
+	_u.mutation.AddFirstReasoningMs(v)
+	return _u
+}
+
+// ClearFirstReasoningMs clears the value of the "first_reasoning_ms" field.
+func (_u *UsageLogUpdate) ClearFirstReasoningMs() *UsageLogUpdate {
+	_u.mutation.ClearFirstReasoningMs()
+	return _u
+}
+
+// SetRequestBytes sets the "request_bytes" field.
+func (_u *UsageLogUpdate) SetRequestBytes(v int64) *UsageLogUpdate {
+	_u.mutation.ResetRequestBytes()
+	_u.mutation.SetRequestBytes(v)
+	return _u
+}
+
+// SetNillableRequestBytes sets the "request_bytes" field if the given value is not nil.
+func (_u *UsageLogUpdate) SetNillableRequestBytes(v *int64) *UsageLogUpdate {
+	if v != nil {
+		_u.SetRequestBytes(*v)
+	}
+	return _u
+}
+
+// AddRequestBytes adds value to the "request_bytes" field.
+func (_u *UsageLogUpdate) AddRequestBytes(v int64) *UsageLogUpdate {
+	_u.mutation.AddRequestBytes(v)
+	return _u
+}
+
+// ClearRequestBytes clears the value of the "request_bytes" field.
+func (_u *UsageLogUpdate) ClearRequestBytes() *UsageLogUpdate {
+	_u.mutation.ClearRequestBytes()
+	return _u
+}
+
+// SetResponseBytes sets the "response_bytes" field.
+func (_u *UsageLogUpdate) SetResponseBytes(v int64) *UsageLogUpdate {
+	_u.mutation.ResetResponseBytes()
+	_u.mutation.SetResponseBytes(v)
+	return _u
+}
+
+// SetNillableResponseBytes sets the "response_bytes" field if the given value is not nil.
+func (_u *UsageLogUpdate) SetNillableResponseBytes(v *int64) *UsageLogUpdate {
+	if v != nil {
+		_u.SetResponseBytes(*v)
+	}
+	return _u
+}
+
+// AddResponseBytes adds value to the "response_bytes" field.
+func (_u *UsageLogUpdate) AddResponseBytes(v int64) *UsageLogUpdate {
+	_u.mutation.AddResponseBytes(v)
+	return _u
+}
+
+// ClearResponseBytes clears the value of the "response_bytes" field.
+func (_u *UsageLogUpdate) ClearResponseBytes() *UsageLogUpdate {
+	_u.mutation.ClearResponseBytes()
+	return _u
+}
+
+// SetUpstreamBytes sets the "upstream_bytes" field.
+func (_u *UsageLogUpdate) SetUpstreamBytes(v int64) *UsageLogUpdate {
+	_u.mutation.ResetUpstreamBytes()
+	_u.mutation.SetUpstreamBytes(v)
+	return _u
+}
+
+// SetNillableUpstreamBytes sets the "upstream_bytes" field if the given value is not nil.
+func (_u *UsageLogUpdate) SetNillableUpstreamBytes(v *int64) *UsageLogUpdate {
+	if v != nil {
+		_u.SetUpstreamBytes(*v)
+	}
+	return _u
+}
+
+// AddUpstreamBytes adds value to the "upstream_bytes" field.
+func (_u *UsageLogUpdate) AddUpstreamBytes(v int64) *UsageLogUpdate {
+	_u.mutation.AddUpstreamBytes(v)
+	return _u
+}
+
+// ClearUpstreamBytes clears the value of the "upstream_bytes" field.
+func (_u *UsageLogUpdate) ClearUpstreamBytes() *UsageLogUpdate {
+	_u.mutation.ClearUpstreamBytes()
+	return _u
+}
+
+// SetReasoningTokens sets the "reasoning_tokens" field.
+func (_u *UsageLogUpdate) SetReasoningTokens(v int) *UsageLogUpdate {
+	_u.mutation.ResetReasoningTokens()
+	_u.mutation.SetReasoningTokens(v)
+	return _u
+}
+
+// SetNillableReasoningTokens sets the "reasoning_tokens" field if the given value is not nil.
+func (_u *UsageLogUpdate) SetNillableReasoningTokens(v *int) *UsageLogUpdate {
+	if v != nil {
+		_u.SetReasoningTokens(*v)
+	}
+	return _u
+}
+
+// AddReasoningTokens adds value to the "reasoning_tokens" field.
+func (_u *UsageLogUpdate) AddReasoningTokens(v int) *UsageLogUpdate {
+	_u.mutation.AddReasoningTokens(v)
+	return _u
+}
+
+// ClearReasoningTokens clears the value of the "reasoning_tokens" field.
+func (_u *UsageLogUpdate) ClearReasoningTokens() *UsageLogUpdate {
+	_u.mutation.ClearReasoningTokens()
+	return _u
+}
+
+// SetStopReason sets the "stop_reason" field.
+func (_u *UsageLogUpdate) SetStopReason(v string) *UsageLogUpdate {
+	_u.mutation.SetStopReason(v)
+	return _u
+}
+
+// SetNillableStopReason sets the "stop_reason" field if the given value is not nil.
+func (_u *UsageLogUpdate) SetNillableStopReason(v *string) *UsageLogUpdate {
+	if v != nil {
+		_u.SetStopReason(*v)
+	}
+	return _u
+}
+
+// ClearStopReason clears the value of the "stop_reason" field.
+func (_u *UsageLogUpdate) ClearStopReason() *UsageLogUpdate {
+	_u.mutation.ClearStopReason()
+	return _u
+}
+
 // SetUserAgent sets the "user_agent" field.
 func (_u *UsageLogUpdate) SetUserAgent(v string) *UsageLogUpdate {
 	_u.mutation.SetUserAgent(v)
@@ -1118,6 +1327,11 @@ func (_u *UsageLogUpdate) check() error {
 			return &ValidationError{Name: "billing_mode", err: fmt.Errorf(`ent: validator failed for field "UsageLog.billing_mode": %w`, err)}
 		}
 	}
+	if v, ok := _u.mutation.StopReason(); ok {
+		if err := usagelog.StopReasonValidator(v); err != nil {
+			return &ValidationError{Name: "stop_reason", err: fmt.Errorf(`ent: validator failed for field "UsageLog.stop_reason": %w`, err)}
+		}
+	}
 	if v, ok := _u.mutation.UserAgent(); ok {
 		if err := usagelog.UserAgentValidator(v); err != nil {
 			return &ValidationError{Name: "user_agent", err: fmt.Errorf(`ent: validator failed for field "UsageLog.user_agent": %w`, err)}
@@ -1362,6 +1576,75 @@ func (_u *UsageLogUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 	}
 	if _u.mutation.FirstTokenMsCleared() {
 		_spec.ClearField(usagelog.FieldFirstTokenMs, field.TypeInt)
+	}
+	if value, ok := _u.mutation.TtfbMs(); ok {
+		_spec.SetField(usagelog.FieldTtfbMs, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedTtfbMs(); ok {
+		_spec.AddField(usagelog.FieldTtfbMs, field.TypeInt, value)
+	}
+	if _u.mutation.TtfbMsCleared() {
+		_spec.ClearField(usagelog.FieldTtfbMs, field.TypeInt)
+	}
+	if value, ok := _u.mutation.FirstTextMs(); ok {
+		_spec.SetField(usagelog.FieldFirstTextMs, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedFirstTextMs(); ok {
+		_spec.AddField(usagelog.FieldFirstTextMs, field.TypeInt, value)
+	}
+	if _u.mutation.FirstTextMsCleared() {
+		_spec.ClearField(usagelog.FieldFirstTextMs, field.TypeInt)
+	}
+	if value, ok := _u.mutation.FirstReasoningMs(); ok {
+		_spec.SetField(usagelog.FieldFirstReasoningMs, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedFirstReasoningMs(); ok {
+		_spec.AddField(usagelog.FieldFirstReasoningMs, field.TypeInt, value)
+	}
+	if _u.mutation.FirstReasoningMsCleared() {
+		_spec.ClearField(usagelog.FieldFirstReasoningMs, field.TypeInt)
+	}
+	if value, ok := _u.mutation.RequestBytes(); ok {
+		_spec.SetField(usagelog.FieldRequestBytes, field.TypeInt64, value)
+	}
+	if value, ok := _u.mutation.AddedRequestBytes(); ok {
+		_spec.AddField(usagelog.FieldRequestBytes, field.TypeInt64, value)
+	}
+	if _u.mutation.RequestBytesCleared() {
+		_spec.ClearField(usagelog.FieldRequestBytes, field.TypeInt64)
+	}
+	if value, ok := _u.mutation.ResponseBytes(); ok {
+		_spec.SetField(usagelog.FieldResponseBytes, field.TypeInt64, value)
+	}
+	if value, ok := _u.mutation.AddedResponseBytes(); ok {
+		_spec.AddField(usagelog.FieldResponseBytes, field.TypeInt64, value)
+	}
+	if _u.mutation.ResponseBytesCleared() {
+		_spec.ClearField(usagelog.FieldResponseBytes, field.TypeInt64)
+	}
+	if value, ok := _u.mutation.UpstreamBytes(); ok {
+		_spec.SetField(usagelog.FieldUpstreamBytes, field.TypeInt64, value)
+	}
+	if value, ok := _u.mutation.AddedUpstreamBytes(); ok {
+		_spec.AddField(usagelog.FieldUpstreamBytes, field.TypeInt64, value)
+	}
+	if _u.mutation.UpstreamBytesCleared() {
+		_spec.ClearField(usagelog.FieldUpstreamBytes, field.TypeInt64)
+	}
+	if value, ok := _u.mutation.ReasoningTokens(); ok {
+		_spec.SetField(usagelog.FieldReasoningTokens, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedReasoningTokens(); ok {
+		_spec.AddField(usagelog.FieldReasoningTokens, field.TypeInt, value)
+	}
+	if _u.mutation.ReasoningTokensCleared() {
+		_spec.ClearField(usagelog.FieldReasoningTokens, field.TypeInt)
+	}
+	if value, ok := _u.mutation.StopReason(); ok {
+		_spec.SetField(usagelog.FieldStopReason, field.TypeString, value)
+	}
+	if _u.mutation.StopReasonCleared() {
+		_spec.ClearField(usagelog.FieldStopReason, field.TypeString)
 	}
 	if value, ok := _u.mutation.UserAgent(); ok {
 		_spec.SetField(usagelog.FieldUserAgent, field.TypeString, value)
@@ -2322,6 +2605,215 @@ func (_u *UsageLogUpdateOne) ClearFirstTokenMs() *UsageLogUpdateOne {
 	return _u
 }
 
+// SetTtfbMs sets the "ttfb_ms" field.
+func (_u *UsageLogUpdateOne) SetTtfbMs(v int) *UsageLogUpdateOne {
+	_u.mutation.ResetTtfbMs()
+	_u.mutation.SetTtfbMs(v)
+	return _u
+}
+
+// SetNillableTtfbMs sets the "ttfb_ms" field if the given value is not nil.
+func (_u *UsageLogUpdateOne) SetNillableTtfbMs(v *int) *UsageLogUpdateOne {
+	if v != nil {
+		_u.SetTtfbMs(*v)
+	}
+	return _u
+}
+
+// AddTtfbMs adds value to the "ttfb_ms" field.
+func (_u *UsageLogUpdateOne) AddTtfbMs(v int) *UsageLogUpdateOne {
+	_u.mutation.AddTtfbMs(v)
+	return _u
+}
+
+// ClearTtfbMs clears the value of the "ttfb_ms" field.
+func (_u *UsageLogUpdateOne) ClearTtfbMs() *UsageLogUpdateOne {
+	_u.mutation.ClearTtfbMs()
+	return _u
+}
+
+// SetFirstTextMs sets the "first_text_ms" field.
+func (_u *UsageLogUpdateOne) SetFirstTextMs(v int) *UsageLogUpdateOne {
+	_u.mutation.ResetFirstTextMs()
+	_u.mutation.SetFirstTextMs(v)
+	return _u
+}
+
+// SetNillableFirstTextMs sets the "first_text_ms" field if the given value is not nil.
+func (_u *UsageLogUpdateOne) SetNillableFirstTextMs(v *int) *UsageLogUpdateOne {
+	if v != nil {
+		_u.SetFirstTextMs(*v)
+	}
+	return _u
+}
+
+// AddFirstTextMs adds value to the "first_text_ms" field.
+func (_u *UsageLogUpdateOne) AddFirstTextMs(v int) *UsageLogUpdateOne {
+	_u.mutation.AddFirstTextMs(v)
+	return _u
+}
+
+// ClearFirstTextMs clears the value of the "first_text_ms" field.
+func (_u *UsageLogUpdateOne) ClearFirstTextMs() *UsageLogUpdateOne {
+	_u.mutation.ClearFirstTextMs()
+	return _u
+}
+
+// SetFirstReasoningMs sets the "first_reasoning_ms" field.
+func (_u *UsageLogUpdateOne) SetFirstReasoningMs(v int) *UsageLogUpdateOne {
+	_u.mutation.ResetFirstReasoningMs()
+	_u.mutation.SetFirstReasoningMs(v)
+	return _u
+}
+
+// SetNillableFirstReasoningMs sets the "first_reasoning_ms" field if the given value is not nil.
+func (_u *UsageLogUpdateOne) SetNillableFirstReasoningMs(v *int) *UsageLogUpdateOne {
+	if v != nil {
+		_u.SetFirstReasoningMs(*v)
+	}
+	return _u
+}
+
+// AddFirstReasoningMs adds value to the "first_reasoning_ms" field.
+func (_u *UsageLogUpdateOne) AddFirstReasoningMs(v int) *UsageLogUpdateOne {
+	_u.mutation.AddFirstReasoningMs(v)
+	return _u
+}
+
+// ClearFirstReasoningMs clears the value of the "first_reasoning_ms" field.
+func (_u *UsageLogUpdateOne) ClearFirstReasoningMs() *UsageLogUpdateOne {
+	_u.mutation.ClearFirstReasoningMs()
+	return _u
+}
+
+// SetRequestBytes sets the "request_bytes" field.
+func (_u *UsageLogUpdateOne) SetRequestBytes(v int64) *UsageLogUpdateOne {
+	_u.mutation.ResetRequestBytes()
+	_u.mutation.SetRequestBytes(v)
+	return _u
+}
+
+// SetNillableRequestBytes sets the "request_bytes" field if the given value is not nil.
+func (_u *UsageLogUpdateOne) SetNillableRequestBytes(v *int64) *UsageLogUpdateOne {
+	if v != nil {
+		_u.SetRequestBytes(*v)
+	}
+	return _u
+}
+
+// AddRequestBytes adds value to the "request_bytes" field.
+func (_u *UsageLogUpdateOne) AddRequestBytes(v int64) *UsageLogUpdateOne {
+	_u.mutation.AddRequestBytes(v)
+	return _u
+}
+
+// ClearRequestBytes clears the value of the "request_bytes" field.
+func (_u *UsageLogUpdateOne) ClearRequestBytes() *UsageLogUpdateOne {
+	_u.mutation.ClearRequestBytes()
+	return _u
+}
+
+// SetResponseBytes sets the "response_bytes" field.
+func (_u *UsageLogUpdateOne) SetResponseBytes(v int64) *UsageLogUpdateOne {
+	_u.mutation.ResetResponseBytes()
+	_u.mutation.SetResponseBytes(v)
+	return _u
+}
+
+// SetNillableResponseBytes sets the "response_bytes" field if the given value is not nil.
+func (_u *UsageLogUpdateOne) SetNillableResponseBytes(v *int64) *UsageLogUpdateOne {
+	if v != nil {
+		_u.SetResponseBytes(*v)
+	}
+	return _u
+}
+
+// AddResponseBytes adds value to the "response_bytes" field.
+func (_u *UsageLogUpdateOne) AddResponseBytes(v int64) *UsageLogUpdateOne {
+	_u.mutation.AddResponseBytes(v)
+	return _u
+}
+
+// ClearResponseBytes clears the value of the "response_bytes" field.
+func (_u *UsageLogUpdateOne) ClearResponseBytes() *UsageLogUpdateOne {
+	_u.mutation.ClearResponseBytes()
+	return _u
+}
+
+// SetUpstreamBytes sets the "upstream_bytes" field.
+func (_u *UsageLogUpdateOne) SetUpstreamBytes(v int64) *UsageLogUpdateOne {
+	_u.mutation.ResetUpstreamBytes()
+	_u.mutation.SetUpstreamBytes(v)
+	return _u
+}
+
+// SetNillableUpstreamBytes sets the "upstream_bytes" field if the given value is not nil.
+func (_u *UsageLogUpdateOne) SetNillableUpstreamBytes(v *int64) *UsageLogUpdateOne {
+	if v != nil {
+		_u.SetUpstreamBytes(*v)
+	}
+	return _u
+}
+
+// AddUpstreamBytes adds value to the "upstream_bytes" field.
+func (_u *UsageLogUpdateOne) AddUpstreamBytes(v int64) *UsageLogUpdateOne {
+	_u.mutation.AddUpstreamBytes(v)
+	return _u
+}
+
+// ClearUpstreamBytes clears the value of the "upstream_bytes" field.
+func (_u *UsageLogUpdateOne) ClearUpstreamBytes() *UsageLogUpdateOne {
+	_u.mutation.ClearUpstreamBytes()
+	return _u
+}
+
+// SetReasoningTokens sets the "reasoning_tokens" field.
+func (_u *UsageLogUpdateOne) SetReasoningTokens(v int) *UsageLogUpdateOne {
+	_u.mutation.ResetReasoningTokens()
+	_u.mutation.SetReasoningTokens(v)
+	return _u
+}
+
+// SetNillableReasoningTokens sets the "reasoning_tokens" field if the given value is not nil.
+func (_u *UsageLogUpdateOne) SetNillableReasoningTokens(v *int) *UsageLogUpdateOne {
+	if v != nil {
+		_u.SetReasoningTokens(*v)
+	}
+	return _u
+}
+
+// AddReasoningTokens adds value to the "reasoning_tokens" field.
+func (_u *UsageLogUpdateOne) AddReasoningTokens(v int) *UsageLogUpdateOne {
+	_u.mutation.AddReasoningTokens(v)
+	return _u
+}
+
+// ClearReasoningTokens clears the value of the "reasoning_tokens" field.
+func (_u *UsageLogUpdateOne) ClearReasoningTokens() *UsageLogUpdateOne {
+	_u.mutation.ClearReasoningTokens()
+	return _u
+}
+
+// SetStopReason sets the "stop_reason" field.
+func (_u *UsageLogUpdateOne) SetStopReason(v string) *UsageLogUpdateOne {
+	_u.mutation.SetStopReason(v)
+	return _u
+}
+
+// SetNillableStopReason sets the "stop_reason" field if the given value is not nil.
+func (_u *UsageLogUpdateOne) SetNillableStopReason(v *string) *UsageLogUpdateOne {
+	if v != nil {
+		_u.SetStopReason(*v)
+	}
+	return _u
+}
+
+// ClearStopReason clears the value of the "stop_reason" field.
+func (_u *UsageLogUpdateOne) ClearStopReason() *UsageLogUpdateOne {
+	_u.mutation.ClearStopReason()
+	return _u
+}
+
 // SetUserAgent sets the "user_agent" field.
 func (_u *UsageLogUpdateOne) SetUserAgent(v string) *UsageLogUpdateOne {
 	_u.mutation.SetUserAgent(v)
@@ -2699,6 +3191,11 @@ func (_u *UsageLogUpdateOne) check() error {
 			return &ValidationError{Name: "billing_mode", err: fmt.Errorf(`ent: validator failed for field "UsageLog.billing_mode": %w`, err)}
 		}
 	}
+	if v, ok := _u.mutation.StopReason(); ok {
+		if err := usagelog.StopReasonValidator(v); err != nil {
+			return &ValidationError{Name: "stop_reason", err: fmt.Errorf(`ent: validator failed for field "UsageLog.stop_reason": %w`, err)}
+		}
+	}
 	if v, ok := _u.mutation.UserAgent(); ok {
 		if err := usagelog.UserAgentValidator(v); err != nil {
 			return &ValidationError{Name: "user_agent", err: fmt.Errorf(`ent: validator failed for field "UsageLog.user_agent": %w`, err)}
@@ -2960,6 +3457,75 @@ func (_u *UsageLogUpdateOne) sqlSave(ctx context.Context) (_node *UsageLog, err 
 	}
 	if _u.mutation.FirstTokenMsCleared() {
 		_spec.ClearField(usagelog.FieldFirstTokenMs, field.TypeInt)
+	}
+	if value, ok := _u.mutation.TtfbMs(); ok {
+		_spec.SetField(usagelog.FieldTtfbMs, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedTtfbMs(); ok {
+		_spec.AddField(usagelog.FieldTtfbMs, field.TypeInt, value)
+	}
+	if _u.mutation.TtfbMsCleared() {
+		_spec.ClearField(usagelog.FieldTtfbMs, field.TypeInt)
+	}
+	if value, ok := _u.mutation.FirstTextMs(); ok {
+		_spec.SetField(usagelog.FieldFirstTextMs, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedFirstTextMs(); ok {
+		_spec.AddField(usagelog.FieldFirstTextMs, field.TypeInt, value)
+	}
+	if _u.mutation.FirstTextMsCleared() {
+		_spec.ClearField(usagelog.FieldFirstTextMs, field.TypeInt)
+	}
+	if value, ok := _u.mutation.FirstReasoningMs(); ok {
+		_spec.SetField(usagelog.FieldFirstReasoningMs, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedFirstReasoningMs(); ok {
+		_spec.AddField(usagelog.FieldFirstReasoningMs, field.TypeInt, value)
+	}
+	if _u.mutation.FirstReasoningMsCleared() {
+		_spec.ClearField(usagelog.FieldFirstReasoningMs, field.TypeInt)
+	}
+	if value, ok := _u.mutation.RequestBytes(); ok {
+		_spec.SetField(usagelog.FieldRequestBytes, field.TypeInt64, value)
+	}
+	if value, ok := _u.mutation.AddedRequestBytes(); ok {
+		_spec.AddField(usagelog.FieldRequestBytes, field.TypeInt64, value)
+	}
+	if _u.mutation.RequestBytesCleared() {
+		_spec.ClearField(usagelog.FieldRequestBytes, field.TypeInt64)
+	}
+	if value, ok := _u.mutation.ResponseBytes(); ok {
+		_spec.SetField(usagelog.FieldResponseBytes, field.TypeInt64, value)
+	}
+	if value, ok := _u.mutation.AddedResponseBytes(); ok {
+		_spec.AddField(usagelog.FieldResponseBytes, field.TypeInt64, value)
+	}
+	if _u.mutation.ResponseBytesCleared() {
+		_spec.ClearField(usagelog.FieldResponseBytes, field.TypeInt64)
+	}
+	if value, ok := _u.mutation.UpstreamBytes(); ok {
+		_spec.SetField(usagelog.FieldUpstreamBytes, field.TypeInt64, value)
+	}
+	if value, ok := _u.mutation.AddedUpstreamBytes(); ok {
+		_spec.AddField(usagelog.FieldUpstreamBytes, field.TypeInt64, value)
+	}
+	if _u.mutation.UpstreamBytesCleared() {
+		_spec.ClearField(usagelog.FieldUpstreamBytes, field.TypeInt64)
+	}
+	if value, ok := _u.mutation.ReasoningTokens(); ok {
+		_spec.SetField(usagelog.FieldReasoningTokens, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedReasoningTokens(); ok {
+		_spec.AddField(usagelog.FieldReasoningTokens, field.TypeInt, value)
+	}
+	if _u.mutation.ReasoningTokensCleared() {
+		_spec.ClearField(usagelog.FieldReasoningTokens, field.TypeInt)
+	}
+	if value, ok := _u.mutation.StopReason(); ok {
+		_spec.SetField(usagelog.FieldStopReason, field.TypeString, value)
+	}
+	if _u.mutation.StopReasonCleared() {
+		_spec.ClearField(usagelog.FieldStopReason, field.TypeString)
 	}
 	if value, ok := _u.mutation.UserAgent(); ok {
 		_spec.SetField(usagelog.FieldUserAgent, field.TypeString, value)

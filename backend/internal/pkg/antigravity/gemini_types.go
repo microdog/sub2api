@@ -1,5 +1,7 @@
 package antigravity
 
+import "encoding/json"
+
 // Gemini v1internal 请求/响应类型定义
 
 // V1InternalRequest v1internal 请求包装
@@ -187,6 +189,33 @@ type GeminiUsageMetadata struct {
 	ThoughtsTokenCount      int                 `json:"thoughtsTokenCount,omitempty"` // thinking tokens（按输出价格计费）
 	CandidatesTokensDetails []GeminiTokenDetail `json:"candidatesTokensDetails,omitempty"`
 	PromptTokensDetails     []GeminiTokenDetail `json:"promptTokensDetails,omitempty"`
+
+	thoughtsTokenCountPresent bool
+}
+
+// ReportedThoughtsTokens 返回上游原始上报的 thoughtsTokenCount 以及该字段是否出现（显式 0 也算出现）。
+func (m *GeminiUsageMetadata) ReportedThoughtsTokens() (int, bool) {
+	if m == nil {
+		return 0, false
+	}
+	return m.ThoughtsTokenCount, m.thoughtsTokenCountPresent
+}
+
+// UnmarshalJSON 记录 thoughtsTokenCount 是否出现，以区分显式 0 与字段缺失。
+func (m *GeminiUsageMetadata) UnmarshalJSON(data []byte) error {
+	type usageMetadataAlias GeminiUsageMetadata
+	aux := &struct {
+		*usageMetadataAlias
+		ThoughtsTokenCount *int `json:"thoughtsTokenCount"`
+	}{usageMetadataAlias: (*usageMetadataAlias)(m)}
+	if err := json.Unmarshal(data, aux); err != nil {
+		return err
+	}
+	if aux.ThoughtsTokenCount != nil {
+		m.ThoughtsTokenCount = *aux.ThoughtsTokenCount
+		m.thoughtsTokenCountPresent = true
+	}
+	return nil
 }
 
 // ImageOutputTokens 从 CandidatesTokensDetails 中提取 IMAGE 模态的 token 数

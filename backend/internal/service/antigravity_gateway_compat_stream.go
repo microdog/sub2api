@@ -283,6 +283,13 @@ func mergeAntigravityCompatUsage(dst *ClaudeUsage, src *antigravity.ClaudeUsage)
 	dst.CacheCreationInputTokens = src.CacheCreationInputTokens
 	dst.CacheReadInputTokens = src.CacheReadInputTokens
 	dst.ImageOutputTokens = src.ImageOutputTokens
+	if src.ThoughtsTokensPresent {
+		dst.thinkingTokens = src.ThoughtsTokens
+		dst.thinkingTokensPresent = true
+	}
+	if src.RawStopReason != "" {
+		dst.stopReason = src.RawStopReason
+	}
 }
 
 func (s *AntigravityGatewayService) handleAntigravityCompatStream(

@@ -27,6 +27,7 @@ import (
 	"golang.org/x/net/http2"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
+	"github.com/Wei-Shaw/sub2api/internal/liverequest"
 	pkghttputil "github.com/Wei-Shaw/sub2api/internal/pkg/httputil"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/proxyurl"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/proxyutil"
@@ -317,9 +318,41 @@ func doUpstreamRequest(client *http.Client, req *http.Request, drainTimeouts ...
 		cancel()
 		return resp, err
 	}
+	tracker := liverequest.TrackerFromContext(req.Context())
+	if tracker != nil {
+		tracker.MarkTTFB()
+	}
 	decompressResponseBody(resp)
+	if tracker != nil {
+		resp.Body = &upstreamTelemetryBody{ReadCloser: resp.Body, tracker: tracker}
+	}
 	resp.Body = &cancelOnCloseBody{ReadCloser: resp.Body, cancel: cancel}
 	return resp, nil
+}
+
+// upstreamTelemetryBody reports the bytes read from an upstream response body
+// to the request tracker on EOF and Close. Read and Close are serialized by the
+// enclosing cancelOnCloseBody.
+type upstreamTelemetryBody struct {
+	io.ReadCloser
+	tracker *liverequest.Tracker
+	n       int64
+}
+
+func (b *upstreamTelemetryBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	if n > 0 {
+		b.n += int64(n)
+	}
+	if err == io.EOF {
+		b.tracker.SetUpstreamBytes(b.n)
+	}
+	return n, err
+}
+
+func (b *upstreamTelemetryBody) Close() error {
+	b.tracker.SetUpstreamBytes(b.n)
+	return b.ReadCloser.Close()
 }
 
 type cancelOnCloseBody struct {

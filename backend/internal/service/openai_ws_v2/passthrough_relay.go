@@ -31,6 +31,8 @@ type Usage struct {
 	CacheCreationInputTokens int
 	CacheReadInputTokens     int
 	ImageOutputTokens        int
+	ReasoningTokens          int
+	HasReasoningTokens       bool
 }
 
 type RelayResult struct {
@@ -43,6 +45,7 @@ type RelayResult struct {
 	Usage                   Usage
 	RequestID               string
 	TerminalEventType       string
+	StopReason              string
 	FirstTokenMs            *int
 	Duration                time.Duration
 	ClientToUpstreamFrames  int64
@@ -58,6 +61,7 @@ type RelayTurnResult struct {
 	Usage                 Usage
 	RequestID             string
 	TerminalEventType     string
+	StopReason            string
 	StartedAt             time.Time
 	Duration              time.Duration
 	FirstTokenMs          *int
@@ -115,6 +119,7 @@ type relayState struct {
 	lastResponseServiceTier string
 	responseConflict        bool
 	terminalEventType       string
+	stopReason              string
 	firstTokenMs            *int
 	turnTimingByID          map[string]*relayTurnTiming
 	activeTurn              *relayTurnTiming
@@ -138,6 +143,7 @@ type observedUpstreamEvent struct {
 	responseModel       string
 	responseConflict    bool
 	responseServiceTier string
+	stopReason          string
 	duration            time.Duration
 	firstToken          *int
 }
@@ -804,6 +810,10 @@ func observeUpstreamMessage(
 	}
 	observeRelayTurnResponseServiceTier(turnTiming, firstRelayResponseServiceTier(message))
 	state.terminalEventType = eventType
+	if reason := relayStopReasonFromTerminalMessage(message, eventType); reason != "" {
+		state.stopReason = reason
+		observed.stopReason = reason
+	}
 	if eventType == "error" {
 		// Some Responses servers emit error immediately before response.failed.
 		// Defer turn settlement so the authoritative failed usage can replace
@@ -904,6 +914,7 @@ func emitTurnComplete(
 		Usage:                 observed.usage,
 		RequestID:             responseID,
 		TerminalEventType:     observed.eventType,
+		StopReason:            observed.stopReason,
 		StartedAt:             observed.startedAt,
 		Duration:              observed.duration,
 		FirstTokenMs:          openAIWSRelayCloneIntPtr(observed.firstToken),
@@ -1146,13 +1157,19 @@ func parseUsageAndAccumulate(
 		// 解析失败时不做部分字段累加，避免计费 usage 出现“半有效”状态。
 		return Usage{}
 	}
-	reasoningTokens := usageResult.Get("output_tokens_details.reasoning_tokens").Int()
+	outputReasoning := usageResult.Get("output_tokens_details.reasoning_tokens")
+	completionReasoning := usageResult.Get("completion_tokens_details.reasoning_tokens")
+	// Fold on the first positive value (output field, else completion field),
+	// matching the long-standing xAI rule; presence only records whether either
+	// field was reported as a JSON number.
+	reasoningTokens := max(int(outputReasoning.Int()), 0)
 	if reasoningTokens == 0 {
-		reasoningTokens = usageResult.Get("completion_tokens_details.reasoning_tokens").Int()
+		reasoningTokens = max(int(completionReasoning.Int()), 0)
 	}
+	hasReasoningTokens := outputReasoning.Type == gjson.Number || completionReasoning.Type == gjson.Number
 	if reasoningTokens > 0 {
 		outputTokens = int(xai.IncludeIndependentReasoningTokens(
-			int64(inputTokens), int64(outputTokens), usageResult.Get("total_tokens").Int(), reasoningTokens,
+			int64(inputTokens), int64(outputTokens), usageResult.Get("total_tokens").Int(), int64(reasoningTokens),
 		))
 	}
 	parsedUsage := Usage{
@@ -1162,6 +1179,8 @@ func parseUsageAndAccumulate(
 		CacheCreationInputTokens: openAICacheCreationTokensFromUsage(usageResult),
 		CacheReadInputTokens:     cachedTokens,
 		ImageOutputTokens:        int(imageTokens),
+		ReasoningTokens:          reasoningTokens,
+		HasReasoningTokens:       hasReasoningTokens,
 	}
 
 	if isTerminalEvent(strings.TrimSpace(eventType)) {
@@ -1203,6 +1222,10 @@ func mergeRelayUsageNonZero(dst *Usage, src Usage) {
 	if src.ImageOutputTokens > 0 {
 		dst.ImageOutputTokens = src.ImageOutputTokens
 	}
+	if src.HasReasoningTokens {
+		dst.ReasoningTokens = src.ReasoningTokens
+		dst.HasReasoningTokens = true
+	}
 }
 
 func finalizeRelayTurnUsage(state *relayState) Usage {
@@ -1216,8 +1239,33 @@ func finalizeRelayTurnUsage(state *relayState) Usage {
 	state.usage.CacheCreationInputTokens += turnUsage.CacheCreationInputTokens
 	state.usage.CacheReadInputTokens += turnUsage.CacheReadInputTokens
 	state.usage.ImageOutputTokens += turnUsage.ImageOutputTokens
+	if turnUsage.HasReasoningTokens {
+		state.usage.ReasoningTokens += turnUsage.ReasoningTokens
+		state.usage.HasReasoningTokens = true
+	}
 	state.turnUsage = Usage{}
 	return turnUsage
+}
+
+// relayStopReasonFromTerminalMessage returns the raw terminal reason of a
+// Responses terminal event: incomplete_details.reason when present, else status.
+func relayStopReasonFromTerminalMessage(message []byte, eventType string) string {
+	if !isTerminalEvent(strings.TrimSpace(eventType)) {
+		return ""
+	}
+	response := gjson.GetBytes(message, "response")
+	if response.IsObject() {
+		if reason := strings.TrimSpace(response.Get("incomplete_details.reason").String()); reason != "" {
+			return reason
+		}
+		if status := strings.TrimSpace(response.Get("status").String()); status != "" {
+			return status
+		}
+	}
+	if reason := strings.TrimSpace(gjson.GetBytes(message, "incomplete_details.reason").String()); reason != "" {
+		return reason
+	}
+	return strings.TrimSpace(gjson.GetBytes(message, "status").String())
 }
 
 func parseUsageIntField(value gjson.Result, required bool) (int, bool) {
@@ -1270,6 +1318,7 @@ func enrichResult(result *RelayResult, state *relayState, duration time.Duration
 	result.Usage = state.usage
 	result.RequestID = state.lastResponseID
 	result.TerminalEventType = state.terminalEventType
+	result.StopReason = state.stopReason
 	result.FirstTokenMs = state.firstTokenMs
 }
 

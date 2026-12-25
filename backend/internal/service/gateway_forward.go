@@ -935,6 +935,7 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 		Duration:                      time.Since(startTime),
 		FirstTokenMs:                  firstTokenMs,
 		ClientDisconnect:              clientDisconnect,
+		StopReason:                    claudeUsageStopReason(usage),
 	}, nil
 }
 

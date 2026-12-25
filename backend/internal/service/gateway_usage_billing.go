@@ -967,6 +967,9 @@ func (s *GatewayService) recordUsageCore(ctx context.Context, input *recordUsage
 	usageLog := s.buildRecordUsageLog(ctx, input, result, apiKey, user, account, subscription,
 		requestedModel, multiplier, imageMultiplier, accountRateMultiplier, billingType, cacheTTLOverridden, cost)
 	CompleteLiveRequestUsage(ctx, s.liveRequests, usageLog)
+	if !input.CyberBlocked {
+		ApplyLiveRequestTelemetry(ctx, usageLog)
+	}
 
 	// 计算账号统计定价费用（使用最终上游模型匹配自定义规则）。纯存储费不是一次模型请求，
 	// 账号统计成本回落 total_cost（官方存储价）。
@@ -1627,6 +1630,9 @@ func (s *GatewayService) buildRecordUsageLog(
 	}
 	if input.CyberBlocked {
 		usageLog.RequestType = RequestTypeCyberBlocked
+	} else {
+		usageLog.ReasoningTokens = reasoningTokensPtr(result.Usage)
+		usageLog.StopReason = stopReasonPtr(result.StopReason)
 	}
 	if cost != nil {
 		usageLog.InputCost = cost.InputCost
@@ -1654,6 +1660,24 @@ func resolveBillingMode(result *ForwardResult, cost *CostBreakdown) *string {
 		mode = string(BillingModeToken)
 	}
 	return &mode
+}
+
+// reasoningTokensPtr 返回上游实际上报的 thinking_tokens（0 也保留）；未上报时为 nil。
+func reasoningTokensPtr(usage ClaudeUsage) *int {
+	if !usage.thinkingTokensPresent {
+		return nil
+	}
+	v := usage.thinkingTokens
+	return &v
+}
+
+// stopReasonPtr 返回上游原始 stop_reason；空字符串（未观测到）时为 nil。
+func stopReasonPtr(raw string) *string {
+	if raw == "" {
+		return nil
+	}
+	v := raw
+	return &v
 }
 
 func optionalSubscriptionID(subscription *UserSubscription) *int64 {

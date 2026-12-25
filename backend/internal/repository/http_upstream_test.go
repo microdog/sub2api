@@ -2,6 +2,7 @@ package repository
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -16,12 +17,43 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
+	"github.com/Wei-Shaw/sub2api/internal/liverequest"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/tlsfingerprint"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/xai"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
 )
+
+func TestHTTPUpstreamRecordsLiveRequestTelemetry(t *testing.T) {
+	const payload = `{"ok":true,"text":"hello"}`
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, payload)
+	}))
+	t.Cleanup(server.Close)
+
+	tracker := liverequest.NewTracker(nil, liverequest.Entry{
+		RequestID:   "telemetry",
+		StartedAtMs: time.Now().UnixMilli(),
+	})
+	ctx := liverequest.WithTracker(context.Background(), tracker)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, server.URL, strings.NewReader(`{}`))
+	require.NoError(t, err)
+
+	resp, err := NewHTTPUpstream(nil).Do(req, "", 1, 1)
+	require.NoError(t, err)
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	require.Equal(t, payload, string(body))
+	require.NoError(t, resp.Body.Close())
+
+	tel := tracker.Telemetry()
+	require.NotNil(t, tel.TTFBMs)
+	require.GreaterOrEqual(t, *tel.TTFBMs, 0)
+	require.NotNil(t, tel.UpstreamBytes)
+	require.Equal(t, int64(len(payload)), *tel.UpstreamBytes)
+}
 
 func TestHTTPUpstreamDoCanDisableRedirectsPerRequest(t *testing.T) {
 	var redirectedCalls atomic.Int64

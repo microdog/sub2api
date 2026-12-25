@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"strings"
 	"time"
@@ -61,11 +62,19 @@ func LiveRequests(store *liverequest.Store) gin.HandlerFunc {
 
 		tracker := liverequest.NewTracker(store, entry)
 		c.Request = c.Request.WithContext(liverequest.WithTracker(c.Request.Context(), tracker))
+		var requestBody *countingReadCloser
+		if c.Request.Body != nil && c.Request.Body != http.NoBody {
+			requestBody = &countingReadCloser{ReadCloser: c.Request.Body, tracker: tracker}
+			c.Request.Body = requestBody
+		}
 
 		original := c.Writer
 		c.Writer = &liveResponseWriter{ResponseWriter: original, tracker: tracker}
 		defer func() {
 			c.Writer = original
+			if requestBody != nil {
+				tracker.SetRequestBytes(requestBody.n)
+			}
 			if recovered := recover(); recovered != nil {
 				tracker.Finish(true)
 				panic(recovered)
@@ -125,6 +134,24 @@ func liveRequestIDFromContext(ctx context.Context) string {
 		return "local:" + strings.TrimSpace(requestID)
 	}
 	return ""
+}
+
+// countingReadCloser counts the bytes read from a client request body and
+// reports them to the tracker as they are read: usage recording can run on a
+// worker before the handler returns and the middleware defer runs.
+type countingReadCloser struct {
+	io.ReadCloser
+	tracker *liverequest.Tracker
+	n       int64
+}
+
+func (r *countingReadCloser) Read(p []byte) (int, error) {
+	n, err := r.ReadCloser.Read(p)
+	if n > 0 {
+		r.n += int64(n)
+		r.tracker.SetRequestBytes(r.n)
+	}
+	return n, err
 }
 
 type liveResponseWriter struct {

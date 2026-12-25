@@ -373,6 +373,11 @@ func (p *NonStreamingProcessor) buildResponse(geminiResp *GeminiResponse, respon
 		usage.OutputTokens = geminiResp.UsageMetadata.CandidatesTokenCount + geminiResp.UsageMetadata.ThoughtsTokenCount
 		usage.CacheReadInputTokens = cached
 		usage.ImageOutputTokens = geminiResp.UsageMetadata.ImageOutputTokens()
+		usage.ThoughtsTokens, usage.ThoughtsTokensPresent = geminiResp.UsageMetadata.ReportedThoughtsTokens()
+	}
+	usage.RawStopReason = finishReason
+	if geminiResp.promptBlocked() && usage.RawStopReason == "" {
+		usage.RawStopReason = geminiResp.PromptFeedback.BlockReason
 	}
 
 	// 生成响应 ID

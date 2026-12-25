@@ -29,6 +29,97 @@ func TestHeuristicTokens(t *testing.T) {
 	}
 }
 
+func TestParseSSEEventTextAndReasoningSplit(t *testing.T) {
+	cases := []struct {
+		name           string
+		event          string
+		wantText       int64
+		wantReasoning  int64
+		wantTotalBytes int64
+	}{
+		{
+			name:           "anthropic text delta",
+			event:          `data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"hello"}}`,
+			wantText:       5,
+			wantTotalBytes: 5,
+		},
+		{
+			name:           "anthropic thinking delta",
+			event:          `data: {"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"abc"}}`,
+			wantReasoning:  3,
+			wantTotalBytes: 3,
+		},
+		{
+			name:           "anthropic partial json is tool only",
+			event:          `data: {"type":"content_block_delta","delta":{"type":"input_json_delta","partial_json":"{\"a\":1}"}}`,
+			wantTotalBytes: 7,
+		},
+		{
+			name:           "anthropic content block start text",
+			event:          `data: {"type":"content_block_start","content_block":{"type":"text","text":"Hi"}}`,
+			wantText:       2,
+			wantTotalBytes: 2,
+		},
+		{
+			name:           "openai responses output text",
+			event:          `data: {"type":"response.output_text.delta","delta":"abcd"}`,
+			wantText:       4,
+			wantTotalBytes: 4,
+		},
+		{
+			name:           "openai responses reasoning summary",
+			event:          `data: {"type":"response.reasoning_summary_text.delta","delta":"efghi"}`,
+			wantReasoning:  5,
+			wantTotalBytes: 5,
+		},
+		{
+			name:           "openai responses reasoning text",
+			event:          `data: {"type":"response.reasoning_text.delta","delta":"x"}`,
+			wantReasoning:  1,
+			wantTotalBytes: 1,
+		},
+		{
+			name:           "openai responses function args",
+			event:          `data: {"type":"response.function_call_arguments.delta","delta":"{\"q\":1}"}`,
+			wantTotalBytes: 7,
+		},
+		{
+			name:           "openai chat content and reasoning",
+			event:          `data: {"choices":[{"delta":{"content":"ab","reasoning_content":"cde","reasoning":"f","tool_calls":[{"function":{"name":"fn","arguments":"{}"}}]}}]}`,
+			wantText:       2,
+			wantReasoning:  4,
+			wantTotalBytes: 10,
+		},
+		{
+			name:           "gemini text",
+			event:          `data: {"candidates":[{"content":{"parts":[{"text":"你好"}]}}]}`,
+			wantText:       6,
+			wantTotalBytes: 6,
+		},
+		{
+			name:           "gemini thought text is reasoning",
+			event:          `data: {"candidates":[{"content":{"parts":[{"text":"think","thought":true}]}}]}`,
+			wantReasoning:  5,
+			wantTotalBytes: 5,
+		},
+		{
+			name:           "gemini function call is tool only",
+			event:          `data: {"candidates":[{"content":{"parts":[{"functionCall":{"name":"go","args":{"b":2}}}]}}]}`,
+			wantTotalBytes: 9,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			eff, hasData := parseSSEEvent([]byte(tc.event))
+			require.True(t, hasData)
+			require.Equal(t, tc.wantText, eff.textBytes)
+			require.Equal(t, tc.wantReasoning, eff.reasoningBytes)
+			require.Equal(t, tc.wantTotalBytes, eff.contentBytes)
+			require.Equal(t, tc.wantText+tc.wantReasoning <= tc.wantTotalBytes, true)
+		})
+	}
+}
+
 func TestParseSSEEventProtocols(t *testing.T) {
 	cases := []struct {
 		name       string

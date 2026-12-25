@@ -86,6 +86,22 @@ const (
 	FieldDurationMs = "duration_ms"
 	// FieldFirstTokenMs holds the string denoting the first_token_ms field in the database.
 	FieldFirstTokenMs = "first_token_ms"
+	// FieldTtfbMs holds the string denoting the ttfb_ms field in the database.
+	FieldTtfbMs = "ttfb_ms"
+	// FieldFirstTextMs holds the string denoting the first_text_ms field in the database.
+	FieldFirstTextMs = "first_text_ms"
+	// FieldFirstReasoningMs holds the string denoting the first_reasoning_ms field in the database.
+	FieldFirstReasoningMs = "first_reasoning_ms"
+	// FieldRequestBytes holds the string denoting the request_bytes field in the database.
+	FieldRequestBytes = "request_bytes"
+	// FieldResponseBytes holds the string denoting the response_bytes field in the database.
+	FieldResponseBytes = "response_bytes"
+	// FieldUpstreamBytes holds the string denoting the upstream_bytes field in the database.
+	FieldUpstreamBytes = "upstream_bytes"
+	// FieldReasoningTokens holds the string denoting the reasoning_tokens field in the database.
+	FieldReasoningTokens = "reasoning_tokens"
+	// FieldStopReason holds the string denoting the stop_reason field in the database.
+	FieldStopReason = "stop_reason"
 	// FieldUserAgent holds the string denoting the user_agent field in the database.
 	FieldUserAgent = "user_agent"
 	// FieldIPAddress holds the string denoting the ip_address field in the database.
@@ -200,6 +216,14 @@ var Columns = []string{
 	FieldStream,
 	FieldDurationMs,
 	FieldFirstTokenMs,
+	FieldTtfbMs,
+	FieldFirstTextMs,
+	FieldFirstReasoningMs,
+	FieldRequestBytes,
+	FieldResponseBytes,
+	FieldUpstreamBytes,
+	FieldReasoningTokens,
+	FieldStopReason,
 	FieldUserAgent,
 	FieldIPAddress,
 	FieldImageCount,
@@ -278,6 +302,8 @@ var (
 	DefaultBillingType int8
 	// DefaultStream holds the default value on creation for the "stream" field.
 	DefaultStream bool
+	// StopReasonValidator is a validator for the "stop_reason" field. It is called by the builders before save.
+	StopReasonValidator func(string) error
 	// UserAgentValidator is a validator for the "user_agent" field. It is called by the builders before save.
 	UserAgentValidator func(string) error
 	// IPAddressValidator is a validator for the "ip_address" field. It is called by the builders before save.
@@ -488,6 +514,46 @@ func ByDurationMs(opts ...sql.OrderTermOption) OrderOption {
 // ByFirstTokenMs orders the results by the first_token_ms field.
 func ByFirstTokenMs(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldFirstTokenMs, opts...).ToFunc()
+}
+
+// ByTtfbMs orders the results by the ttfb_ms field.
+func ByTtfbMs(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldTtfbMs, opts...).ToFunc()
+}
+
+// ByFirstTextMs orders the results by the first_text_ms field.
+func ByFirstTextMs(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldFirstTextMs, opts...).ToFunc()
+}
+
+// ByFirstReasoningMs orders the results by the first_reasoning_ms field.
+func ByFirstReasoningMs(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldFirstReasoningMs, opts...).ToFunc()
+}
+
+// ByRequestBytes orders the results by the request_bytes field.
+func ByRequestBytes(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldRequestBytes, opts...).ToFunc()
+}
+
+// ByResponseBytes orders the results by the response_bytes field.
+func ByResponseBytes(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldResponseBytes, opts...).ToFunc()
+}
+
+// ByUpstreamBytes orders the results by the upstream_bytes field.
+func ByUpstreamBytes(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldUpstreamBytes, opts...).ToFunc()
+}
+
+// ByReasoningTokens orders the results by the reasoning_tokens field.
+func ByReasoningTokens(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldReasoningTokens, opts...).ToFunc()
+}
+
+// ByStopReason orders the results by the stop_reason field.
+func ByStopReason(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldStopReason, opts...).ToFunc()
 }
 
 // ByUserAgent orders the results by the user_agent field.

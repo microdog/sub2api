@@ -332,6 +332,7 @@ func (s *OpenAIGatewayService) handleCCBufferedFromNativeAnthropic(
 		UpstreamEndpoint: "/v1/messages",
 		ReasoningEffort:  reasoningEffort,
 		Stream:           false,
+		StopReason:       apicompat.AnthropicStopReasonString(finalResp.StopReason),
 		Duration:         time.Since(startTime),
 	}, nil
 }
@@ -367,6 +368,7 @@ func (s *OpenAIGatewayService) handleCCStreamingFromNativeAnthropic(
 	var firstTokenMs *int
 	firstChunk := true
 	clientDisconnected := false
+	stopReason := ""
 
 	scanner := bufio.NewScanner(resp.Body)
 	maxLineSize := defaultMaxLineSize
@@ -387,6 +389,7 @@ func (s *OpenAIGatewayService) handleCCStreamingFromNativeAnthropic(
 			UpstreamEndpoint: "/v1/messages",
 			ReasoningEffort:  reasoningEffort,
 			Stream:           true,
+			StopReason:       stopReason,
 			Duration:         time.Since(startTime),
 			FirstTokenMs:     firstTokenMs,
 			ClientDisconnect: clientDisconnected,
@@ -451,6 +454,9 @@ func (s *OpenAIGatewayService) handleCCStreamingFromNativeAnthropic(
 		}
 		if event.Type == "message_start" && event.Message != nil {
 			mergeAnthropicUsage(&usage, event.Message.Usage)
+		}
+		if event.Type == "message_delta" && event.Delta != nil && event.Delta.StopReason != "" {
+			stopReason = event.Delta.StopReason
 		}
 
 		// Keep the outward Responses/Chat usage on the same normalized buckets used

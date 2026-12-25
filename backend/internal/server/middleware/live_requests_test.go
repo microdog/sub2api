@@ -2,8 +2,10 @@ package middleware
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -68,12 +70,14 @@ func TestLiveRequestsTracksStreamingRequest(t *testing.T) {
 
 	var liveSeen liverequest.Entry
 	var liveFound bool
+	var tracker *liverequest.Tracker
+	var rawWritten int64
 	router := gin.New()
 	router.Use(liveTestAuth())
 	router.Use(LiveRequests(store))
 	router.POST("/v1/messages", func(c *gin.Context) {
 		ctx := c.Request.Context()
-		tracker := liverequest.TrackerFromContext(ctx)
+		tracker = liverequest.TrackerFromContext(ctx)
 		require.NotNil(t, tracker)
 		tracker.SetEffort(ctx, "high")
 		tracker.SetModel(ctx, "claude-sonnet")
@@ -81,13 +85,18 @@ func TestLiveRequestsTracksStreamingRequest(t *testing.T) {
 
 		c.Writer.Header().Set("Content-Type", "text/event-stream")
 		c.Writer.WriteHeader(http.StatusOK)
-		_, _ = c.Writer.WriteString("event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":100,\"cache_read_input_tokens\":20}}}\n\n")
-		_, _ = c.Writer.WriteString("event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"Hello world\"}}\n\n")
+		ev1 := "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":100,\"cache_read_input_tokens\":20}}}\n\n"
+		ev2 := "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"Hello world\"}}\n\n"
+		ev3 := "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\" again\"}}\n\n"
+		_, _ = c.Writer.WriteString(ev1)
+		_, _ = c.Writer.WriteString(ev2)
+		rawWritten += int64(len(ev1) + len(ev2))
 		c.Writer.Flush()
 
 		// Let the update throttle expire so the next delta flushes live counters.
 		time.Sleep(550 * time.Millisecond)
-		_, _ = c.Writer.WriteString("event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\" again\"}}\n\n")
+		_, _ = c.Writer.WriteString(ev3)
+		rawWritten += int64(len(ev3))
 		c.Writer.Flush()
 
 		liveSeen = waitForLiveEntry(t, store, liverequest.Filter{UserID: 3}, func(e liverequest.Entry) bool {
@@ -119,6 +128,43 @@ func TestLiveRequestsTracksStreamingRequest(t *testing.T) {
 	require.NotNil(t, recentEntry.DurationMs)
 	require.GreaterOrEqual(t, *recentEntry.DurationMs, 550)
 	require.Equal(t, liveSeen.EstOutputTokens, recentEntry.EstOutputTokens)
+
+	tel := tracker.Telemetry()
+	require.NotNil(t, tel.FirstTextMs, "streaming text event must record first-text timing")
+	require.Nil(t, tel.FirstReasoningMs)
+	require.NotNil(t, tel.ResponseBytes)
+	require.Equal(t, rawWritten, *tel.ResponseBytes, "response bytes must include raw SSE framing")
+}
+
+func TestLiveRequestsCapturesRequestBodyAndResponseBytes(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	store := newLiveTestStore(t)
+
+	const body = `{"model":"m","messages":[{"role":"user","content":"hi"}]}`
+	const response = `{"ok":true}`
+	var tracker *liverequest.Tracker
+	router := gin.New()
+	router.Use(liveTestAuth())
+	router.Use(LiveRequests(store))
+	router.POST("/v1/messages", func(c *gin.Context) {
+		tracker = liverequest.TrackerFromContext(c.Request.Context())
+		require.NotNil(t, tracker)
+		_, _ = io.ReadAll(c.Request.Body)
+		_, _ = c.Writer.WriteString(response)
+		// Usage recording can snapshot telemetry from a worker before the
+		// handler returns, so request bytes must already be visible here.
+		inHandler := tracker.Telemetry()
+		require.NotNil(t, inHandler.RequestBytes)
+		require.Equal(t, int64(len(body)), *inHandler.RequestBytes)
+	})
+
+	router.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(body)))
+
+	tel := tracker.Telemetry()
+	require.NotNil(t, tel.RequestBytes)
+	require.Equal(t, int64(len(body)), *tel.RequestBytes)
+	require.NotNil(t, tel.ResponseBytes)
+	require.Equal(t, int64(len(response)), *tel.ResponseBytes)
 }
 
 func TestLiveRequestsSkipsNonPost(t *testing.T) {

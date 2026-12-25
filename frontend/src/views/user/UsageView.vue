@@ -195,6 +195,7 @@
           default-sort-key="created_at"
           default-sort-order="desc"
           @sort="handleSort"
+          @rowClick="handleRowClick"
           @ipGeoBatchFailed="handleIpGeoBatchFailed"
         />
 
@@ -232,7 +233,11 @@
       />
     </div>
   </AppLayout>
-
+  <RequestDetailModal
+    :show="showRequestDetailModal"
+    :log="selectedUsageLog"
+    @close="showRequestDetailModal = false; selectedUsageLog = null"
+  />
 </template>
 
 <script setup lang="ts">
@@ -247,6 +252,7 @@ import Select, { type SelectOption } from '@/components/common/Select.vue'
 import DateRangePicker from '@/components/common/DateRangePicker.vue'
 import UsageStatsCards from '@/components/admin/usage/UsageStatsCards.vue'
 import UsageTable from '@/components/admin/usage/UsageTable.vue'
+import RequestDetailModal from '@/components/admin/usage/RequestDetailModal.vue'
 import LiveUsageTable from '@/components/admin/usage/LiveUsageTable.vue'
 import { useLiveRequests } from '@/composables/useLiveRequests'
 import type { LiveRequestsParams } from '@/api/usage'
@@ -283,6 +289,12 @@ type EndpointSource = 'inbound' | 'upstream' | 'path'
 
 const usageStats = ref<UsageStatsResponse | null>(null)
 const usageLogs = ref<UsageLog[]>([])
+const showRequestDetailModal = ref(false)
+const selectedUsageLog = ref<UsageLog | null>(null)
+const handleRowClick = (row: UsageLog) => {
+  selectedUsageLog.value = row
+  showRequestDetailModal.value = true
+}
 const trendData = ref<TrendDataPoint[]>([])
 const requestedModelStats = ref<ModelStat[]>([])
 const groupStats = ref<GroupStat[]>([])
@@ -792,6 +804,7 @@ const allColumns = computed<Column[]>(() => [
   { key: 'stream', label: t('usage.type'), sortable: false },
   { key: 'billing_mode', label: t('admin.usage.billingMode'), sortable: false },
   { key: 'tokens', label: t('usage.tokens'), sortable: false },
+  { key: 'cacheHitRate', label: t('usage.cacheHitRate'), sortable: false },
   { key: 'cost', label: t('usage.cost'), sortable: false },
   { key: 'latency', label: t('usage.latency'), sortable: false },
   { key: 'created_at', label: t('usage.time'), sortable: true },

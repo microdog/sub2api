@@ -491,6 +491,118 @@ func (_c *UsageLogCreate) SetNillableFirstTokenMs(v *int) *UsageLogCreate {
 	return _c
 }
 
+// SetTtfbMs sets the "ttfb_ms" field.
+func (_c *UsageLogCreate) SetTtfbMs(v int) *UsageLogCreate {
+	_c.mutation.SetTtfbMs(v)
+	return _c
+}
+
+// SetNillableTtfbMs sets the "ttfb_ms" field if the given value is not nil.
+func (_c *UsageLogCreate) SetNillableTtfbMs(v *int) *UsageLogCreate {
+	if v != nil {
+		_c.SetTtfbMs(*v)
+	}
+	return _c
+}
+
+// SetFirstTextMs sets the "first_text_ms" field.
+func (_c *UsageLogCreate) SetFirstTextMs(v int) *UsageLogCreate {
+	_c.mutation.SetFirstTextMs(v)
+	return _c
+}
+
+// SetNillableFirstTextMs sets the "first_text_ms" field if the given value is not nil.
+func (_c *UsageLogCreate) SetNillableFirstTextMs(v *int) *UsageLogCreate {
+	if v != nil {
+		_c.SetFirstTextMs(*v)
+	}
+	return _c
+}
+
+// SetFirstReasoningMs sets the "first_reasoning_ms" field.
+func (_c *UsageLogCreate) SetFirstReasoningMs(v int) *UsageLogCreate {
+	_c.mutation.SetFirstReasoningMs(v)
+	return _c
+}
+
+// SetNillableFirstReasoningMs sets the "first_reasoning_ms" field if the given value is not nil.
+func (_c *UsageLogCreate) SetNillableFirstReasoningMs(v *int) *UsageLogCreate {
+	if v != nil {
+		_c.SetFirstReasoningMs(*v)
+	}
+	return _c
+}
+
+// SetRequestBytes sets the "request_bytes" field.
+func (_c *UsageLogCreate) SetRequestBytes(v int64) *UsageLogCreate {
+	_c.mutation.SetRequestBytes(v)
+	return _c
+}
+
+// SetNillableRequestBytes sets the "request_bytes" field if the given value is not nil.
+func (_c *UsageLogCreate) SetNillableRequestBytes(v *int64) *UsageLogCreate {
+	if v != nil {
+		_c.SetRequestBytes(*v)
+	}
+	return _c
+}
+
+// SetResponseBytes sets the "response_bytes" field.
+func (_c *UsageLogCreate) SetResponseBytes(v int64) *UsageLogCreate {
+	_c.mutation.SetResponseBytes(v)
+	return _c
+}
+
+// SetNillableResponseBytes sets the "response_bytes" field if the given value is not nil.
+func (_c *UsageLogCreate) SetNillableResponseBytes(v *int64) *UsageLogCreate {
+	if v != nil {
+		_c.SetResponseBytes(*v)
+	}
+	return _c
+}
+
+// SetUpstreamBytes sets the "upstream_bytes" field.
+func (_c *UsageLogCreate) SetUpstreamBytes(v int64) *UsageLogCreate {
+	_c.mutation.SetUpstreamBytes(v)
+	return _c
+}
+
+// SetNillableUpstreamBytes sets the "upstream_bytes" field if the given value is not nil.
+func (_c *UsageLogCreate) SetNillableUpstreamBytes(v *int64) *UsageLogCreate {
+	if v != nil {
+		_c.SetUpstreamBytes(*v)
+	}
+	return _c
+}
+
+// SetReasoningTokens sets the "reasoning_tokens" field.
+func (_c *UsageLogCreate) SetReasoningTokens(v int) *UsageLogCreate {
+	_c.mutation.SetReasoningTokens(v)
+	return _c
+}
+
+// SetNillableReasoningTokens sets the "reasoning_tokens" field if the given value is not nil.
+func (_c *UsageLogCreate) SetNillableReasoningTokens(v *int) *UsageLogCreate {
+	if v != nil {
+		_c.SetReasoningTokens(*v)
+	}
+	return _c
+}
+
+// SetStopReason sets the "stop_reason" field.
+func (_c *UsageLogCreate) SetStopReason(v string) *UsageLogCreate {
+	_c.mutation.SetStopReason(v)
+	return _c
+}
+
+// SetNillableStopReason sets the "stop_reason" field if the given value is not nil.
+func (_c *UsageLogCreate) SetNillableStopReason(v *string) *UsageLogCreate {
+	if v != nil {
+		_c.SetStopReason(*v)
+	}
+	return _c
+}
+
 // SetUserAgent sets the "user_agent" field.
 func (_c *UsageLogCreate) SetUserAgent(v string) *UsageLogCreate {
 	_c.mutation.SetUserAgent(v)
@@ -926,6 +1038,11 @@ func (_c *UsageLogCreate) check() error {
 	if _, ok := _c.mutation.Stream(); !ok {
 		return &ValidationError{Name: "stream", err: errors.New(`ent: missing required field "UsageLog.stream"`)}
 	}
+	if v, ok := _c.mutation.StopReason(); ok {
+		if err := usagelog.StopReasonValidator(v); err != nil {
+			return &ValidationError{Name: "stop_reason", err: fmt.Errorf(`ent: validator failed for field "UsageLog.stop_reason": %w`, err)}
+		}
+	}
 	if v, ok := _c.mutation.UserAgent(); ok {
 		if err := usagelog.UserAgentValidator(v); err != nil {
 			return &ValidationError{Name: "user_agent", err: fmt.Errorf(`ent: validator failed for field "UsageLog.user_agent": %w`, err)}
@@ -1132,6 +1249,38 @@ func (_c *UsageLogCreate) createSpec() (*UsageLog, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.FirstTokenMs(); ok {
 		_spec.SetField(usagelog.FieldFirstTokenMs, field.TypeInt, value)
 		_node.FirstTokenMs = &value
+	}
+	if value, ok := _c.mutation.TtfbMs(); ok {
+		_spec.SetField(usagelog.FieldTtfbMs, field.TypeInt, value)
+		_node.TtfbMs = &value
+	}
+	if value, ok := _c.mutation.FirstTextMs(); ok {
+		_spec.SetField(usagelog.FieldFirstTextMs, field.TypeInt, value)
+		_node.FirstTextMs = &value
+	}
+	if value, ok := _c.mutation.FirstReasoningMs(); ok {
+		_spec.SetField(usagelog.FieldFirstReasoningMs, field.TypeInt, value)
+		_node.FirstReasoningMs = &value
+	}
+	if value, ok := _c.mutation.RequestBytes(); ok {
+		_spec.SetField(usagelog.FieldRequestBytes, field.TypeInt64, value)
+		_node.RequestBytes = &value
+	}
+	if value, ok := _c.mutation.ResponseBytes(); ok {
+		_spec.SetField(usagelog.FieldResponseBytes, field.TypeInt64, value)
+		_node.ResponseBytes = &value
+	}
+	if value, ok := _c.mutation.UpstreamBytes(); ok {
+		_spec.SetField(usagelog.FieldUpstreamBytes, field.TypeInt64, value)
+		_node.UpstreamBytes = &value
+	}
+	if value, ok := _c.mutation.ReasoningTokens(); ok {
+		_spec.SetField(usagelog.FieldReasoningTokens, field.TypeInt, value)
+		_node.ReasoningTokens = &value
+	}
+	if value, ok := _c.mutation.StopReason(); ok {
+		_spec.SetField(usagelog.FieldStopReason, field.TypeString, value)
+		_node.StopReason = &value
 	}
 	if value, ok := _c.mutation.UserAgent(); ok {
 		_spec.SetField(usagelog.FieldUserAgent, field.TypeString, value)
@@ -1949,6 +2098,192 @@ func (u *UsageLogUpsert) AddFirstTokenMs(v int) *UsageLogUpsert {
 // ClearFirstTokenMs clears the value of the "first_token_ms" field.
 func (u *UsageLogUpsert) ClearFirstTokenMs() *UsageLogUpsert {
 	u.SetNull(usagelog.FieldFirstTokenMs)
+	return u
+}
+
+// SetTtfbMs sets the "ttfb_ms" field.
+func (u *UsageLogUpsert) SetTtfbMs(v int) *UsageLogUpsert {
+	u.Set(usagelog.FieldTtfbMs, v)
+	return u
+}
+
+// UpdateTtfbMs sets the "ttfb_ms" field to the value that was provided on create.
+func (u *UsageLogUpsert) UpdateTtfbMs() *UsageLogUpsert {
+	u.SetExcluded(usagelog.FieldTtfbMs)
+	return u
+}
+
+// AddTtfbMs adds v to the "ttfb_ms" field.
+func (u *UsageLogUpsert) AddTtfbMs(v int) *UsageLogUpsert {
+	u.Add(usagelog.FieldTtfbMs, v)
+	return u
+}
+
+// ClearTtfbMs clears the value of the "ttfb_ms" field.
+func (u *UsageLogUpsert) ClearTtfbMs() *UsageLogUpsert {
+	u.SetNull(usagelog.FieldTtfbMs)
+	return u
+}
+
+// SetFirstTextMs sets the "first_text_ms" field.
+func (u *UsageLogUpsert) SetFirstTextMs(v int) *UsageLogUpsert {
+	u.Set(usagelog.FieldFirstTextMs, v)
+	return u
+}
+
+// UpdateFirstTextMs sets the "first_text_ms" field to the value that was provided on create.
+func (u *UsageLogUpsert) UpdateFirstTextMs() *UsageLogUpsert {
+	u.SetExcluded(usagelog.FieldFirstTextMs)
+	return u
+}
+
+// AddFirstTextMs adds v to the "first_text_ms" field.
+func (u *UsageLogUpsert) AddFirstTextMs(v int) *UsageLogUpsert {
+	u.Add(usagelog.FieldFirstTextMs, v)
+	return u
+}
+
+// ClearFirstTextMs clears the value of the "first_text_ms" field.
+func (u *UsageLogUpsert) ClearFirstTextMs() *UsageLogUpsert {
+	u.SetNull(usagelog.FieldFirstTextMs)
+	return u
+}
+
+// SetFirstReasoningMs sets the "first_reasoning_ms" field.
+func (u *UsageLogUpsert) SetFirstReasoningMs(v int) *UsageLogUpsert {
+	u.Set(usagelog.FieldFirstReasoningMs, v)
+	return u
+}
+
+// UpdateFirstReasoningMs sets the "first_reasoning_ms" field to the value that was provided on create.
+func (u *UsageLogUpsert) UpdateFirstReasoningMs() *UsageLogUpsert {
+	u.SetExcluded(usagelog.FieldFirstReasoningMs)
+	return u
+}
+
+// AddFirstReasoningMs adds v to the "first_reasoning_ms" field.
+func (u *UsageLogUpsert) AddFirstReasoningMs(v int) *UsageLogUpsert {
+	u.Add(usagelog.FieldFirstReasoningMs, v)
+	return u
+}
+
+// ClearFirstReasoningMs clears the value of the "first_reasoning_ms" field.
+func (u *UsageLogUpsert) ClearFirstReasoningMs() *UsageLogUpsert {
+	u.SetNull(usagelog.FieldFirstReasoningMs)
+	return u
+}
+
+// SetRequestBytes sets the "request_bytes" field.
+func (u *UsageLogUpsert) SetRequestBytes(v int64) *UsageLogUpsert {
+	u.Set(usagelog.FieldRequestBytes, v)
+	return u
+}
+
+// UpdateRequestBytes sets the "request_bytes" field to the value that was provided on create.
+func (u *UsageLogUpsert) UpdateRequestBytes() *UsageLogUpsert {
+	u.SetExcluded(usagelog.FieldRequestBytes)
+	return u
+}
+
+// AddRequestBytes adds v to the "request_bytes" field.
+func (u *UsageLogUpsert) AddRequestBytes(v int64) *UsageLogUpsert {
+	u.Add(usagelog.FieldRequestBytes, v)
+	return u
+}
+
+// ClearRequestBytes clears the value of the "request_bytes" field.
+func (u *UsageLogUpsert) ClearRequestBytes() *UsageLogUpsert {
+	u.SetNull(usagelog.FieldRequestBytes)
+	return u
+}
+
+// SetResponseBytes sets the "response_bytes" field.
+func (u *UsageLogUpsert) SetResponseBytes(v int64) *UsageLogUpsert {
+	u.Set(usagelog.FieldResponseBytes, v)
+	return u
+}
+
+// UpdateResponseBytes sets the "response_bytes" field to the value that was provided on create.
+func (u *UsageLogUpsert) UpdateResponseBytes() *UsageLogUpsert {
+	u.SetExcluded(usagelog.FieldResponseBytes)
+	return u
+}
+
+// AddResponseBytes adds v to the "response_bytes" field.
+func (u *UsageLogUpsert) AddResponseBytes(v int64) *UsageLogUpsert {
+	u.Add(usagelog.FieldResponseBytes, v)
+	return u
+}
+
+// ClearResponseBytes clears the value of the "response_bytes" field.
+func (u *UsageLogUpsert) ClearResponseBytes() *UsageLogUpsert {
+	u.SetNull(usagelog.FieldResponseBytes)
+	return u
+}
+
+// SetUpstreamBytes sets the "upstream_bytes" field.
+func (u *UsageLogUpsert) SetUpstreamBytes(v int64) *UsageLogUpsert {
+	u.Set(usagelog.FieldUpstreamBytes, v)
+	return u
+}
+
+// UpdateUpstreamBytes sets the "upstream_bytes" field to the value that was provided on create.
+func (u *UsageLogUpsert) UpdateUpstreamBytes() *UsageLogUpsert {
+	u.SetExcluded(usagelog.FieldUpstreamBytes)
+	return u
+}
+
+// AddUpstreamBytes adds v to the "upstream_bytes" field.
+func (u *UsageLogUpsert) AddUpstreamBytes(v int64) *UsageLogUpsert {
+	u.Add(usagelog.FieldUpstreamBytes, v)
+	return u
+}
+
+// ClearUpstreamBytes clears the value of the "upstream_bytes" field.
+func (u *UsageLogUpsert) ClearUpstreamBytes() *UsageLogUpsert {
+	u.SetNull(usagelog.FieldUpstreamBytes)
+	return u
+}
+
+// SetReasoningTokens sets the "reasoning_tokens" field.
+func (u *UsageLogUpsert) SetReasoningTokens(v int) *UsageLogUpsert {
+	u.Set(usagelog.FieldReasoningTokens, v)
+	return u
+}
+
+// UpdateReasoningTokens sets the "reasoning_tokens" field to the value that was provided on create.
+func (u *UsageLogUpsert) UpdateReasoningTokens() *UsageLogUpsert {
+	u.SetExcluded(usagelog.FieldReasoningTokens)
+	return u
+}
+
+// AddReasoningTokens adds v to the "reasoning_tokens" field.
+func (u *UsageLogUpsert) AddReasoningTokens(v int) *UsageLogUpsert {
+	u.Add(usagelog.FieldReasoningTokens, v)
+	return u
+}
+
+// ClearReasoningTokens clears the value of the "reasoning_tokens" field.
+func (u *UsageLogUpsert) ClearReasoningTokens() *UsageLogUpsert {
+	u.SetNull(usagelog.FieldReasoningTokens)
+	return u
+}
+
+// SetStopReason sets the "stop_reason" field.
+func (u *UsageLogUpsert) SetStopReason(v string) *UsageLogUpsert {
+	u.Set(usagelog.FieldStopReason, v)
+	return u
+}
+
+// UpdateStopReason sets the "stop_reason" field to the value that was provided on create.
+func (u *UsageLogUpsert) UpdateStopReason() *UsageLogUpsert {
+	u.SetExcluded(usagelog.FieldStopReason)
+	return u
+}
+
+// ClearStopReason clears the value of the "stop_reason" field.
+func (u *UsageLogUpsert) ClearStopReason() *UsageLogUpsert {
+	u.SetNull(usagelog.FieldStopReason)
 	return u
 }
 
@@ -2945,6 +3280,223 @@ func (u *UsageLogUpsertOne) UpdateFirstTokenMs() *UsageLogUpsertOne {
 func (u *UsageLogUpsertOne) ClearFirstTokenMs() *UsageLogUpsertOne {
 	return u.Update(func(s *UsageLogUpsert) {
 		s.ClearFirstTokenMs()
+	})
+}
+
+// SetTtfbMs sets the "ttfb_ms" field.
+func (u *UsageLogUpsertOne) SetTtfbMs(v int) *UsageLogUpsertOne {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.SetTtfbMs(v)
+	})
+}
+
+// AddTtfbMs adds v to the "ttfb_ms" field.
+func (u *UsageLogUpsertOne) AddTtfbMs(v int) *UsageLogUpsertOne {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.AddTtfbMs(v)
+	})
+}
+
+// UpdateTtfbMs sets the "ttfb_ms" field to the value that was provided on create.
+func (u *UsageLogUpsertOne) UpdateTtfbMs() *UsageLogUpsertOne {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.UpdateTtfbMs()
+	})
+}
+
+// ClearTtfbMs clears the value of the "ttfb_ms" field.
+func (u *UsageLogUpsertOne) ClearTtfbMs() *UsageLogUpsertOne {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.ClearTtfbMs()
+	})
+}
+
+// SetFirstTextMs sets the "first_text_ms" field.
+func (u *UsageLogUpsertOne) SetFirstTextMs(v int) *UsageLogUpsertOne {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.SetFirstTextMs(v)
+	})
+}
+
+// AddFirstTextMs adds v to the "first_text_ms" field.
+func (u *UsageLogUpsertOne) AddFirstTextMs(v int) *UsageLogUpsertOne {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.AddFirstTextMs(v)
+	})
+}
+
+// UpdateFirstTextMs sets the "first_text_ms" field to the value that was provided on create.
+func (u *UsageLogUpsertOne) UpdateFirstTextMs() *UsageLogUpsertOne {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.UpdateFirstTextMs()
+	})
+}
+
+// ClearFirstTextMs clears the value of the "first_text_ms" field.
+func (u *UsageLogUpsertOne) ClearFirstTextMs() *UsageLogUpsertOne {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.ClearFirstTextMs()
+	})
+}
+
+// SetFirstReasoningMs sets the "first_reasoning_ms" field.
+func (u *UsageLogUpsertOne) SetFirstReasoningMs(v int) *UsageLogUpsertOne {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.SetFirstReasoningMs(v)
+	})
+}
+
+// AddFirstReasoningMs adds v to the "first_reasoning_ms" field.
+func (u *UsageLogUpsertOne) AddFirstReasoningMs(v int) *UsageLogUpsertOne {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.AddFirstReasoningMs(v)
+	})
+}
+
+// UpdateFirstReasoningMs sets the "first_reasoning_ms" field to the value that was provided on create.
+func (u *UsageLogUpsertOne) UpdateFirstReasoningMs() *UsageLogUpsertOne {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.UpdateFirstReasoningMs()
+	})
+}
+
+// ClearFirstReasoningMs clears the value of the "first_reasoning_ms" field.
+func (u *UsageLogUpsertOne) ClearFirstReasoningMs() *UsageLogUpsertOne {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.ClearFirstReasoningMs()
+	})
+}
+
+// SetRequestBytes sets the "request_bytes" field.
+func (u *UsageLogUpsertOne) SetRequestBytes(v int64) *UsageLogUpsertOne {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.SetRequestBytes(v)
+	})
+}
+
+// AddRequestBytes adds v to the "request_bytes" field.
+func (u *UsageLogUpsertOne) AddRequestBytes(v int64) *UsageLogUpsertOne {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.AddRequestBytes(v)
+	})
+}
+
+// UpdateRequestBytes sets the "request_bytes" field to the value that was provided on create.
+func (u *UsageLogUpsertOne) UpdateRequestBytes() *UsageLogUpsertOne {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.UpdateRequestBytes()
+	})
+}
+
+// ClearRequestBytes clears the value of the "request_bytes" field.
+func (u *UsageLogUpsertOne) ClearRequestBytes() *UsageLogUpsertOne {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.ClearRequestBytes()
+	})
+}
+
+// SetResponseBytes sets the "response_bytes" field.
+func (u *UsageLogUpsertOne) SetResponseBytes(v int64) *UsageLogUpsertOne {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.SetResponseBytes(v)
+	})
+}
+
+// AddResponseBytes adds v to the "response_bytes" field.
+func (u *UsageLogUpsertOne) AddResponseBytes(v int64) *UsageLogUpsertOne {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.AddResponseBytes(v)
+	})
+}
+
+// UpdateResponseBytes sets the "response_bytes" field to the value that was provided on create.
+func (u *UsageLogUpsertOne) UpdateResponseBytes() *UsageLogUpsertOne {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.UpdateResponseBytes()
+	})
+}
+
+// ClearResponseBytes clears the value of the "response_bytes" field.
+func (u *UsageLogUpsertOne) ClearResponseBytes() *UsageLogUpsertOne {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.ClearResponseBytes()
+	})
+}
+
+// SetUpstreamBytes sets the "upstream_bytes" field.
+func (u *UsageLogUpsertOne) SetUpstreamBytes(v int64) *UsageLogUpsertOne {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.SetUpstreamBytes(v)
+	})
+}
+
+// AddUpstreamBytes adds v to the "upstream_bytes" field.
+func (u *UsageLogUpsertOne) AddUpstreamBytes(v int64) *UsageLogUpsertOne {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.AddUpstreamBytes(v)
+	})
+}
+
+// UpdateUpstreamBytes sets the "upstream_bytes" field to the value that was provided on create.
+func (u *UsageLogUpsertOne) UpdateUpstreamBytes() *UsageLogUpsertOne {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.UpdateUpstreamBytes()
+	})
+}
+
+// ClearUpstreamBytes clears the value of the "upstream_bytes" field.
+func (u *UsageLogUpsertOne) ClearUpstreamBytes() *UsageLogUpsertOne {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.ClearUpstreamBytes()
+	})
+}
+
+// SetReasoningTokens sets the "reasoning_tokens" field.
+func (u *UsageLogUpsertOne) SetReasoningTokens(v int) *UsageLogUpsertOne {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.SetReasoningTokens(v)
+	})
+}
+
+// AddReasoningTokens adds v to the "reasoning_tokens" field.
+func (u *UsageLogUpsertOne) AddReasoningTokens(v int) *UsageLogUpsertOne {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.AddReasoningTokens(v)
+	})
+}
+
+// UpdateReasoningTokens sets the "reasoning_tokens" field to the value that was provided on create.
+func (u *UsageLogUpsertOne) UpdateReasoningTokens() *UsageLogUpsertOne {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.UpdateReasoningTokens()
+	})
+}
+
+// ClearReasoningTokens clears the value of the "reasoning_tokens" field.
+func (u *UsageLogUpsertOne) ClearReasoningTokens() *UsageLogUpsertOne {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.ClearReasoningTokens()
+	})
+}
+
+// SetStopReason sets the "stop_reason" field.
+func (u *UsageLogUpsertOne) SetStopReason(v string) *UsageLogUpsertOne {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.SetStopReason(v)
+	})
+}
+
+// UpdateStopReason sets the "stop_reason" field to the value that was provided on create.
+func (u *UsageLogUpsertOne) UpdateStopReason() *UsageLogUpsertOne {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.UpdateStopReason()
+	})
+}
+
+// ClearStopReason clears the value of the "stop_reason" field.
+func (u *UsageLogUpsertOne) ClearStopReason() *UsageLogUpsertOne {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.ClearStopReason()
 	})
 }
 
@@ -4143,6 +4695,223 @@ func (u *UsageLogUpsertBulk) UpdateFirstTokenMs() *UsageLogUpsertBulk {
 func (u *UsageLogUpsertBulk) ClearFirstTokenMs() *UsageLogUpsertBulk {
 	return u.Update(func(s *UsageLogUpsert) {
 		s.ClearFirstTokenMs()
+	})
+}
+
+// SetTtfbMs sets the "ttfb_ms" field.
+func (u *UsageLogUpsertBulk) SetTtfbMs(v int) *UsageLogUpsertBulk {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.SetTtfbMs(v)
+	})
+}
+
+// AddTtfbMs adds v to the "ttfb_ms" field.
+func (u *UsageLogUpsertBulk) AddTtfbMs(v int) *UsageLogUpsertBulk {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.AddTtfbMs(v)
+	})
+}
+
+// UpdateTtfbMs sets the "ttfb_ms" field to the value that was provided on create.
+func (u *UsageLogUpsertBulk) UpdateTtfbMs() *UsageLogUpsertBulk {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.UpdateTtfbMs()
+	})
+}
+
+// ClearTtfbMs clears the value of the "ttfb_ms" field.
+func (u *UsageLogUpsertBulk) ClearTtfbMs() *UsageLogUpsertBulk {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.ClearTtfbMs()
+	})
+}
+
+// SetFirstTextMs sets the "first_text_ms" field.
+func (u *UsageLogUpsertBulk) SetFirstTextMs(v int) *UsageLogUpsertBulk {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.SetFirstTextMs(v)
+	})
+}
+
+// AddFirstTextMs adds v to the "first_text_ms" field.
+func (u *UsageLogUpsertBulk) AddFirstTextMs(v int) *UsageLogUpsertBulk {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.AddFirstTextMs(v)
+	})
+}
+
+// UpdateFirstTextMs sets the "first_text_ms" field to the value that was provided on create.
+func (u *UsageLogUpsertBulk) UpdateFirstTextMs() *UsageLogUpsertBulk {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.UpdateFirstTextMs()
+	})
+}
+
+// ClearFirstTextMs clears the value of the "first_text_ms" field.
+func (u *UsageLogUpsertBulk) ClearFirstTextMs() *UsageLogUpsertBulk {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.ClearFirstTextMs()
+	})
+}
+
+// SetFirstReasoningMs sets the "first_reasoning_ms" field.
+func (u *UsageLogUpsertBulk) SetFirstReasoningMs(v int) *UsageLogUpsertBulk {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.SetFirstReasoningMs(v)
+	})
+}
+
+// AddFirstReasoningMs adds v to the "first_reasoning_ms" field.
+func (u *UsageLogUpsertBulk) AddFirstReasoningMs(v int) *UsageLogUpsertBulk {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.AddFirstReasoningMs(v)
+	})
+}
+
+// UpdateFirstReasoningMs sets the "first_reasoning_ms" field to the value that was provided on create.
+func (u *UsageLogUpsertBulk) UpdateFirstReasoningMs() *UsageLogUpsertBulk {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.UpdateFirstReasoningMs()
+	})
+}
+
+// ClearFirstReasoningMs clears the value of the "first_reasoning_ms" field.
+func (u *UsageLogUpsertBulk) ClearFirstReasoningMs() *UsageLogUpsertBulk {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.ClearFirstReasoningMs()
+	})
+}
+
+// SetRequestBytes sets the "request_bytes" field.
+func (u *UsageLogUpsertBulk) SetRequestBytes(v int64) *UsageLogUpsertBulk {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.SetRequestBytes(v)
+	})
+}
+
+// AddRequestBytes adds v to the "request_bytes" field.
+func (u *UsageLogUpsertBulk) AddRequestBytes(v int64) *UsageLogUpsertBulk {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.AddRequestBytes(v)
+	})
+}
+
+// UpdateRequestBytes sets the "request_bytes" field to the value that was provided on create.
+func (u *UsageLogUpsertBulk) UpdateRequestBytes() *UsageLogUpsertBulk {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.UpdateRequestBytes()
+	})
+}
+
+// ClearRequestBytes clears the value of the "request_bytes" field.
+func (u *UsageLogUpsertBulk) ClearRequestBytes() *UsageLogUpsertBulk {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.ClearRequestBytes()
+	})
+}
+
+// SetResponseBytes sets the "response_bytes" field.
+func (u *UsageLogUpsertBulk) SetResponseBytes(v int64) *UsageLogUpsertBulk {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.SetResponseBytes(v)
+	})
+}
+
+// AddResponseBytes adds v to the "response_bytes" field.
+func (u *UsageLogUpsertBulk) AddResponseBytes(v int64) *UsageLogUpsertBulk {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.AddResponseBytes(v)
+	})
+}
+
+// UpdateResponseBytes sets the "response_bytes" field to the value that was provided on create.
+func (u *UsageLogUpsertBulk) UpdateResponseBytes() *UsageLogUpsertBulk {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.UpdateResponseBytes()
+	})
+}
+
+// ClearResponseBytes clears the value of the "response_bytes" field.
+func (u *UsageLogUpsertBulk) ClearResponseBytes() *UsageLogUpsertBulk {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.ClearResponseBytes()
+	})
+}
+
+// SetUpstreamBytes sets the "upstream_bytes" field.
+func (u *UsageLogUpsertBulk) SetUpstreamBytes(v int64) *UsageLogUpsertBulk {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.SetUpstreamBytes(v)
+	})
+}
+
+// AddUpstreamBytes adds v to the "upstream_bytes" field.
+func (u *UsageLogUpsertBulk) AddUpstreamBytes(v int64) *UsageLogUpsertBulk {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.AddUpstreamBytes(v)
+	})
+}
+
+// UpdateUpstreamBytes sets the "upstream_bytes" field to the value that was provided on create.
+func (u *UsageLogUpsertBulk) UpdateUpstreamBytes() *UsageLogUpsertBulk {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.UpdateUpstreamBytes()
+	})
+}
+
+// ClearUpstreamBytes clears the value of the "upstream_bytes" field.
+func (u *UsageLogUpsertBulk) ClearUpstreamBytes() *UsageLogUpsertBulk {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.ClearUpstreamBytes()
+	})
+}
+
+// SetReasoningTokens sets the "reasoning_tokens" field.
+func (u *UsageLogUpsertBulk) SetReasoningTokens(v int) *UsageLogUpsertBulk {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.SetReasoningTokens(v)
+	})
+}
+
+// AddReasoningTokens adds v to the "reasoning_tokens" field.
+func (u *UsageLogUpsertBulk) AddReasoningTokens(v int) *UsageLogUpsertBulk {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.AddReasoningTokens(v)
+	})
+}
+
+// UpdateReasoningTokens sets the "reasoning_tokens" field to the value that was provided on create.
+func (u *UsageLogUpsertBulk) UpdateReasoningTokens() *UsageLogUpsertBulk {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.UpdateReasoningTokens()
+	})
+}
+
+// ClearReasoningTokens clears the value of the "reasoning_tokens" field.
+func (u *UsageLogUpsertBulk) ClearReasoningTokens() *UsageLogUpsertBulk {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.ClearReasoningTokens()
+	})
+}
+
+// SetStopReason sets the "stop_reason" field.
+func (u *UsageLogUpsertBulk) SetStopReason(v string) *UsageLogUpsertBulk {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.SetStopReason(v)
+	})
+}
+
+// UpdateStopReason sets the "stop_reason" field to the value that was provided on create.
+func (u *UsageLogUpsertBulk) UpdateStopReason() *UsageLogUpsertBulk {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.UpdateStopReason()
+	})
+}
+
+// ClearStopReason clears the value of the "stop_reason" field.
+func (u *UsageLogUpsertBulk) ClearStopReason() *UsageLogUpsertBulk {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.ClearStopReason()
 	})
 }
 

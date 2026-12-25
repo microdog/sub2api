@@ -731,6 +731,69 @@ type ClaudeUsage struct {
 	cacheCreationInputTokensFromDetails bool
 	promptTotalTokens                   int
 	promptTotalPresent                  bool
+
+	// stopReason 是上游 stop_reason 的原始值（Anthropic 词汇）；空表示未观测到。
+	stopReason string
+}
+
+// anthropicThinkingTokensFromMap 从 SSE 事件的 usage map 读取
+// output_tokens_details.thinking_tokens，返回值是否实际出现（0 也算出现）。
+func anthropicThinkingTokensFromMap(usageObj map[string]any) (int, bool) {
+	details, ok := usageObj["output_tokens_details"].(map[string]any)
+	if !ok {
+		return 0, false
+	}
+	return parseSSEUsageInt(details["thinking_tokens"])
+}
+
+// anthropicThinkingTokensFromGJSON 从 gjson usage 节点读取
+// output_tokens_details.thinking_tokens，返回值是否实际出现（0 也算出现）。
+func anthropicThinkingTokensFromGJSON(usageNode gjson.Result) (int, bool) {
+	if !usageNode.Exists() || !usageNode.IsObject() {
+		return 0, false
+	}
+	details := usageNode.Get("output_tokens_details")
+	if !details.Exists() || !details.IsObject() {
+		return 0, false
+	}
+	tokens := details.Get("thinking_tokens")
+	if !tokens.Exists() || tokens.Type == gjson.Null {
+		return 0, false
+	}
+	return int(tokens.Int()), true
+}
+
+// anthropicStopReasonFromEvent 读取 Anthropic SSE message_delta 的
+// delta.stop_reason；缺失、null 或空字符串返回 false。
+func anthropicStopReasonFromEvent(event map[string]any) (string, bool) {
+	delta, ok := event["delta"].(map[string]any)
+	if !ok {
+		return "", false
+	}
+	reason, ok := delta["stop_reason"].(string)
+	if !ok || reason == "" {
+		return "", false
+	}
+	return reason, true
+}
+
+// anthropicStopReasonFromGJSON 读取响应 JSON 的 stop_reason；缺失、null 或空字符串返回 false。
+func anthropicStopReasonFromGJSON(node gjson.Result) (string, bool) {
+	if !node.Exists() || node.Type != gjson.String {
+		return "", false
+	}
+	reason := node.String()
+	if reason == "" {
+		return "", false
+	}
+	return reason, true
+}
+
+func claudeUsageStopReason(usage *ClaudeUsage) string {
+	if usage == nil {
+		return ""
+	}
+	return usage.stopReason
 }
 
 // ForwardResult 转发结果
@@ -759,7 +822,9 @@ type ForwardResult struct {
 	Duration                    time.Duration
 	FirstTokenMs                *int // 首字时间（流式请求）
 	ClientDisconnect            bool // 客户端是否在流式传输过程中断开
-	ReasoningEffort             *string
+	// StopReason is the raw upstream stop_reason (Anthropic vocabulary); empty when not observed.
+	StopReason      string
+	ReasoningEffort *string
 	// RequestedReasoningEffort is the client-requested effort before mapping.
 	RequestedReasoningEffort *string
 	// ServiceTier records the tier requested by the client. OpenAI uses

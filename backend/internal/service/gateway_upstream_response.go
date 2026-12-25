@@ -719,6 +719,7 @@ func partialStreamUsageResult(c *gin.Context, resp *http.Response, streamResult 
 		Duration:                      time.Since(startTime),
 		FirstTokenMs:                  streamResult.firstTokenMs,
 		ClientDisconnect:              streamResult.clientDisconnect,
+		StopReason:                    claudeUsageStopReason(streamResult.usage),
 	}
 }
 
@@ -1363,6 +1364,10 @@ type sseUsagePatch struct {
 	hasCacheCreation5m       bool
 	cacheCreation1hTokens    int
 	hasCacheCreation1h       bool
+	thinkingTokens           int
+	hasThinkingTokens        bool
+	stopReason               string
+	hasStopReason            bool
 }
 
 func (s *GatewayService) extractSSEUsagePatch(event map[string]any) *sseUsagePatch {
@@ -1381,6 +1386,10 @@ func (s *GatewayService) extractSSEUsagePatch(event map[string]any) *sseUsagePat
 
 		patch := extractAnthropicPromptPatch(usageObj)
 		patch.hasInputTokens = true
+		if reason, ok := msg["stop_reason"].(string); ok && reason != "" {
+			patch.stopReason = reason
+			patch.hasStopReason = true
+		}
 		if v, ok := parseSSEUsageInt(usageObj["input_tokens"]); ok {
 			patch.inputTokens = v
 		}
@@ -1409,15 +1418,29 @@ func (s *GatewayService) extractSSEUsagePatch(event map[string]any) *sseUsagePat
 				patch.hasCacheCreation1h = true
 			}
 		}
+		if v, ok := anthropicThinkingTokensFromMap(usageObj); ok {
+			patch.thinkingTokens = v
+			patch.hasThinkingTokens = true
+		}
 		return patch
 
 	case "message_delta":
+		patch := &sseUsagePatch{}
+		if reason, ok := anthropicStopReasonFromEvent(event); ok {
+			patch.stopReason = reason
+			patch.hasStopReason = true
+		}
 		usageObj, _ := event["usage"].(map[string]any)
 		if len(usageObj) == 0 {
+			if patch.hasStopReason {
+				return patch
+			}
 			return nil
 		}
 
-		patch := extractAnthropicPromptPatch(usageObj)
+		promptPatch := extractAnthropicPromptPatch(usageObj)
+		patch.promptTokens = promptPatch.promptTokens
+		patch.promptCacheMissTokens = promptPatch.promptCacheMissTokens
 		if v, ok := parseSSEUsageInt(usageObj["input_tokens"]); ok && v > 0 {
 			patch.inputTokens = v
 			patch.hasInputTokens = true
@@ -1444,6 +1467,10 @@ func (s *GatewayService) extractSSEUsagePatch(event map[string]any) *sseUsagePat
 				patch.cacheCreation1hTokens = v
 				patch.hasCacheCreation1h = true
 			}
+		}
+		if v, ok := anthropicThinkingTokensFromMap(usageObj); ok {
+			patch.thinkingTokens = v
+			patch.hasThinkingTokens = true
 		}
 		return patch
 	}
@@ -1501,6 +1528,13 @@ func mergeSSEUsagePatch(usage *ClaudeUsage, patch *sseUsagePatch) {
 	if (!usage.cacheCreationInputTokensPresent || usage.cacheCreationInputTokensFromDetails || usage.CacheCreationInputTokens <= 0) && (patch.hasCacheCreation5m || patch.hasCacheCreation1h) {
 		usage.CacheCreationInputTokens = max(usage.CacheCreation5mTokens, 0) + max(usage.CacheCreation1hTokens, 0)
 		usage.cacheCreationInputTokensFromDetails = true
+	}
+	if patch.hasThinkingTokens {
+		usage.thinkingTokens = patch.thinkingTokens
+		usage.thinkingTokensPresent = true
+	}
+	if patch.hasStopReason {
+		usage.stopReason = patch.stopReason
 	}
 	normalizeAnthropicPromptTotal(usage, patch.promptTokens, patch.promptCacheMissTokens)
 }
@@ -1620,6 +1654,13 @@ func (s *GatewayService) handleNonStreamingResponse(ctx context.Context, resp *h
 
 	mergeRawAnthropicCacheCreationUsage(gjson.GetBytes(body, "usage"), &response.Usage)
 	normalizeAnthropicCompatiblePromptUsage(gjson.GetBytes(body, "usage"), &response.Usage)
+	if v, ok := anthropicThinkingTokensFromGJSON(gjson.GetBytes(body, "usage")); ok {
+		response.Usage.thinkingTokens = v
+		response.Usage.thinkingTokensPresent = true
+	}
+	if reason, ok := anthropicStopReasonFromGJSON(gjson.GetBytes(body, "stop_reason")); ok {
+		response.Usage.stopReason = reason
+	}
 	MarkClaudeRefusalPayload(c, claudeAccountPlatform(account), body, &response.Usage)
 
 	// 兼容 Kimi cached_tokens → cache_read_input_tokens

@@ -235,6 +235,46 @@ func FirstTokenMs(v int) predicate.UsageLog {
 	return predicate.UsageLog(sql.FieldEQ(FieldFirstTokenMs, v))
 }
 
+// TtfbMs applies equality check predicate on the "ttfb_ms" field. It's identical to TtfbMsEQ.
+func TtfbMs(v int) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldEQ(FieldTtfbMs, v))
+}
+
+// FirstTextMs applies equality check predicate on the "first_text_ms" field. It's identical to FirstTextMsEQ.
+func FirstTextMs(v int) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldEQ(FieldFirstTextMs, v))
+}
+
+// FirstReasoningMs applies equality check predicate on the "first_reasoning_ms" field. It's identical to FirstReasoningMsEQ.
+func FirstReasoningMs(v int) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldEQ(FieldFirstReasoningMs, v))
+}
+
+// RequestBytes applies equality check predicate on the "request_bytes" field. It's identical to RequestBytesEQ.
+func RequestBytes(v int64) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldEQ(FieldRequestBytes, v))
+}
+
+// ResponseBytes applies equality check predicate on the "response_bytes" field. It's identical to ResponseBytesEQ.
+func ResponseBytes(v int64) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldEQ(FieldResponseBytes, v))
+}
+
+// UpstreamBytes applies equality check predicate on the "upstream_bytes" field. It's identical to UpstreamBytesEQ.
+func UpstreamBytes(v int64) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldEQ(FieldUpstreamBytes, v))
+}
+
+// ReasoningTokens applies equality check predicate on the "reasoning_tokens" field. It's identical to ReasoningTokensEQ.
+func ReasoningTokens(v int) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldEQ(FieldReasoningTokens, v))
+}
+
+// StopReason applies equality check predicate on the "stop_reason" field. It's identical to StopReasonEQ.
+func StopReason(v string) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldEQ(FieldStopReason, v))
+}
+
 // UserAgent applies equality check predicate on the "user_agent" field. It's identical to UserAgentEQ.
 func UserAgent(v string) predicate.UsageLog {
 	return predicate.UsageLog(sql.FieldEQ(FieldUserAgent, v))
@@ -1873,6 +1913,431 @@ func FirstTokenMsIsNil() predicate.UsageLog {
 // FirstTokenMsNotNil applies the NotNil predicate on the "first_token_ms" field.
 func FirstTokenMsNotNil() predicate.UsageLog {
 	return predicate.UsageLog(sql.FieldNotNull(FieldFirstTokenMs))
+}
+
+// TtfbMsEQ applies the EQ predicate on the "ttfb_ms" field.
+func TtfbMsEQ(v int) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldEQ(FieldTtfbMs, v))
+}
+
+// TtfbMsNEQ applies the NEQ predicate on the "ttfb_ms" field.
+func TtfbMsNEQ(v int) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldNEQ(FieldTtfbMs, v))
+}
+
+// TtfbMsIn applies the In predicate on the "ttfb_ms" field.
+func TtfbMsIn(vs ...int) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldIn(FieldTtfbMs, vs...))
+}
+
+// TtfbMsNotIn applies the NotIn predicate on the "ttfb_ms" field.
+func TtfbMsNotIn(vs ...int) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldNotIn(FieldTtfbMs, vs...))
+}
+
+// TtfbMsGT applies the GT predicate on the "ttfb_ms" field.
+func TtfbMsGT(v int) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldGT(FieldTtfbMs, v))
+}
+
+// TtfbMsGTE applies the GTE predicate on the "ttfb_ms" field.
+func TtfbMsGTE(v int) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldGTE(FieldTtfbMs, v))
+}
+
+// TtfbMsLT applies the LT predicate on the "ttfb_ms" field.
+func TtfbMsLT(v int) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldLT(FieldTtfbMs, v))
+}
+
+// TtfbMsLTE applies the LTE predicate on the "ttfb_ms" field.
+func TtfbMsLTE(v int) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldLTE(FieldTtfbMs, v))
+}
+
+// TtfbMsIsNil applies the IsNil predicate on the "ttfb_ms" field.
+func TtfbMsIsNil() predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldIsNull(FieldTtfbMs))
+}
+
+// TtfbMsNotNil applies the NotNil predicate on the "ttfb_ms" field.
+func TtfbMsNotNil() predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldNotNull(FieldTtfbMs))
+}
+
+// FirstTextMsEQ applies the EQ predicate on the "first_text_ms" field.
+func FirstTextMsEQ(v int) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldEQ(FieldFirstTextMs, v))
+}
+
+// FirstTextMsNEQ applies the NEQ predicate on the "first_text_ms" field.
+func FirstTextMsNEQ(v int) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldNEQ(FieldFirstTextMs, v))
+}
+
+// FirstTextMsIn applies the In predicate on the "first_text_ms" field.
+func FirstTextMsIn(vs ...int) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldIn(FieldFirstTextMs, vs...))
+}
+
+// FirstTextMsNotIn applies the NotIn predicate on the "first_text_ms" field.
+func FirstTextMsNotIn(vs ...int) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldNotIn(FieldFirstTextMs, vs...))
+}
+
+// FirstTextMsGT applies the GT predicate on the "first_text_ms" field.
+func FirstTextMsGT(v int) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldGT(FieldFirstTextMs, v))
+}
+
+// FirstTextMsGTE applies the GTE predicate on the "first_text_ms" field.
+func FirstTextMsGTE(v int) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldGTE(FieldFirstTextMs, v))
+}
+
+// FirstTextMsLT applies the LT predicate on the "first_text_ms" field.
+func FirstTextMsLT(v int) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldLT(FieldFirstTextMs, v))
+}
+
+// FirstTextMsLTE applies the LTE predicate on the "first_text_ms" field.
+func FirstTextMsLTE(v int) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldLTE(FieldFirstTextMs, v))
+}
+
+// FirstTextMsIsNil applies the IsNil predicate on the "first_text_ms" field.
+func FirstTextMsIsNil() predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldIsNull(FieldFirstTextMs))
+}
+
+// FirstTextMsNotNil applies the NotNil predicate on the "first_text_ms" field.
+func FirstTextMsNotNil() predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldNotNull(FieldFirstTextMs))
+}
+
+// FirstReasoningMsEQ applies the EQ predicate on the "first_reasoning_ms" field.
+func FirstReasoningMsEQ(v int) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldEQ(FieldFirstReasoningMs, v))
+}
+
+// FirstReasoningMsNEQ applies the NEQ predicate on the "first_reasoning_ms" field.
+func FirstReasoningMsNEQ(v int) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldNEQ(FieldFirstReasoningMs, v))
+}
+
+// FirstReasoningMsIn applies the In predicate on the "first_reasoning_ms" field.
+func FirstReasoningMsIn(vs ...int) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldIn(FieldFirstReasoningMs, vs...))
+}
+
+// FirstReasoningMsNotIn applies the NotIn predicate on the "first_reasoning_ms" field.
+func FirstReasoningMsNotIn(vs ...int) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldNotIn(FieldFirstReasoningMs, vs...))
+}
+
+// FirstReasoningMsGT applies the GT predicate on the "first_reasoning_ms" field.
+func FirstReasoningMsGT(v int) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldGT(FieldFirstReasoningMs, v))
+}
+
+// FirstReasoningMsGTE applies the GTE predicate on the "first_reasoning_ms" field.
+func FirstReasoningMsGTE(v int) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldGTE(FieldFirstReasoningMs, v))
+}
+
+// FirstReasoningMsLT applies the LT predicate on the "first_reasoning_ms" field.
+func FirstReasoningMsLT(v int) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldLT(FieldFirstReasoningMs, v))
+}
+
+// FirstReasoningMsLTE applies the LTE predicate on the "first_reasoning_ms" field.
+func FirstReasoningMsLTE(v int) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldLTE(FieldFirstReasoningMs, v))
+}
+
+// FirstReasoningMsIsNil applies the IsNil predicate on the "first_reasoning_ms" field.
+func FirstReasoningMsIsNil() predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldIsNull(FieldFirstReasoningMs))
+}
+
+// FirstReasoningMsNotNil applies the NotNil predicate on the "first_reasoning_ms" field.
+func FirstReasoningMsNotNil() predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldNotNull(FieldFirstReasoningMs))
+}
+
+// RequestBytesEQ applies the EQ predicate on the "request_bytes" field.
+func RequestBytesEQ(v int64) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldEQ(FieldRequestBytes, v))
+}
+
+// RequestBytesNEQ applies the NEQ predicate on the "request_bytes" field.
+func RequestBytesNEQ(v int64) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldNEQ(FieldRequestBytes, v))
+}
+
+// RequestBytesIn applies the In predicate on the "request_bytes" field.
+func RequestBytesIn(vs ...int64) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldIn(FieldRequestBytes, vs...))
+}
+
+// RequestBytesNotIn applies the NotIn predicate on the "request_bytes" field.
+func RequestBytesNotIn(vs ...int64) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldNotIn(FieldRequestBytes, vs...))
+}
+
+// RequestBytesGT applies the GT predicate on the "request_bytes" field.
+func RequestBytesGT(v int64) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldGT(FieldRequestBytes, v))
+}
+
+// RequestBytesGTE applies the GTE predicate on the "request_bytes" field.
+func RequestBytesGTE(v int64) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldGTE(FieldRequestBytes, v))
+}
+
+// RequestBytesLT applies the LT predicate on the "request_bytes" field.
+func RequestBytesLT(v int64) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldLT(FieldRequestBytes, v))
+}
+
+// RequestBytesLTE applies the LTE predicate on the "request_bytes" field.
+func RequestBytesLTE(v int64) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldLTE(FieldRequestBytes, v))
+}
+
+// RequestBytesIsNil applies the IsNil predicate on the "request_bytes" field.
+func RequestBytesIsNil() predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldIsNull(FieldRequestBytes))
+}
+
+// RequestBytesNotNil applies the NotNil predicate on the "request_bytes" field.
+func RequestBytesNotNil() predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldNotNull(FieldRequestBytes))
+}
+
+// ResponseBytesEQ applies the EQ predicate on the "response_bytes" field.
+func ResponseBytesEQ(v int64) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldEQ(FieldResponseBytes, v))
+}
+
+// ResponseBytesNEQ applies the NEQ predicate on the "response_bytes" field.
+func ResponseBytesNEQ(v int64) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldNEQ(FieldResponseBytes, v))
+}
+
+// ResponseBytesIn applies the In predicate on the "response_bytes" field.
+func ResponseBytesIn(vs ...int64) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldIn(FieldResponseBytes, vs...))
+}
+
+// ResponseBytesNotIn applies the NotIn predicate on the "response_bytes" field.
+func ResponseBytesNotIn(vs ...int64) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldNotIn(FieldResponseBytes, vs...))
+}
+
+// ResponseBytesGT applies the GT predicate on the "response_bytes" field.
+func ResponseBytesGT(v int64) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldGT(FieldResponseBytes, v))
+}
+
+// ResponseBytesGTE applies the GTE predicate on the "response_bytes" field.
+func ResponseBytesGTE(v int64) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldGTE(FieldResponseBytes, v))
+}
+
+// ResponseBytesLT applies the LT predicate on the "response_bytes" field.
+func ResponseBytesLT(v int64) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldLT(FieldResponseBytes, v))
+}
+
+// ResponseBytesLTE applies the LTE predicate on the "response_bytes" field.
+func ResponseBytesLTE(v int64) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldLTE(FieldResponseBytes, v))
+}
+
+// ResponseBytesIsNil applies the IsNil predicate on the "response_bytes" field.
+func ResponseBytesIsNil() predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldIsNull(FieldResponseBytes))
+}
+
+// ResponseBytesNotNil applies the NotNil predicate on the "response_bytes" field.
+func ResponseBytesNotNil() predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldNotNull(FieldResponseBytes))
+}
+
+// UpstreamBytesEQ applies the EQ predicate on the "upstream_bytes" field.
+func UpstreamBytesEQ(v int64) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldEQ(FieldUpstreamBytes, v))
+}
+
+// UpstreamBytesNEQ applies the NEQ predicate on the "upstream_bytes" field.
+func UpstreamBytesNEQ(v int64) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldNEQ(FieldUpstreamBytes, v))
+}
+
+// UpstreamBytesIn applies the In predicate on the "upstream_bytes" field.
+func UpstreamBytesIn(vs ...int64) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldIn(FieldUpstreamBytes, vs...))
+}
+
+// UpstreamBytesNotIn applies the NotIn predicate on the "upstream_bytes" field.
+func UpstreamBytesNotIn(vs ...int64) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldNotIn(FieldUpstreamBytes, vs...))
+}
+
+// UpstreamBytesGT applies the GT predicate on the "upstream_bytes" field.
+func UpstreamBytesGT(v int64) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldGT(FieldUpstreamBytes, v))
+}
+
+// UpstreamBytesGTE applies the GTE predicate on the "upstream_bytes" field.
+func UpstreamBytesGTE(v int64) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldGTE(FieldUpstreamBytes, v))
+}
+
+// UpstreamBytesLT applies the LT predicate on the "upstream_bytes" field.
+func UpstreamBytesLT(v int64) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldLT(FieldUpstreamBytes, v))
+}
+
+// UpstreamBytesLTE applies the LTE predicate on the "upstream_bytes" field.
+func UpstreamBytesLTE(v int64) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldLTE(FieldUpstreamBytes, v))
+}
+
+// UpstreamBytesIsNil applies the IsNil predicate on the "upstream_bytes" field.
+func UpstreamBytesIsNil() predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldIsNull(FieldUpstreamBytes))
+}
+
+// UpstreamBytesNotNil applies the NotNil predicate on the "upstream_bytes" field.
+func UpstreamBytesNotNil() predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldNotNull(FieldUpstreamBytes))
+}
+
+// ReasoningTokensEQ applies the EQ predicate on the "reasoning_tokens" field.
+func ReasoningTokensEQ(v int) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldEQ(FieldReasoningTokens, v))
+}
+
+// ReasoningTokensNEQ applies the NEQ predicate on the "reasoning_tokens" field.
+func ReasoningTokensNEQ(v int) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldNEQ(FieldReasoningTokens, v))
+}
+
+// ReasoningTokensIn applies the In predicate on the "reasoning_tokens" field.
+func ReasoningTokensIn(vs ...int) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldIn(FieldReasoningTokens, vs...))
+}
+
+// ReasoningTokensNotIn applies the NotIn predicate on the "reasoning_tokens" field.
+func ReasoningTokensNotIn(vs ...int) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldNotIn(FieldReasoningTokens, vs...))
+}
+
+// ReasoningTokensGT applies the GT predicate on the "reasoning_tokens" field.
+func ReasoningTokensGT(v int) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldGT(FieldReasoningTokens, v))
+}
+
+// ReasoningTokensGTE applies the GTE predicate on the "reasoning_tokens" field.
+func ReasoningTokensGTE(v int) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldGTE(FieldReasoningTokens, v))
+}
+
+// ReasoningTokensLT applies the LT predicate on the "reasoning_tokens" field.
+func ReasoningTokensLT(v int) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldLT(FieldReasoningTokens, v))
+}
+
+// ReasoningTokensLTE applies the LTE predicate on the "reasoning_tokens" field.
+func ReasoningTokensLTE(v int) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldLTE(FieldReasoningTokens, v))
+}
+
+// ReasoningTokensIsNil applies the IsNil predicate on the "reasoning_tokens" field.
+func ReasoningTokensIsNil() predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldIsNull(FieldReasoningTokens))
+}
+
+// ReasoningTokensNotNil applies the NotNil predicate on the "reasoning_tokens" field.
+func ReasoningTokensNotNil() predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldNotNull(FieldReasoningTokens))
+}
+
+// StopReasonEQ applies the EQ predicate on the "stop_reason" field.
+func StopReasonEQ(v string) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldEQ(FieldStopReason, v))
+}
+
+// StopReasonNEQ applies the NEQ predicate on the "stop_reason" field.
+func StopReasonNEQ(v string) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldNEQ(FieldStopReason, v))
+}
+
+// StopReasonIn applies the In predicate on the "stop_reason" field.
+func StopReasonIn(vs ...string) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldIn(FieldStopReason, vs...))
+}
+
+// StopReasonNotIn applies the NotIn predicate on the "stop_reason" field.
+func StopReasonNotIn(vs ...string) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldNotIn(FieldStopReason, vs...))
+}
+
+// StopReasonGT applies the GT predicate on the "stop_reason" field.
+func StopReasonGT(v string) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldGT(FieldStopReason, v))
+}
+
+// StopReasonGTE applies the GTE predicate on the "stop_reason" field.
+func StopReasonGTE(v string) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldGTE(FieldStopReason, v))
+}
+
+// StopReasonLT applies the LT predicate on the "stop_reason" field.
+func StopReasonLT(v string) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldLT(FieldStopReason, v))
+}
+
+// StopReasonLTE applies the LTE predicate on the "stop_reason" field.
+func StopReasonLTE(v string) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldLTE(FieldStopReason, v))
+}
+
+// StopReasonContains applies the Contains predicate on the "stop_reason" field.
+func StopReasonContains(v string) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldContains(FieldStopReason, v))
+}
+
+// StopReasonHasPrefix applies the HasPrefix predicate on the "stop_reason" field.
+func StopReasonHasPrefix(v string) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldHasPrefix(FieldStopReason, v))
+}
+
+// StopReasonHasSuffix applies the HasSuffix predicate on the "stop_reason" field.
+func StopReasonHasSuffix(v string) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldHasSuffix(FieldStopReason, v))
+}
+
+// StopReasonIsNil applies the IsNil predicate on the "stop_reason" field.
+func StopReasonIsNil() predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldIsNull(FieldStopReason))
+}
+
+// StopReasonNotNil applies the NotNil predicate on the "stop_reason" field.
+func StopReasonNotNil() predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldNotNull(FieldStopReason))
+}
+
+// StopReasonEqualFold applies the EqualFold predicate on the "stop_reason" field.
+func StopReasonEqualFold(v string) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldEqualFold(FieldStopReason, v))
+}
+
+// StopReasonContainsFold applies the ContainsFold predicate on the "stop_reason" field.
+func StopReasonContainsFold(v string) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldContainsFold(FieldStopReason, v))
 }
 
 // UserAgentEQ applies the EQ predicate on the "user_agent" field.

@@ -21,6 +21,17 @@ const (
 
 type trackerCtxKey struct{}
 
+// Telemetry holds request-path timing and size measurements for the usage log.
+// It is populated by the tracker and read once the request is complete.
+type Telemetry struct {
+	TTFBMs           *int
+	FirstTextMs      *int
+	FirstReasoningMs *int
+	RequestBytes     *int64
+	ResponseBytes    *int64
+	UpstreamBytes    *int64
+}
+
 // Tracker is the per-request live state carried in the request context. All
 // methods are nil-receiver safe and safe for concurrent use.
 type Tracker struct {
@@ -32,6 +43,13 @@ type Tracker struct {
 	heuristicTokens int
 	ratio           float64
 	ratioModel      string
+
+	ttfbMs           *int
+	firstTextMs      *int
+	firstReasoningMs *int
+	requestBytes     *int64
+	upstreamBytes    *int64
+	responseBytes    int64
 
 	sseBuf []byte
 
@@ -315,6 +333,7 @@ func (t *Tracker) ObserveWrite(p []byte) {
 	if t.finished {
 		return
 	}
+	t.responseBytes += int64(len(p))
 	if t.entry.FirstTokenMs == nil {
 		d := t.nowMs() - t.entry.StartedAtMs
 		if d < 0 {
@@ -337,6 +356,7 @@ func (t *Tracker) ObserveSSE(p []byte) {
 	if t.finished {
 		return
 	}
+	t.responseBytes += int64(len(p))
 
 	t.sseBuf = append(t.sseBuf, p...)
 	now := t.nowMs()
@@ -364,6 +384,20 @@ func (t *Tracker) ObserveSSE(p []byte) {
 			t.entry.FirstTokenMs = new(int(d))
 			changed = true
 		}
+		if eff.textBytes > 0 && t.firstTextMs == nil {
+			d := now - t.entry.StartedAtMs
+			if d < 0 {
+				d = 0
+			}
+			t.firstTextMs = new(int(d))
+		}
+		if eff.reasoningBytes > 0 && t.firstReasoningMs == nil {
+			d := now - t.entry.StartedAtMs
+			if d < 0 {
+				d = 0
+			}
+			t.firstReasoningMs = new(int(d))
+		}
 		if eff.hasInputTokens {
 			v := eff.inputTokens
 			t.entry.InputTokens = &v
@@ -390,6 +424,75 @@ func (t *Tracker) ObserveSSE(p []byte) {
 		t.dirty = true
 		t.maybeFlushLocked()
 	}
+}
+
+// MarkTTFB records the elapsed time until the latest successful upstream
+// response headers arrived, overwriting any earlier value.
+func (t *Tracker) MarkTTFB() {
+	if t == nil {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.finished {
+		return
+	}
+	d := t.nowMs() - t.entry.StartedAtMs
+	if d < 0 {
+		d = 0
+	}
+	t.ttfbMs = new(int(d))
+}
+
+// SetUpstreamBytes records the upstream response body size when n >= 0,
+// overwriting any earlier value.
+func (t *Tracker) SetUpstreamBytes(n int64) {
+	if t == nil || n < 0 {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.finished {
+		return
+	}
+	v := n
+	t.upstreamBytes = &v
+}
+
+// SetRequestBytes records the client request body size when n > 0.
+func (t *Tracker) SetRequestBytes(n int64) {
+	if t == nil || n <= 0 {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.finished {
+		return
+	}
+	v := n
+	t.requestBytes = &v
+}
+
+// Telemetry returns a copy of the request-path timing and size measurements.
+// It remains readable after Finish.
+func (t *Tracker) Telemetry() Telemetry {
+	if t == nil {
+		return Telemetry{}
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	tel := Telemetry{
+		TTFBMs:           clonePtr(t.ttfbMs),
+		FirstTextMs:      clonePtr(t.firstTextMs),
+		FirstReasoningMs: clonePtr(t.firstReasoningMs),
+		RequestBytes:     clonePtr(t.requestBytes),
+		UpstreamBytes:    clonePtr(t.upstreamBytes),
+	}
+	if t.responseBytes > 0 {
+		v := t.responseBytes
+		tel.ResponseBytes = &v
+	}
+	return tel
 }
 
 // Finish marks the request done and flushes the final snapshot to the store.

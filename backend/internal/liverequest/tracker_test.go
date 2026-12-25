@@ -70,6 +70,63 @@ func TestTrackerSSEChunkingCommentsDoneAndCRLF(t *testing.T) {
 	require.Equal(t, 800, *snap3.FirstTokenMs)
 }
 
+func TestTrackerTelemetry(t *testing.T) {
+	base := time.UnixMilli(1_800_000_000_000)
+	clock := base
+	store := NewStore(nil)
+	store.SetClock(func() time.Time { return clock })
+
+	tk := NewTracker(store, Entry{RequestID: "tel", StartedAtMs: base.UnixMilli()})
+	require.Equal(t, Telemetry{}, tk.Telemetry())
+
+	// TTFB overwrites on later successful responses.
+	clock = base.Add(120 * time.Millisecond)
+	tk.MarkTTFB()
+	clock = base.Add(300 * time.Millisecond)
+	tk.MarkTTFB()
+	require.NotNil(t, tk.Telemetry().TTFBMs)
+	require.Equal(t, 300, *tk.Telemetry().TTFBMs)
+
+	// Reasoning arrives first; first text comes later.
+	clock = base.Add(400 * time.Millisecond)
+	tk.ObserveSSE([]byte("data: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"abc\"}}\n\n"))
+	clock = base.Add(700 * time.Millisecond)
+	tk.ObserveSSE([]byte("data: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"hi\"}}\n\n"))
+	clock = base.Add(900 * time.Millisecond)
+	tk.ObserveSSE([]byte("data: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\" there\"}}\n\n"))
+
+	tel := tk.Telemetry()
+	require.NotNil(t, tel.FirstReasoningMs)
+	require.Equal(t, 400, *tel.FirstReasoningMs)
+	require.NotNil(t, tel.FirstTextMs)
+	require.Equal(t, 700, *tel.FirstTextMs)
+	require.NotNil(t, tel.ResponseBytes)
+	require.Greater(t, *tel.ResponseBytes, int64(0))
+
+	// Upstream bytes overwrite; negative values are ignored.
+	tk.SetUpstreamBytes(10)
+	tk.SetUpstreamBytes(25)
+	tk.SetUpstreamBytes(-1)
+	tk.SetRequestBytes(0)
+	tk.SetRequestBytes(64)
+	require.Equal(t, int64(25), *tk.Telemetry().UpstreamBytes)
+	require.Equal(t, int64(64), *tk.Telemetry().RequestBytes)
+
+	// Telemetry remains readable after Finish, and late writes are ignored.
+	beforeFinish := *tel.ResponseBytes
+	tk.Finish(false)
+	clock = base.Add(2 * time.Second)
+	tk.MarkTTFB()
+	tk.SetUpstreamBytes(99)
+	tk.SetRequestBytes(99)
+	tk.ObserveWrite([]byte("late"))
+	tel = tk.Telemetry()
+	require.Equal(t, 300, *tel.TTFBMs)
+	require.Equal(t, int64(25), *tel.UpstreamBytes)
+	require.Equal(t, int64(64), *tel.RequestBytes)
+	require.Equal(t, beforeFinish, *tel.ResponseBytes)
+}
+
 func TestTrackerMultipleEventsOneChunkAndSplitSeparator(t *testing.T) {
 	base := time.UnixMilli(1_800_000_000_000)
 	store := NewStore(nil)

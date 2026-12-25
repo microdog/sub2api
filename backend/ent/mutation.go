@@ -44937,6 +44937,21 @@ type UsageLogMutation struct {
 	addduration_ms               *int
 	first_token_ms               *int
 	addfirst_token_ms            *int
+	ttfb_ms                      *int
+	addttfb_ms                   *int
+	first_text_ms                *int
+	addfirst_text_ms             *int
+	first_reasoning_ms           *int
+	addfirst_reasoning_ms        *int
+	request_bytes                *int64
+	addrequest_bytes             *int64
+	response_bytes               *int64
+	addresponse_bytes            *int64
+	upstream_bytes               *int64
+	addupstream_bytes            *int64
+	reasoning_tokens             *int
+	addreasoning_tokens          *int
+	stop_reason                  *string
 	user_agent                   *string
 	ip_address                   *string
 	image_count                  *int
@@ -46936,6 +46951,545 @@ func (m *UsageLogMutation) ResetFirstTokenMs() {
 	delete(m.clearedFields, usagelog.FieldFirstTokenMs)
 }
 
+// SetTtfbMs sets the "ttfb_ms" field.
+func (m *UsageLogMutation) SetTtfbMs(i int) {
+	m.ttfb_ms = &i
+	m.addttfb_ms = nil
+}
+
+// TtfbMs returns the value of the "ttfb_ms" field in the mutation.
+func (m *UsageLogMutation) TtfbMs() (r int, exists bool) {
+	v := m.ttfb_ms
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldTtfbMs returns the old "ttfb_ms" field's value of the UsageLog entity.
+// If the UsageLog object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *UsageLogMutation) OldTtfbMs(ctx context.Context) (v *int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldTtfbMs is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldTtfbMs requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldTtfbMs: %w", err)
+	}
+	return oldValue.TtfbMs, nil
+}
+
+// AddTtfbMs adds i to the "ttfb_ms" field.
+func (m *UsageLogMutation) AddTtfbMs(i int) {
+	if m.addttfb_ms != nil {
+		*m.addttfb_ms += i
+	} else {
+		m.addttfb_ms = &i
+	}
+}
+
+// AddedTtfbMs returns the value that was added to the "ttfb_ms" field in this mutation.
+func (m *UsageLogMutation) AddedTtfbMs() (r int, exists bool) {
+	v := m.addttfb_ms
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ClearTtfbMs clears the value of the "ttfb_ms" field.
+func (m *UsageLogMutation) ClearTtfbMs() {
+	m.ttfb_ms = nil
+	m.addttfb_ms = nil
+	m.clearedFields[usagelog.FieldTtfbMs] = struct{}{}
+}
+
+// TtfbMsCleared returns if the "ttfb_ms" field was cleared in this mutation.
+func (m *UsageLogMutation) TtfbMsCleared() bool {
+	_, ok := m.clearedFields[usagelog.FieldTtfbMs]
+	return ok
+}
+
+// ResetTtfbMs resets all changes to the "ttfb_ms" field.
+func (m *UsageLogMutation) ResetTtfbMs() {
+	m.ttfb_ms = nil
+	m.addttfb_ms = nil
+	delete(m.clearedFields, usagelog.FieldTtfbMs)
+}
+
+// SetFirstTextMs sets the "first_text_ms" field.
+func (m *UsageLogMutation) SetFirstTextMs(i int) {
+	m.first_text_ms = &i
+	m.addfirst_text_ms = nil
+}
+
+// FirstTextMs returns the value of the "first_text_ms" field in the mutation.
+func (m *UsageLogMutation) FirstTextMs() (r int, exists bool) {
+	v := m.first_text_ms
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldFirstTextMs returns the old "first_text_ms" field's value of the UsageLog entity.
+// If the UsageLog object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *UsageLogMutation) OldFirstTextMs(ctx context.Context) (v *int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldFirstTextMs is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldFirstTextMs requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldFirstTextMs: %w", err)
+	}
+	return oldValue.FirstTextMs, nil
+}
+
+// AddFirstTextMs adds i to the "first_text_ms" field.
+func (m *UsageLogMutation) AddFirstTextMs(i int) {
+	if m.addfirst_text_ms != nil {
+		*m.addfirst_text_ms += i
+	} else {
+		m.addfirst_text_ms = &i
+	}
+}
+
+// AddedFirstTextMs returns the value that was added to the "first_text_ms" field in this mutation.
+func (m *UsageLogMutation) AddedFirstTextMs() (r int, exists bool) {
+	v := m.addfirst_text_ms
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ClearFirstTextMs clears the value of the "first_text_ms" field.
+func (m *UsageLogMutation) ClearFirstTextMs() {
+	m.first_text_ms = nil
+	m.addfirst_text_ms = nil
+	m.clearedFields[usagelog.FieldFirstTextMs] = struct{}{}
+}
+
+// FirstTextMsCleared returns if the "first_text_ms" field was cleared in this mutation.
+func (m *UsageLogMutation) FirstTextMsCleared() bool {
+	_, ok := m.clearedFields[usagelog.FieldFirstTextMs]
+	return ok
+}
+
+// ResetFirstTextMs resets all changes to the "first_text_ms" field.
+func (m *UsageLogMutation) ResetFirstTextMs() {
+	m.first_text_ms = nil
+	m.addfirst_text_ms = nil
+	delete(m.clearedFields, usagelog.FieldFirstTextMs)
+}
+
+// SetFirstReasoningMs sets the "first_reasoning_ms" field.
+func (m *UsageLogMutation) SetFirstReasoningMs(i int) {
+	m.first_reasoning_ms = &i
+	m.addfirst_reasoning_ms = nil
+}
+
+// FirstReasoningMs returns the value of the "first_reasoning_ms" field in the mutation.
+func (m *UsageLogMutation) FirstReasoningMs() (r int, exists bool) {
+	v := m.first_reasoning_ms
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldFirstReasoningMs returns the old "first_reasoning_ms" field's value of the UsageLog entity.
+// If the UsageLog object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *UsageLogMutation) OldFirstReasoningMs(ctx context.Context) (v *int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldFirstReasoningMs is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldFirstReasoningMs requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldFirstReasoningMs: %w", err)
+	}
+	return oldValue.FirstReasoningMs, nil
+}
+
+// AddFirstReasoningMs adds i to the "first_reasoning_ms" field.
+func (m *UsageLogMutation) AddFirstReasoningMs(i int) {
+	if m.addfirst_reasoning_ms != nil {
+		*m.addfirst_reasoning_ms += i
+	} else {
+		m.addfirst_reasoning_ms = &i
+	}
+}
+
+// AddedFirstReasoningMs returns the value that was added to the "first_reasoning_ms" field in this mutation.
+func (m *UsageLogMutation) AddedFirstReasoningMs() (r int, exists bool) {
+	v := m.addfirst_reasoning_ms
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ClearFirstReasoningMs clears the value of the "first_reasoning_ms" field.
+func (m *UsageLogMutation) ClearFirstReasoningMs() {
+	m.first_reasoning_ms = nil
+	m.addfirst_reasoning_ms = nil
+	m.clearedFields[usagelog.FieldFirstReasoningMs] = struct{}{}
+}
+
+// FirstReasoningMsCleared returns if the "first_reasoning_ms" field was cleared in this mutation.
+func (m *UsageLogMutation) FirstReasoningMsCleared() bool {
+	_, ok := m.clearedFields[usagelog.FieldFirstReasoningMs]
+	return ok
+}
+
+// ResetFirstReasoningMs resets all changes to the "first_reasoning_ms" field.
+func (m *UsageLogMutation) ResetFirstReasoningMs() {
+	m.first_reasoning_ms = nil
+	m.addfirst_reasoning_ms = nil
+	delete(m.clearedFields, usagelog.FieldFirstReasoningMs)
+}
+
+// SetRequestBytes sets the "request_bytes" field.
+func (m *UsageLogMutation) SetRequestBytes(i int64) {
+	m.request_bytes = &i
+	m.addrequest_bytes = nil
+}
+
+// RequestBytes returns the value of the "request_bytes" field in the mutation.
+func (m *UsageLogMutation) RequestBytes() (r int64, exists bool) {
+	v := m.request_bytes
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldRequestBytes returns the old "request_bytes" field's value of the UsageLog entity.
+// If the UsageLog object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *UsageLogMutation) OldRequestBytes(ctx context.Context) (v *int64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldRequestBytes is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldRequestBytes requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldRequestBytes: %w", err)
+	}
+	return oldValue.RequestBytes, nil
+}
+
+// AddRequestBytes adds i to the "request_bytes" field.
+func (m *UsageLogMutation) AddRequestBytes(i int64) {
+	if m.addrequest_bytes != nil {
+		*m.addrequest_bytes += i
+	} else {
+		m.addrequest_bytes = &i
+	}
+}
+
+// AddedRequestBytes returns the value that was added to the "request_bytes" field in this mutation.
+func (m *UsageLogMutation) AddedRequestBytes() (r int64, exists bool) {
+	v := m.addrequest_bytes
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ClearRequestBytes clears the value of the "request_bytes" field.
+func (m *UsageLogMutation) ClearRequestBytes() {
+	m.request_bytes = nil
+	m.addrequest_bytes = nil
+	m.clearedFields[usagelog.FieldRequestBytes] = struct{}{}
+}
+
+// RequestBytesCleared returns if the "request_bytes" field was cleared in this mutation.
+func (m *UsageLogMutation) RequestBytesCleared() bool {
+	_, ok := m.clearedFields[usagelog.FieldRequestBytes]
+	return ok
+}
+
+// ResetRequestBytes resets all changes to the "request_bytes" field.
+func (m *UsageLogMutation) ResetRequestBytes() {
+	m.request_bytes = nil
+	m.addrequest_bytes = nil
+	delete(m.clearedFields, usagelog.FieldRequestBytes)
+}
+
+// SetResponseBytes sets the "response_bytes" field.
+func (m *UsageLogMutation) SetResponseBytes(i int64) {
+	m.response_bytes = &i
+	m.addresponse_bytes = nil
+}
+
+// ResponseBytes returns the value of the "response_bytes" field in the mutation.
+func (m *UsageLogMutation) ResponseBytes() (r int64, exists bool) {
+	v := m.response_bytes
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldResponseBytes returns the old "response_bytes" field's value of the UsageLog entity.
+// If the UsageLog object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *UsageLogMutation) OldResponseBytes(ctx context.Context) (v *int64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldResponseBytes is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldResponseBytes requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldResponseBytes: %w", err)
+	}
+	return oldValue.ResponseBytes, nil
+}
+
+// AddResponseBytes adds i to the "response_bytes" field.
+func (m *UsageLogMutation) AddResponseBytes(i int64) {
+	if m.addresponse_bytes != nil {
+		*m.addresponse_bytes += i
+	} else {
+		m.addresponse_bytes = &i
+	}
+}
+
+// AddedResponseBytes returns the value that was added to the "response_bytes" field in this mutation.
+func (m *UsageLogMutation) AddedResponseBytes() (r int64, exists bool) {
+	v := m.addresponse_bytes
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ClearResponseBytes clears the value of the "response_bytes" field.
+func (m *UsageLogMutation) ClearResponseBytes() {
+	m.response_bytes = nil
+	m.addresponse_bytes = nil
+	m.clearedFields[usagelog.FieldResponseBytes] = struct{}{}
+}
+
+// ResponseBytesCleared returns if the "response_bytes" field was cleared in this mutation.
+func (m *UsageLogMutation) ResponseBytesCleared() bool {
+	_, ok := m.clearedFields[usagelog.FieldResponseBytes]
+	return ok
+}
+
+// ResetResponseBytes resets all changes to the "response_bytes" field.
+func (m *UsageLogMutation) ResetResponseBytes() {
+	m.response_bytes = nil
+	m.addresponse_bytes = nil
+	delete(m.clearedFields, usagelog.FieldResponseBytes)
+}
+
+// SetUpstreamBytes sets the "upstream_bytes" field.
+func (m *UsageLogMutation) SetUpstreamBytes(i int64) {
+	m.upstream_bytes = &i
+	m.addupstream_bytes = nil
+}
+
+// UpstreamBytes returns the value of the "upstream_bytes" field in the mutation.
+func (m *UsageLogMutation) UpstreamBytes() (r int64, exists bool) {
+	v := m.upstream_bytes
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldUpstreamBytes returns the old "upstream_bytes" field's value of the UsageLog entity.
+// If the UsageLog object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *UsageLogMutation) OldUpstreamBytes(ctx context.Context) (v *int64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldUpstreamBytes is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldUpstreamBytes requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldUpstreamBytes: %w", err)
+	}
+	return oldValue.UpstreamBytes, nil
+}
+
+// AddUpstreamBytes adds i to the "upstream_bytes" field.
+func (m *UsageLogMutation) AddUpstreamBytes(i int64) {
+	if m.addupstream_bytes != nil {
+		*m.addupstream_bytes += i
+	} else {
+		m.addupstream_bytes = &i
+	}
+}
+
+// AddedUpstreamBytes returns the value that was added to the "upstream_bytes" field in this mutation.
+func (m *UsageLogMutation) AddedUpstreamBytes() (r int64, exists bool) {
+	v := m.addupstream_bytes
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ClearUpstreamBytes clears the value of the "upstream_bytes" field.
+func (m *UsageLogMutation) ClearUpstreamBytes() {
+	m.upstream_bytes = nil
+	m.addupstream_bytes = nil
+	m.clearedFields[usagelog.FieldUpstreamBytes] = struct{}{}
+}
+
+// UpstreamBytesCleared returns if the "upstream_bytes" field was cleared in this mutation.
+func (m *UsageLogMutation) UpstreamBytesCleared() bool {
+	_, ok := m.clearedFields[usagelog.FieldUpstreamBytes]
+	return ok
+}
+
+// ResetUpstreamBytes resets all changes to the "upstream_bytes" field.
+func (m *UsageLogMutation) ResetUpstreamBytes() {
+	m.upstream_bytes = nil
+	m.addupstream_bytes = nil
+	delete(m.clearedFields, usagelog.FieldUpstreamBytes)
+}
+
+// SetReasoningTokens sets the "reasoning_tokens" field.
+func (m *UsageLogMutation) SetReasoningTokens(i int) {
+	m.reasoning_tokens = &i
+	m.addreasoning_tokens = nil
+}
+
+// ReasoningTokens returns the value of the "reasoning_tokens" field in the mutation.
+func (m *UsageLogMutation) ReasoningTokens() (r int, exists bool) {
+	v := m.reasoning_tokens
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldReasoningTokens returns the old "reasoning_tokens" field's value of the UsageLog entity.
+// If the UsageLog object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *UsageLogMutation) OldReasoningTokens(ctx context.Context) (v *int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldReasoningTokens is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldReasoningTokens requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldReasoningTokens: %w", err)
+	}
+	return oldValue.ReasoningTokens, nil
+}
+
+// AddReasoningTokens adds i to the "reasoning_tokens" field.
+func (m *UsageLogMutation) AddReasoningTokens(i int) {
+	if m.addreasoning_tokens != nil {
+		*m.addreasoning_tokens += i
+	} else {
+		m.addreasoning_tokens = &i
+	}
+}
+
+// AddedReasoningTokens returns the value that was added to the "reasoning_tokens" field in this mutation.
+func (m *UsageLogMutation) AddedReasoningTokens() (r int, exists bool) {
+	v := m.addreasoning_tokens
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ClearReasoningTokens clears the value of the "reasoning_tokens" field.
+func (m *UsageLogMutation) ClearReasoningTokens() {
+	m.reasoning_tokens = nil
+	m.addreasoning_tokens = nil
+	m.clearedFields[usagelog.FieldReasoningTokens] = struct{}{}
+}
+
+// ReasoningTokensCleared returns if the "reasoning_tokens" field was cleared in this mutation.
+func (m *UsageLogMutation) ReasoningTokensCleared() bool {
+	_, ok := m.clearedFields[usagelog.FieldReasoningTokens]
+	return ok
+}
+
+// ResetReasoningTokens resets all changes to the "reasoning_tokens" field.
+func (m *UsageLogMutation) ResetReasoningTokens() {
+	m.reasoning_tokens = nil
+	m.addreasoning_tokens = nil
+	delete(m.clearedFields, usagelog.FieldReasoningTokens)
+}
+
+// SetStopReason sets the "stop_reason" field.
+func (m *UsageLogMutation) SetStopReason(s string) {
+	m.stop_reason = &s
+}
+
+// StopReason returns the value of the "stop_reason" field in the mutation.
+func (m *UsageLogMutation) StopReason() (r string, exists bool) {
+	v := m.stop_reason
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldStopReason returns the old "stop_reason" field's value of the UsageLog entity.
+// If the UsageLog object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *UsageLogMutation) OldStopReason(ctx context.Context) (v *string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldStopReason is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldStopReason requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldStopReason: %w", err)
+	}
+	return oldValue.StopReason, nil
+}
+
+// ClearStopReason clears the value of the "stop_reason" field.
+func (m *UsageLogMutation) ClearStopReason() {
+	m.stop_reason = nil
+	m.clearedFields[usagelog.FieldStopReason] = struct{}{}
+}
+
+// StopReasonCleared returns if the "stop_reason" field was cleared in this mutation.
+func (m *UsageLogMutation) StopReasonCleared() bool {
+	_, ok := m.clearedFields[usagelog.FieldStopReason]
+	return ok
+}
+
+// ResetStopReason resets all changes to the "stop_reason" field.
+func (m *UsageLogMutation) ResetStopReason() {
+	m.stop_reason = nil
+	delete(m.clearedFields, usagelog.FieldStopReason)
+}
+
 // SetUserAgent sets the "user_agent" field.
 func (m *UsageLogMutation) SetUserAgent(s string) {
 	m.user_agent = &s
@@ -47751,7 +48305,7 @@ func (m *UsageLogMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *UsageLogMutation) Fields() []string {
-	fields := make([]string, 0, 49)
+	fields := make([]string, 0, 57)
 	if m.user != nil {
 		fields = append(fields, usagelog.FieldUserID)
 	}
@@ -47859,6 +48413,30 @@ func (m *UsageLogMutation) Fields() []string {
 	}
 	if m.first_token_ms != nil {
 		fields = append(fields, usagelog.FieldFirstTokenMs)
+	}
+	if m.ttfb_ms != nil {
+		fields = append(fields, usagelog.FieldTtfbMs)
+	}
+	if m.first_text_ms != nil {
+		fields = append(fields, usagelog.FieldFirstTextMs)
+	}
+	if m.first_reasoning_ms != nil {
+		fields = append(fields, usagelog.FieldFirstReasoningMs)
+	}
+	if m.request_bytes != nil {
+		fields = append(fields, usagelog.FieldRequestBytes)
+	}
+	if m.response_bytes != nil {
+		fields = append(fields, usagelog.FieldResponseBytes)
+	}
+	if m.upstream_bytes != nil {
+		fields = append(fields, usagelog.FieldUpstreamBytes)
+	}
+	if m.reasoning_tokens != nil {
+		fields = append(fields, usagelog.FieldReasoningTokens)
+	}
+	if m.stop_reason != nil {
+		fields = append(fields, usagelog.FieldStopReason)
 	}
 	if m.user_agent != nil {
 		fields = append(fields, usagelog.FieldUserAgent)
@@ -47979,6 +48557,22 @@ func (m *UsageLogMutation) Field(name string) (ent.Value, bool) {
 		return m.DurationMs()
 	case usagelog.FieldFirstTokenMs:
 		return m.FirstTokenMs()
+	case usagelog.FieldTtfbMs:
+		return m.TtfbMs()
+	case usagelog.FieldFirstTextMs:
+		return m.FirstTextMs()
+	case usagelog.FieldFirstReasoningMs:
+		return m.FirstReasoningMs()
+	case usagelog.FieldRequestBytes:
+		return m.RequestBytes()
+	case usagelog.FieldResponseBytes:
+		return m.ResponseBytes()
+	case usagelog.FieldUpstreamBytes:
+		return m.UpstreamBytes()
+	case usagelog.FieldReasoningTokens:
+		return m.ReasoningTokens()
+	case usagelog.FieldStopReason:
+		return m.StopReason()
 	case usagelog.FieldUserAgent:
 		return m.UserAgent()
 	case usagelog.FieldIPAddress:
@@ -48086,6 +48680,22 @@ func (m *UsageLogMutation) OldField(ctx context.Context, name string) (ent.Value
 		return m.OldDurationMs(ctx)
 	case usagelog.FieldFirstTokenMs:
 		return m.OldFirstTokenMs(ctx)
+	case usagelog.FieldTtfbMs:
+		return m.OldTtfbMs(ctx)
+	case usagelog.FieldFirstTextMs:
+		return m.OldFirstTextMs(ctx)
+	case usagelog.FieldFirstReasoningMs:
+		return m.OldFirstReasoningMs(ctx)
+	case usagelog.FieldRequestBytes:
+		return m.OldRequestBytes(ctx)
+	case usagelog.FieldResponseBytes:
+		return m.OldResponseBytes(ctx)
+	case usagelog.FieldUpstreamBytes:
+		return m.OldUpstreamBytes(ctx)
+	case usagelog.FieldReasoningTokens:
+		return m.OldReasoningTokens(ctx)
+	case usagelog.FieldStopReason:
+		return m.OldStopReason(ctx)
 	case usagelog.FieldUserAgent:
 		return m.OldUserAgent(ctx)
 	case usagelog.FieldIPAddress:
@@ -48373,6 +48983,62 @@ func (m *UsageLogMutation) SetField(name string, value ent.Value) error {
 		}
 		m.SetFirstTokenMs(v)
 		return nil
+	case usagelog.FieldTtfbMs:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetTtfbMs(v)
+		return nil
+	case usagelog.FieldFirstTextMs:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetFirstTextMs(v)
+		return nil
+	case usagelog.FieldFirstReasoningMs:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetFirstReasoningMs(v)
+		return nil
+	case usagelog.FieldRequestBytes:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetRequestBytes(v)
+		return nil
+	case usagelog.FieldResponseBytes:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetResponseBytes(v)
+		return nil
+	case usagelog.FieldUpstreamBytes:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetUpstreamBytes(v)
+		return nil
+	case usagelog.FieldReasoningTokens:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetReasoningTokens(v)
+		return nil
+	case usagelog.FieldStopReason:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetStopReason(v)
+		return nil
 	case usagelog.FieldUserAgent:
 		v, ok := value.(string)
 		if !ok {
@@ -48532,6 +49198,27 @@ func (m *UsageLogMutation) AddedFields() []string {
 	if m.addfirst_token_ms != nil {
 		fields = append(fields, usagelog.FieldFirstTokenMs)
 	}
+	if m.addttfb_ms != nil {
+		fields = append(fields, usagelog.FieldTtfbMs)
+	}
+	if m.addfirst_text_ms != nil {
+		fields = append(fields, usagelog.FieldFirstTextMs)
+	}
+	if m.addfirst_reasoning_ms != nil {
+		fields = append(fields, usagelog.FieldFirstReasoningMs)
+	}
+	if m.addrequest_bytes != nil {
+		fields = append(fields, usagelog.FieldRequestBytes)
+	}
+	if m.addresponse_bytes != nil {
+		fields = append(fields, usagelog.FieldResponseBytes)
+	}
+	if m.addupstream_bytes != nil {
+		fields = append(fields, usagelog.FieldUpstreamBytes)
+	}
+	if m.addreasoning_tokens != nil {
+		fields = append(fields, usagelog.FieldReasoningTokens)
+	}
 	if m.addimage_count != nil {
 		fields = append(fields, usagelog.FieldImageCount)
 	}
@@ -48589,6 +49276,20 @@ func (m *UsageLogMutation) AddedField(name string) (ent.Value, bool) {
 		return m.AddedDurationMs()
 	case usagelog.FieldFirstTokenMs:
 		return m.AddedFirstTokenMs()
+	case usagelog.FieldTtfbMs:
+		return m.AddedTtfbMs()
+	case usagelog.FieldFirstTextMs:
+		return m.AddedFirstTextMs()
+	case usagelog.FieldFirstReasoningMs:
+		return m.AddedFirstReasoningMs()
+	case usagelog.FieldRequestBytes:
+		return m.AddedRequestBytes()
+	case usagelog.FieldResponseBytes:
+		return m.AddedResponseBytes()
+	case usagelog.FieldUpstreamBytes:
+		return m.AddedUpstreamBytes()
+	case usagelog.FieldReasoningTokens:
+		return m.AddedReasoningTokens()
 	case usagelog.FieldImageCount:
 		return m.AddedImageCount()
 	case usagelog.FieldVideoCount:
@@ -48744,6 +49445,55 @@ func (m *UsageLogMutation) AddField(name string, value ent.Value) error {
 		}
 		m.AddFirstTokenMs(v)
 		return nil
+	case usagelog.FieldTtfbMs:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddTtfbMs(v)
+		return nil
+	case usagelog.FieldFirstTextMs:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddFirstTextMs(v)
+		return nil
+	case usagelog.FieldFirstReasoningMs:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddFirstReasoningMs(v)
+		return nil
+	case usagelog.FieldRequestBytes:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddRequestBytes(v)
+		return nil
+	case usagelog.FieldResponseBytes:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddResponseBytes(v)
+		return nil
+	case usagelog.FieldUpstreamBytes:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddUpstreamBytes(v)
+		return nil
+	case usagelog.FieldReasoningTokens:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddReasoningTokens(v)
+		return nil
 	case usagelog.FieldImageCount:
 		v, ok := value.(int)
 		if !ok {
@@ -48811,6 +49561,30 @@ func (m *UsageLogMutation) ClearedFields() []string {
 	}
 	if m.FieldCleared(usagelog.FieldFirstTokenMs) {
 		fields = append(fields, usagelog.FieldFirstTokenMs)
+	}
+	if m.FieldCleared(usagelog.FieldTtfbMs) {
+		fields = append(fields, usagelog.FieldTtfbMs)
+	}
+	if m.FieldCleared(usagelog.FieldFirstTextMs) {
+		fields = append(fields, usagelog.FieldFirstTextMs)
+	}
+	if m.FieldCleared(usagelog.FieldFirstReasoningMs) {
+		fields = append(fields, usagelog.FieldFirstReasoningMs)
+	}
+	if m.FieldCleared(usagelog.FieldRequestBytes) {
+		fields = append(fields, usagelog.FieldRequestBytes)
+	}
+	if m.FieldCleared(usagelog.FieldResponseBytes) {
+		fields = append(fields, usagelog.FieldResponseBytes)
+	}
+	if m.FieldCleared(usagelog.FieldUpstreamBytes) {
+		fields = append(fields, usagelog.FieldUpstreamBytes)
+	}
+	if m.FieldCleared(usagelog.FieldReasoningTokens) {
+		fields = append(fields, usagelog.FieldReasoningTokens)
+	}
+	if m.FieldCleared(usagelog.FieldStopReason) {
+		fields = append(fields, usagelog.FieldStopReason)
 	}
 	if m.FieldCleared(usagelog.FieldUserAgent) {
 		fields = append(fields, usagelog.FieldUserAgent)
@@ -48891,6 +49665,30 @@ func (m *UsageLogMutation) ClearField(name string) error {
 		return nil
 	case usagelog.FieldFirstTokenMs:
 		m.ClearFirstTokenMs()
+		return nil
+	case usagelog.FieldTtfbMs:
+		m.ClearTtfbMs()
+		return nil
+	case usagelog.FieldFirstTextMs:
+		m.ClearFirstTextMs()
+		return nil
+	case usagelog.FieldFirstReasoningMs:
+		m.ClearFirstReasoningMs()
+		return nil
+	case usagelog.FieldRequestBytes:
+		m.ClearRequestBytes()
+		return nil
+	case usagelog.FieldResponseBytes:
+		m.ClearResponseBytes()
+		return nil
+	case usagelog.FieldUpstreamBytes:
+		m.ClearUpstreamBytes()
+		return nil
+	case usagelog.FieldReasoningTokens:
+		m.ClearReasoningTokens()
+		return nil
+	case usagelog.FieldStopReason:
+		m.ClearStopReason()
 		return nil
 	case usagelog.FieldUserAgent:
 		m.ClearUserAgent()
@@ -49034,6 +49832,30 @@ func (m *UsageLogMutation) ResetField(name string) error {
 		return nil
 	case usagelog.FieldFirstTokenMs:
 		m.ResetFirstTokenMs()
+		return nil
+	case usagelog.FieldTtfbMs:
+		m.ResetTtfbMs()
+		return nil
+	case usagelog.FieldFirstTextMs:
+		m.ResetFirstTextMs()
+		return nil
+	case usagelog.FieldFirstReasoningMs:
+		m.ResetFirstReasoningMs()
+		return nil
+	case usagelog.FieldRequestBytes:
+		m.ResetRequestBytes()
+		return nil
+	case usagelog.FieldResponseBytes:
+		m.ResetResponseBytes()
+		return nil
+	case usagelog.FieldUpstreamBytes:
+		m.ResetUpstreamBytes()
+		return nil
+	case usagelog.FieldReasoningTokens:
+		m.ResetReasoningTokens()
+		return nil
+	case usagelog.FieldStopReason:
+		m.ResetStopReason()
 		return nil
 	case usagelog.FieldUserAgent:
 		m.ResetUserAgent()

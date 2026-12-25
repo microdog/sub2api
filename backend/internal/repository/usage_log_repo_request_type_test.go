@@ -76,6 +76,14 @@ func TestUsageLogRepositoryCreateSyncRequestTypeAndLegacyFields(t *testing.T) {
 			true,
 			sqlmock.AnyArg(), // duration_ms
 			sqlmock.AnyArg(), // first_token_ms
+			sqlmock.AnyArg(), // ttfb_ms
+			sqlmock.AnyArg(), // first_text_ms
+			sqlmock.AnyArg(), // first_reasoning_ms
+			sqlmock.AnyArg(), // request_bytes
+			sqlmock.AnyArg(), // response_bytes
+			sqlmock.AnyArg(), // upstream_bytes
+			sqlmock.AnyArg(), // reasoning_tokens
+			sqlmock.AnyArg(), // stop_reason
 			sqlmock.AnyArg(), // user_agent
 			sqlmock.AnyArg(), // ip_address
 			log.ImageCount,
@@ -171,10 +179,18 @@ func TestUsageLogRepositoryCreate_PersistsServiceTier(t *testing.T) {
 			int16(service.RequestTypeSync),
 			false,
 			false,
-			sqlmock.AnyArg(),
-			sqlmock.AnyArg(),
-			sqlmock.AnyArg(),
-			sqlmock.AnyArg(),
+			sqlmock.AnyArg(), // duration_ms
+			sqlmock.AnyArg(), // first_token_ms
+			sqlmock.AnyArg(), // ttfb_ms
+			sqlmock.AnyArg(), // first_text_ms
+			sqlmock.AnyArg(), // first_reasoning_ms
+			sqlmock.AnyArg(), // request_bytes
+			sqlmock.AnyArg(), // response_bytes
+			sqlmock.AnyArg(), // upstream_bytes
+			sqlmock.AnyArg(), // reasoning_tokens
+			sqlmock.AnyArg(), // stop_reason
+			sqlmock.AnyArg(), // user_agent
+			sqlmock.AnyArg(), // ip_address
 			log.ImageCount,
 			sqlmock.AnyArg(),
 			sqlmock.AnyArg(), // image_input_size
@@ -311,11 +327,11 @@ func TestPrepareUsageLogInsert_PersistsImageSizeMetadata(t *testing.T) {
 		CreatedAt:          time.Date(2025, 1, 6, 12, 0, 0, 0, time.UTC),
 	})
 
-	require.Equal(t, sql.NullString{String: imageSize, Valid: true}, prepared.args[38])
-	require.Equal(t, sql.NullString{String: inputSize, Valid: true}, prepared.args[39])
-	require.Equal(t, sql.NullString{String: outputSize, Valid: true}, prepared.args[40])
-	require.Equal(t, sql.NullString{String: source, Valid: true}, prepared.args[41])
-	breakdownJSON, ok := prepared.args[42].(string)
+	require.Equal(t, sql.NullString{String: imageSize, Valid: true}, prepared.args[46])
+	require.Equal(t, sql.NullString{String: inputSize, Valid: true}, prepared.args[47])
+	require.Equal(t, sql.NullString{String: outputSize, Valid: true}, prepared.args[48])
+	require.Equal(t, sql.NullString{String: source, Valid: true}, prepared.args[49])
+	breakdownJSON, ok := prepared.args[50].(string)
 	require.True(t, ok)
 	require.JSONEq(t, `{"1K":1,"4K":1}`, breakdownJSON)
 }
@@ -958,6 +974,14 @@ func TestScanUsageLogRequestTypeAndLegacyFallback(t *testing.T) {
 			false,
 			sql.NullInt64{},
 			sql.NullInt64{},
+			sql.NullInt64{},  // ttfb_ms
+			sql.NullInt64{},  // first_text_ms
+			sql.NullInt64{},  // first_reasoning_ms
+			sql.NullInt64{},  // request_bytes
+			sql.NullInt64{},  // response_bytes
+			sql.NullInt64{},  // upstream_bytes
+			sql.NullInt64{},  // reasoning_tokens
+			sql.NullString{}, // stop_reason
 			sql.NullString{},
 			sql.NullString{},
 			2,
@@ -1040,6 +1064,14 @@ func TestScanUsageLogRequestTypeAndLegacyFallback(t *testing.T) {
 			false, // legacy openai ws
 			sql.NullInt64{},
 			sql.NullInt64{},
+			sql.NullInt64{},  // ttfb_ms
+			sql.NullInt64{},  // first_text_ms
+			sql.NullInt64{},  // first_reasoning_ms
+			sql.NullInt64{},  // request_bytes
+			sql.NullInt64{},  // response_bytes
+			sql.NullInt64{},  // upstream_bytes
+			sql.NullInt64{},  // reasoning_tokens
+			sql.NullString{}, // stop_reason
 			sql.NullString{},
 			sql.NullString{},
 			0,
@@ -1105,6 +1137,14 @@ func TestScanUsageLogRequestTypeAndLegacyFallback(t *testing.T) {
 			false,
 			sql.NullInt64{},
 			sql.NullInt64{},
+			sql.NullInt64{},  // ttfb_ms
+			sql.NullInt64{},  // first_text_ms
+			sql.NullInt64{},  // first_reasoning_ms
+			sql.NullInt64{},  // request_bytes
+			sql.NullInt64{},  // response_bytes
+			sql.NullInt64{},  // upstream_bytes
+			sql.NullInt64{},  // reasoning_tokens
+			sql.NullString{}, // stop_reason
 			sql.NullString{},
 			sql.NullString{},
 			0,
@@ -1171,6 +1211,14 @@ func TestScanUsageLogRequestTypeAndLegacyFallback(t *testing.T) {
 			false,
 			sql.NullInt64{},
 			sql.NullInt64{},
+			sql.NullInt64{},  // ttfb_ms
+			sql.NullInt64{},  // first_text_ms
+			sql.NullInt64{},  // first_reasoning_ms
+			sql.NullInt64{},  // request_bytes
+			sql.NullInt64{},  // response_bytes
+			sql.NullInt64{},  // upstream_bytes
+			sql.NullInt64{},  // reasoning_tokens
+			sql.NullString{}, // stop_reason
 			sql.NullString{},
 			sql.NullString{},
 			0,

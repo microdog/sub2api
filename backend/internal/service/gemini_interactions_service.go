@@ -388,6 +388,7 @@ func (s *GeminiMessagesCompatService) ForwardInteractions(
 		ReasoningEffort:               extractGeminiReasoningEffortFromBody(body),
 		Duration:                      time.Since(startTime),
 		FirstTokenMs:                  firstTokenMs,
+		StopReason:                    claudeUsageStopReason(usage),
 		ClientDisconnect:              clientDisconnect,
 		ImageEndpoint:                 imageCount > 0,
 		ImageCount:                    imageCount,
@@ -491,6 +492,13 @@ func (s *GeminiMessagesCompatService) handleInteractionsStreamingResponse(
 					sawDataEvent = true
 					rawBytes := []byte(payload)
 					if u := extractGeminiInteractionUsage(rawBytes); u != nil {
+						if !u.thinkingTokensPresent && usage.thinkingTokensPresent {
+							u.thinkingTokens = usage.thinkingTokens
+							u.thinkingTokensPresent = true
+						}
+						if u.stopReason == "" {
+							u.stopReason = usage.stopReason
+						}
 						usage = u
 					}
 					observeInteractionMetadata(c, rawBytes)
@@ -684,10 +692,12 @@ func extractGeminiInteractionUsage(data []byte) *ClaudeUsage {
 
 	cacheReadTokens := int(cached.Int())
 	return &ClaudeUsage{
-		InputTokens:          max(int(input.Int())-cacheReadTokens, 0),
-		OutputTokens:         int(output.Int() + thought.Int()),
-		CacheReadInputTokens: cacheReadTokens,
-		ImageOutputTokens:    int(imageTokens.Int()),
+		InputTokens:           max(int(input.Int())-cacheReadTokens, 0),
+		OutputTokens:          int(output.Int() + thought.Int()),
+		CacheReadInputTokens:  cacheReadTokens,
+		ImageOutputTokens:     int(imageTokens.Int()),
+		thinkingTokens:        int(thought.Int()),
+		thinkingTokensPresent: thought.Exists(),
 	}
 }
 

@@ -133,6 +133,7 @@
             :default-sort-order="'desc'"
             @sort="handleSort"
             @userClick="handleUserClick"
+            @rowClick="handleRowClick"
             @ipGeoBatchFailed="handleIpGeoBatchFailed"
           />
           <Pagination
@@ -200,6 +201,12 @@
     :hide-actions="true"
     @close="showBalanceHistoryModal = false; balanceHistoryUser = null"
   />
+  <RequestDetailModal
+    :show="showRequestDetailModal"
+    :log="selectedUsageLog"
+    show-user
+    @close="showRequestDetailModal = false; selectedUsageLog = null"
+  />
 </template>
 
 <script setup lang="ts">
@@ -218,6 +225,7 @@ import LiveUsageTable from '@/components/admin/usage/LiveUsageTable.vue'
 import { useLiveRequests } from '@/composables/useLiveRequests'
 import UserTokenRanking from '@/components/admin/usage/UserTokenRanking.vue'
 import UsageCleanupDialog from '@/components/admin/usage/UsageCleanupDialog.vue'
+import RequestDetailModal from '@/components/admin/usage/RequestDetailModal.vue'
 import UserBalanceHistoryModal from '@/components/admin/user/UserBalanceHistoryModal.vue'
 import OpsErrorLogTable from '@/views/admin/ops/components/OpsErrorLogTable.vue'
 import OpsErrorDetailModal from '@/views/admin/ops/components/OpsErrorDetailModal.vue'
@@ -259,6 +267,13 @@ const cleanupDialogVisible = ref(false)
 // Balance history modal state
 const showBalanceHistoryModal = ref(false)
 const balanceHistoryUser = ref<AdminUser | null>(null)
+// Request detail modal state
+const showRequestDetailModal = ref(false)
+const selectedUsageLog = ref<AdminUsageLog | null>(null)
+const handleRowClick = (row: AdminUsageLog) => {
+  selectedUsageLog.value = row
+  showRequestDetailModal.value = true
+}
 
 const breakdownFilters = computed(() => {
   const f: Record<string, any> = {}
@@ -677,6 +692,7 @@ const allColumns = computed(() => [
   { key: 'stream', label: t('usage.type'), sortable: false },
   { key: 'billing_mode', label: t('admin.usage.billingMode'), sortable: false },
   { key: 'tokens', label: t('usage.tokens'), sortable: false },
+  { key: 'cacheHitRate', label: t('usage.cacheHitRate'), sortable: false },
   { key: 'cost', label: t('usage.cost'), sortable: false },
   { key: 'latency', label: t('usage.latency'), sortable: false },
   { key: 'created_at', label: t('usage.time'), sortable: true },

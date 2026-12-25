@@ -1055,6 +1055,8 @@ func (s *GeminiMessagesCompatService) Forward(ctx context.Context, c *gin.Contex
 			usage = usageObj2
 			if usageObj != nil && (usageObj.InputTokens > 0 || usageObj.OutputTokens > 0) {
 				usage = usageObj
+			} else {
+				mergeGeminiTelemetryUsage(usage, usageObj)
 			}
 		} else {
 			usage, err = s.handleNonStreamingResponse(c, resp, originalModel, renderWithAntigravity)
@@ -1084,6 +1086,7 @@ func (s *GeminiMessagesCompatService) Forward(ctx context.Context, c *gin.Contex
 		Stream:                        req.Stream,
 		Duration:                      time.Since(startTime),
 		FirstTokenMs:                  firstTokenMs,
+		StopReason:                    claudeUsageStopReason(usage),
 		ReasoningEffort:               extractGeminiReasoningEffortFromBody(geminiReq),
 		ClientDisconnect:              clientDisconnect,
 		ImageEndpoint:                 imageCount > 0,
@@ -1627,6 +1630,7 @@ func (s *GeminiMessagesCompatService) ForwardNative(ctx context.Context, c *gin.
 		ReasoningEffort:               extractGeminiReasoningEffortFromBody(body),
 		Duration:                      time.Since(startTime),
 		FirstTokenMs:                  firstTokenMs,
+		StopReason:                    claudeUsageStopReason(usage),
 		ClientDisconnect:              clientDisconnect,
 		ImageEndpoint:                 imageCount > 0,
 		ImageCount:                    imageCount,
@@ -2208,6 +2212,7 @@ func (s *GeminiMessagesCompatService) handleStreamingResponseWithAntigravity(c *
 	var counters geminiUsageCounters
 	var usage *ClaudeUsage
 	finished := false
+	stopReason := ""
 	observeLine := func(line string) {
 		payload := strings.TrimSpace(line)
 		if !strings.HasPrefix(payload, "data:") {
@@ -2230,8 +2235,14 @@ func (s *GeminiMessagesCompatService) handleStreamingResponseWithAntigravity(c *
 		if u := counters.observe(unwrappedBytes); u != nil {
 			usage = u
 		}
-		if gjson.GetBytes(unwrappedBytes, "candidates.0.finishReason").String() != "" {
+		if fr := extractGeminiFinishReasonFromBytes(unwrappedBytes); fr != "" {
 			finished = true
+			stopReason = fr
+		} else if br := extractGeminiPromptBlockReasonFromBytes(unwrappedBytes); br != "" {
+			stopReason = br
+		}
+		if usage != nil {
+			usage.stopReason = stopReason
 		}
 	}
 
@@ -2246,6 +2257,7 @@ func (s *GeminiMessagesCompatService) handleStreamingResponseWithAntigravity(c *
 	if usage == nil {
 		usage = &ClaudeUsage{}
 	}
+	usage.stopReason = stopReason
 	return &geminiStreamResult{
 		usage:            usage,
 		firstTokenMs:     streamRes.firstTokenMs,
@@ -2290,6 +2302,7 @@ func (s *GeminiMessagesCompatService) handleStreamingResponse(c *gin.Context, re
 	var counters geminiUsageCounters
 	var usage ClaudeUsage
 	finishReason := ""
+	terminalReason := ""
 	sawToolUse := false
 
 	nextBlockIndex := 0
@@ -2352,6 +2365,9 @@ func (s *GeminiMessagesCompatService) handleStreamingResponse(c *gin.Context, re
 
 		if fr := extractGeminiFinishReason(geminiResp); fr != "" {
 			finishReason = fr
+		}
+		if tr := geminiTerminalReasonFromMap(geminiResp); tr != "" {
+			terminalReason = tr
 		}
 		grounding.Observe(geminiResp)
 
@@ -2533,6 +2549,7 @@ func (s *GeminiMessagesCompatService) handleStreamingResponse(c *gin.Context, re
 		if u := counters.observe(unwrappedBytes); u != nil {
 			usage = *u
 		}
+		usage.stopReason = terminalReason
 
 		// Process the final unterminated line at EOF as well.
 		if errors.Is(err, io.EOF) {
@@ -2609,6 +2626,7 @@ func (s *GeminiMessagesCompatService) handleStreamingResponse(c *gin.Context, re
 	})
 	flusher.Flush()
 
+	usage.stopReason = terminalReason
 	return &geminiStreamResult{usage: &usage, firstTokenMs: firstTokenMs}, nil
 }
 
@@ -2694,6 +2712,7 @@ func collectGeminiSSEObserved(cfg *config.Config, body io.Reader, isOAuth bool, 
 	var grounding geminiGroundingAccumulator
 	var counters geminiUsageCounters
 	usage := &ClaudeUsage{}
+	stopReason := ""
 	stats := geminiSSECollectStats{fallback: &geminiSSEFallbackBody{}}
 
 	for {
@@ -2733,9 +2752,13 @@ func collectGeminiSSEObserved(cfg *config.Config, body io.Reader, isOAuth bool, 
 					if parsed != nil {
 						last = parsed
 						grounding.Observe(parsed)
+						if tr := geminiTerminalReasonFromMap(parsed); tr != "" {
+							stopReason = tr
+						}
 						if u := counters.observe(rawBytes); u != nil {
 							usage = u
 						}
+						usage.stopReason = stopReason
 						if parts := extractGeminiParts(parsed); len(parts) > 0 {
 							lastWithParts = parsed
 							// Collect text from each part for aggregation
@@ -3032,6 +3055,7 @@ func (s *GeminiMessagesCompatService) handleNativeStreamingResponse(c *gin.Conte
 	fallback := &geminiSSEFallbackBody{}
 	clientDisconnect := false
 	finished := false
+	stopReason := ""
 
 	for {
 		line, err := reader.ReadLineString()
@@ -3069,9 +3093,13 @@ func (s *GeminiMessagesCompatService) handleNativeStreamingResponse(c *gin.Conte
 					observer.ObserveGemini(rawBytes)
 					observeGeminiImageOutputs(c, rawBytes)
 
-					if gjson.GetBytes(rawBytes, "candidates.0.finishReason").String() != "" {
+					if fr := extractGeminiFinishReasonFromBytes(rawBytes); fr != "" {
 						finished = true
+						stopReason = fr
+					} else if br := extractGeminiPromptBlockReasonFromBytes(rawBytes); br != "" {
+						stopReason = br
 					}
+					usage.stopReason = stopReason
 
 					if firstTokenMs == nil {
 						ms := int(time.Since(startTime).Milliseconds())
@@ -3111,6 +3139,7 @@ func (s *GeminiMessagesCompatService) handleNativeStreamingResponse(c *gin.Conte
 
 	s.finalizeGeminiSSESignal(c, account, true, upstreamRequestID, best, sawDataEvent, fallback)
 
+	usage.stopReason = stopReason
 	return &geminiNativeStreamResult{usage: usage, firstTokenMs: firstTokenMs, clientDisconnect: clientDisconnect, finished: finished}, nil
 }
 
@@ -3257,7 +3286,69 @@ func geminiUsageField(obj gjson.Result, name, alias string) gjson.Result {
 
 func extractGeminiUsage(data []byte) *ClaudeUsage {
 	var counters geminiUsageCounters
-	return counters.observe(data)
+	usage := counters.observe(data)
+	if usage == nil {
+		return nil
+	}
+	usage.stopReason = extractGeminiTerminalReasonFromBytes(data)
+	return usage
+}
+
+// extractGeminiFinishReasonFromBytes 读取 Gemini 响应字节中的 finishReason（含 snake_case 别名）。
+func extractGeminiFinishReasonFromBytes(data []byte) string {
+	if fr := gjson.GetBytes(data, "candidates.0.finishReason").String(); fr != "" {
+		return fr
+	}
+	return gjson.GetBytes(data, "candidates.0.finish_reason").String()
+}
+
+// extractGeminiPromptBlockReasonFromBytes 读取 prompt 被拦截时的 blockReason（含 snake_case 别名）。
+func extractGeminiPromptBlockReasonFromBytes(data []byte) string {
+	if br := gjson.GetBytes(data, "promptFeedback.blockReason").String(); br != "" {
+		return br
+	}
+	return gjson.GetBytes(data, "prompt_feedback.block_reason").String()
+}
+
+// extractGeminiTerminalReasonFromBytes 读取上游原始结束原因：finishReason，缺失时退回 promptFeedback.blockReason。
+func extractGeminiTerminalReasonFromBytes(data []byte) string {
+	if fr := extractGeminiFinishReasonFromBytes(data); fr != "" {
+		return fr
+	}
+	return extractGeminiPromptBlockReasonFromBytes(data)
+}
+
+// geminiTerminalReasonFromMap 读取已解析 Gemini 响应的原始结束原因：finishReason，缺失时退回 promptFeedback.blockReason。
+func geminiTerminalReasonFromMap(geminiResp map[string]any) string {
+	if fr := extractGeminiFinishReason(geminiResp); fr != "" {
+		return fr
+	}
+	if pf, ok := geminiResp["promptFeedback"].(map[string]any); ok {
+		if br, ok := pf["blockReason"].(string); ok {
+			return br
+		}
+	}
+	if pf, ok := geminiResp["prompt_feedback"].(map[string]any); ok {
+		if br, ok := pf["block_reason"].(string); ok {
+			return br
+		}
+	}
+	return ""
+}
+
+// mergeGeminiTelemetryUsage 把 src 已观测到的遥测字段（思考 token 及其出现标记、原始结束原因）
+// 补到 dst 上。用于聚合流响应时，被选中的 usage 可能来自缺少结束帧字段的合并响应。
+func mergeGeminiTelemetryUsage(dst, src *ClaudeUsage) {
+	if dst == nil || src == nil {
+		return
+	}
+	if src.thinkingTokensPresent {
+		dst.thinkingTokens = src.thinkingTokens
+		dst.thinkingTokensPresent = true
+	}
+	if src.stopReason != "" {
+		dst.stopReason = src.stopReason
+	}
 }
 
 // Gemini counters are cumulative, but a frame can contain only a subset of
@@ -3265,6 +3356,7 @@ func extractGeminiUsage(data []byte) *ClaudeUsage {
 // can update the totals without adding a repeated frame twice.
 type geminiUsageCounters struct {
 	prompt, candidates, cached, thoughts, images int
+	thoughtsPresent                              bool
 }
 
 func (c *geminiUsageCounters) observe(data []byte) *ClaudeUsage {
@@ -3311,6 +3403,7 @@ func (c *geminiUsageCounters) observe(data []byte) *ClaudeUsage {
 	}
 	if thoughts.Type != gjson.Null {
 		c.thoughts = int(thoughts.Int())
+		c.thoughtsPresent = true
 	}
 	if imageTokens.Type != gjson.Null {
 		c.images = int(imageTokens.Int())
@@ -3320,10 +3413,12 @@ func (c *geminiUsageCounters) observe(data []byte) *ClaudeUsage {
 	// 但 Claude 的 input_tokens 不包含 cache_read_input_tokens，需要减去。
 	// prompt 被拦截时上游可能只报 cachedContentTokenCount，差值下限为 0。
 	return &ClaudeUsage{
-		InputTokens:          max(c.prompt-c.cached, 0),
-		OutputTokens:         c.candidates + c.thoughts,
-		CacheReadInputTokens: c.cached,
-		ImageOutputTokens:    c.images,
+		InputTokens:           max(c.prompt-c.cached, 0),
+		OutputTokens:          c.candidates + c.thoughts,
+		CacheReadInputTokens:  c.cached,
+		ImageOutputTokens:     c.images,
+		thinkingTokens:        c.thoughts,
+		thinkingTokensPresent: c.thoughtsPresent,
 	}
 }
 

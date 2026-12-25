@@ -652,6 +652,15 @@ type UsageLog struct {
 	NativeCompactionV2 bool `json:"native_compaction_v2"`
 	DurationMs         *int `json:"duration_ms"`
 	FirstTokenMs       *int `json:"first_token_ms"`
+	// 请求级遥测字段；历史行为 null。
+	TTFBMs           *int    `json:"ttfb_ms"`
+	FirstTextMs      *int    `json:"first_text_ms"`
+	FirstReasoningMs *int    `json:"first_reasoning_ms"`
+	RequestBytes     *int64  `json:"request_bytes"`
+	ResponseBytes    *int64  `json:"response_bytes"`
+	UpstreamBytes    *int64  `json:"upstream_bytes"`
+	ReasoningTokens  *int    `json:"reasoning_tokens"`
+	StopReason       *string `json:"stop_reason"`
 
 	// 图片生成字段
 	ImageCount         int            `json:"image_count"`

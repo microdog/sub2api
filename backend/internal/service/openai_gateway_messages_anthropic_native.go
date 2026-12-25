@@ -321,6 +321,7 @@ func (s *OpenAIGatewayService) handleNativeAnthropicBufferedResponse(
 		UpstreamResponseServiceTier:   observedUpstreamResponseServiceTier(c),
 		UpstreamEndpoint:              "/v1/messages",
 		Stream:                        false,
+		StopReason:                    claudeUsageStopReason(usage),
 		ReasoningEffort:               reasoningEffort,
 		Duration:                      time.Since(startTime),
 	}, nil
@@ -615,6 +616,7 @@ func (s *OpenAIGatewayService) nativeAnthropicStreamResult(
 		UpstreamResponseServiceTier:   observedUpstreamResponseServiceTier(c),
 		UpstreamEndpoint:              "/v1/messages",
 		Stream:                        true,
+		StopReason:                    claudeUsageStopReason(usage),
 		ReasoningEffort:               reasoningEffort,
 		Duration:                      time.Since(startTime),
 		FirstTokenMs:                  firstTokenMs,
@@ -630,7 +632,7 @@ func claudeUsageToOpenAIUsage(u *ClaudeUsage) OpenAIUsage {
 	if u == nil {
 		return OpenAIUsage{}
 	}
-	return OpenAIUsage{
+	usage := OpenAIUsage{
 		InputTokens:                     u.InputTokens + u.CacheCreationInputTokens + u.CacheReadInputTokens,
 		OutputTokens:                    u.OutputTokens,
 		CacheCreationInputTokens:        u.CacheCreationInputTokens,
@@ -639,4 +641,9 @@ func claudeUsageToOpenAIUsage(u *ClaudeUsage) OpenAIUsage {
 		CacheReadInputTokens:            u.CacheReadInputTokens,
 		cacheCreationInputTokensPresent: u.cacheCreationInputTokensPresent,
 	}
+	if u.thinkingTokensPresent {
+		usage.ReasoningTokens = max(u.thinkingTokens, 0)
+		usage.HasReasoningTokens = true
+	}
+	return usage
 }

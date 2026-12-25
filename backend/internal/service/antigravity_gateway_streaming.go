@@ -147,6 +147,7 @@ func (s *AntigravityGatewayService) handleGeminiStreamingResponse(c *gin.Context
 	var counters geminiUsageCounters
 	usage := &ClaudeUsage{}
 	var firstTokenMs *int
+	stopReason := ""
 
 	type scanEvent struct {
 		line string
@@ -282,6 +283,9 @@ func (s *AntigravityGatewayService) handleGeminiStreamingResponse(c *gin.Context
 				}
 				var parsed map[string]any
 				if json.Unmarshal(inner, &parsed) == nil {
+					if tr := geminiTerminalReasonFromMap(parsed); tr != "" {
+						stopReason = tr
+					}
 					// Check for MALFORMED_FUNCTION_CALL
 					if candidates, ok := parsed["candidates"].([]any); ok && len(candidates) > 0 {
 						if cand, ok := candidates[0].(map[string]any); ok {
@@ -296,6 +300,7 @@ func (s *AntigravityGatewayService) handleGeminiStreamingResponse(c *gin.Context
 						}
 					}
 				}
+				usage.stopReason = stopReason
 
 				if firstTokenMs == nil {
 					ms := int(time.Since(startTime).Milliseconds())
@@ -369,6 +374,7 @@ func (s *AntigravityGatewayService) handleGeminiStreamToNonStreaming(c *gin.Cont
 	var counters geminiUsageCounters
 	usage := &ClaudeUsage{}
 	var firstTokenMs *int
+	stopReason := ""
 	var last map[string]any
 	var lastWithParts map[string]any
 	var collectedParts []map[string]any // 收集所有 parts（text、thinking、functionCall、inlineData 等）
@@ -475,11 +481,15 @@ func (s *AntigravityGatewayService) handleGeminiStreamToNonStreaming(c *gin.Cont
 			}
 
 			last = parsed
+			if tr := geminiTerminalReasonFromMap(parsed); tr != "" {
+				stopReason = tr
+			}
 
 			// 提取 usage
 			if u := counters.observe(inner); u != nil {
 				usage = u
 			}
+			usage.stopReason = stopReason
 
 			// Check for MALFORMED_FUNCTION_CALL
 			if candidates, ok := parsed["candidates"].([]any); ok && len(candidates) > 0 {
@@ -793,6 +803,9 @@ func (s *AntigravityGatewayService) collectClaudeStreamResponse(c *gin.Context, 
 	var lastWithParts map[string]any
 	var collectedParts []map[string]any // 收集所有 parts（包括 text、thinking、functionCall、inlineData 等）
 	var meaningfulResponse bool
+	stopReason := ""
+	thoughtsTokens := 0
+	thoughtsTokensPresent := false
 
 	type scanEvent struct {
 		line string
@@ -895,6 +908,13 @@ func (s *AntigravityGatewayService) collectClaudeStreamResponse(c *gin.Context, 
 			}
 
 			last = parsed
+			if tr := geminiTerminalReasonFromMap(parsed); tr != "" {
+				stopReason = tr
+			}
+			if u := extractGeminiUsage(inner); u != nil && u.thinkingTokensPresent {
+				thoughtsTokens = u.thinkingTokens
+				thoughtsTokensPresent = true
+			}
 
 			// 保留最后一个有 parts 的响应，并收集所有 parts
 			parts := extractGeminiParts(parsed)
@@ -954,6 +974,16 @@ returnResponse:
 		return nil, nil, fmt.Errorf("failed to parse upstream response: %w", err)
 	}
 
+	if agUsage != nil {
+		if stopReason != "" {
+			agUsage.RawStopReason = stopReason
+		}
+		if thoughtsTokensPresent {
+			agUsage.ThoughtsTokens = thoughtsTokens
+			agUsage.ThoughtsTokensPresent = true
+		}
+	}
+
 	// 转换为 service.ClaudeUsage
 	usage := &ClaudeUsage{
 		InputTokens:              agUsage.InputTokens,
@@ -961,6 +991,9 @@ returnResponse:
 		CacheCreationInputTokens: agUsage.CacheCreationInputTokens,
 		CacheReadInputTokens:     agUsage.CacheReadInputTokens,
 		ImageOutputTokens:        agUsage.ImageOutputTokens,
+		thinkingTokens:           agUsage.ThoughtsTokens,
+		thinkingTokensPresent:    agUsage.ThoughtsTokensPresent,
+		stopReason:               agUsage.RawStopReason,
 	}
 
 	return claudeResp, &antigravityStreamResult{usage: usage, firstTokenMs: firstTokenMs}, nil
@@ -1045,6 +1078,9 @@ func streamGeminiSSEAsClaude(c *gin.Context, resp *http.Response, startTime time
 			OutputTokens:             agUsage.OutputTokens,
 			CacheCreationInputTokens: agUsage.CacheCreationInputTokens,
 			CacheReadInputTokens:     agUsage.CacheReadInputTokens,
+			thinkingTokens:           agUsage.ThoughtsTokens,
+			thinkingTokensPresent:    agUsage.ThoughtsTokensPresent,
+			stopReason:               agUsage.RawStopReason,
 		}
 	}
 

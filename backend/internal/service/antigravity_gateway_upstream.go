@@ -157,6 +157,7 @@ func (s *AntigravityGatewayService) ForwardUpstream(ctx context.Context, c *gin.
 		Stream:                        claudeReq.Stream,
 		Duration:                      duration,
 		FirstTokenMs:                  firstTokenMs,
+		StopReason:                    claudeUsageStopReason(usage),
 		ClientDisconnect:              clientDisconnect,
 		UpstreamHeaders:               resp.Header,
 		Usage:                         *usage,
@@ -352,6 +353,13 @@ func (s *AntigravityGatewayService) extractSSEUsage(line string, usage *ClaudeUs
 	if u == nil {
 		return
 	}
+	if reason, ok := anthropicStopReasonFromEvent(event); ok {
+		usage.stopReason = reason
+	}
+	if tokens, present := anthropicThinkingTokensFromMap(u); present {
+		usage.thinkingTokens = tokens
+		usage.thinkingTokensPresent = true
+	}
 	if v, ok := u["input_tokens"].(float64); ok && int(v) > 0 {
 		usage.InputTokens = int(v)
 	}
@@ -379,6 +387,13 @@ func (s *AntigravityGatewayService) extractSSEUsage(line string, usage *ClaudeUs
 // extractClaudeUsage 从非流式 Claude 响应提取 usage
 func (s *AntigravityGatewayService) extractClaudeUsage(body []byte) *ClaudeUsage {
 	usage := &ClaudeUsage{}
+	if reason, ok := anthropicStopReasonFromGJSON(gjson.GetBytes(body, "stop_reason")); ok {
+		usage.stopReason = reason
+	}
+	if tokens, present := anthropicThinkingTokensFromGJSON(gjson.GetBytes(body, "usage")); present {
+		usage.thinkingTokens = tokens
+		usage.thinkingTokensPresent = true
+	}
 	var resp map[string]any
 	if json.Unmarshal(body, &resp) != nil {
 		return usage
