@@ -556,6 +556,7 @@ export default {
       noRecent: '暂无最近完成的请求',
       loading: '加载中...',
       loadFailed: '加载实时请求失败',
+      time: '时间',
       status: '状态',
       ttft: 'TTFT',
       tps: 'tok/s',

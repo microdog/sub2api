@@ -12,6 +12,7 @@ const messages: Record<string, string> = {
   'usage.livePanel.loading': 'Loading...',
   'usage.livePanel.loadFailed': 'Failed to load live requests',
   'usage.livePanel.status': 'Status',
+  'usage.livePanel.time': 'Time',
   'usage.livePanel.ttft': 'TTFT',
   'usage.livePanel.tps': 'tok/s',
   'usage.livePanel.live': 'Live',
@@ -25,6 +26,10 @@ const messages: Record<string, string> = {
   'usage.type': 'Type',
   'usage.tokens': 'Tokens',
   'usage.duration': 'Duration',
+  'usage.ws': 'ws',
+  'usage.stream': 'stream',
+  'usage.sync': 'sync',
+  'usage.unknown': 'unknown',
 }
 
 vi.mock('vue-i18n', async () => {
@@ -83,7 +88,7 @@ describe('LiveUsageTable', () => {
     expect(row.get('[data-testid="cell-api-key"]').text()).toBe('main-key')
     expect(row.get('[data-testid="cell-group"]').text()).toBe('default')
     expect(row.get('[data-testid="cell-model"]').text()).toBe('claude-sonnet-5-6')
-    expect(row.get('[data-testid="cell-effort"]').text()).toBe('high')
+    expect(row.get('[data-testid="cell-effort"]').text()).toBe('High')
     expect(row.get('[data-testid="cell-type"]').text()).toBe('stream')
     expect(row.get('[data-testid="cell-tokens"]').text()).toBe('in 120 · ≈ 45 out')
     expect(row.get('[data-testid="cell-ttft"]').text()).toBe('850ms')
@@ -128,6 +133,39 @@ describe('LiveUsageTable', () => {
     expect(rows[1].get('[data-testid="cell-ttft"]').text()).toBe('—')
     expect(rows[1].get('[data-testid="cell-tps"]').text()).toBe('—')
     expect(rows[1].find('[data-testid="failed-badge"]').exists()).toBe(true)
+  })
+
+  it('formats token counts above 1000 with K units and one decimal', () => {
+    const wrapper = mountTable({
+      live: [makeRow({ input_tokens: 12345, est_output_tokens: 2345 })],
+      recent: [
+        makeRow({ request_id: 'req-2', input_tokens: 1001, output_tokens: 1500, est_output_tokens: 0 }),
+      ],
+    })
+    expect(wrapper.get('[data-testid="live-row"] [data-testid="cell-tokens"]').text()).toBe(
+      'in 12.3K · ≈ 2.3K out'
+    )
+    expect(wrapper.get('[data-testid="recent-row"] [data-testid="cell-tokens"]').text()).toBe(
+      'in 1.0K · out 1.5K'
+    )
+  })
+
+  it('renders the time part of started_at in the recent list only', () => {
+    const startedAt = new Date(2026, 11, 25, 9, 8, 7).toISOString()
+    const wrapper = mountTable({
+      live: [makeRow()],
+      recent: [makeRow({ request_id: 'req-2', started_at: startedAt })],
+    })
+    expect(wrapper.find('[data-testid="live-row"] [data-testid="cell-time"]').exists()).toBe(false)
+    const timeCell = wrapper.get('[data-testid="recent-row"] [data-testid="cell-time"]')
+    expect(timeCell.text()).toBe('09:08:07')
+    expect(timeCell.text()).not.toContain('2026')
+    expect(wrapper.get('[data-testid="recent-section"] thead').text()).toContain('Time')
+  })
+
+  it('formats empty reasoning effort like the usage history list', () => {
+    const wrapper = mountTable({ live: [makeRow({ reasoning_effort: '' })] })
+    expect(wrapper.get('[data-testid="live-row"] [data-testid="cell-effort"]').text()).toBe('-')
   })
 
   it('shows the user column only when showUser is true', () => {

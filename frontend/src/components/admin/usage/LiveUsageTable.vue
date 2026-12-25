@@ -10,7 +10,20 @@
           {{ t('usage.livePanel.liveTitle', { count: live.length }) }}
         </h3>
         <div class="overflow-x-auto rounded-lg border border-gray-200 dark:border-dark-700">
-          <table class="min-w-full divide-y divide-gray-200 dark:divide-dark-700">
+          <table class="w-full table-fixed divide-y divide-gray-200 dark:divide-dark-700">
+            <colgroup>
+              <col class="w-20" />
+              <col class="w-28" />
+              <col v-if="showUser" class="w-24" />
+              <col class="w-24" />
+              <col class="w-44" />
+              <col class="w-24" />
+              <col class="w-24" />
+              <col class="w-44" />
+              <col class="w-20" />
+              <col class="w-24" />
+              <col class="w-24" />
+            </colgroup>
             <thead class="bg-gray-50 dark:bg-dark-800">
               <tr>
                 <th scope="col" class="px-3 py-2 text-left text-xs font-medium uppercase tracking-wider text-gray-500 dark:text-dark-400">
@@ -50,12 +63,12 @@
             </thead>
             <tbody class="divide-y divide-gray-200 bg-white dark:divide-dark-700 dark:bg-dark-900">
               <tr v-if="initialLoading">
-                <td :colspan="columnCount" class="px-3 py-8 text-center text-sm text-gray-500 dark:text-dark-400">
+                <td :colspan="liveColumnCount" class="px-3 py-8 text-center text-sm text-gray-500 dark:text-dark-400">
                   {{ t('usage.livePanel.loading') }}
                 </td>
               </tr>
               <tr v-else-if="live.length === 0">
-                <td :colspan="columnCount" class="px-3 py-8 text-center text-sm text-gray-500 dark:text-dark-400">
+                <td :colspan="liveColumnCount" class="px-3 py-8 text-center text-sm text-gray-500 dark:text-dark-400">
                   {{ t('usage.livePanel.noLive') }}
                 </td>
               </tr>
@@ -76,34 +89,39 @@
                     <span class="relative inline-flex h-2.5 w-2.5 rounded-full bg-emerald-500"></span>
                   </span>
                 </td>
-                <td data-testid="cell-api-key" class="whitespace-nowrap px-3 py-2.5 text-sm text-gray-900 dark:text-gray-100">
+                <td data-testid="cell-api-key" class="truncate px-3 py-2.5 text-sm text-gray-900 dark:text-gray-100" :title="row.api_key_name || undefined">
                   {{ row.api_key_name || DASH }}
                 </td>
-                <td v-if="showUser" data-testid="cell-user" class="whitespace-nowrap px-3 py-2.5 text-sm text-gray-900 dark:text-gray-100">
+                <td v-if="showUser" data-testid="cell-user" class="truncate px-3 py-2.5 text-sm text-gray-900 dark:text-gray-100" :title="row.user_name || undefined">
                   {{ row.user_name || DASH }}
                 </td>
-                <td data-testid="cell-group" class="whitespace-nowrap px-3 py-2.5 text-sm text-gray-900 dark:text-gray-100">
-                  {{ row.group_name || DASH }}
+                <td data-testid="cell-group" class="truncate px-3 py-2.5 text-sm text-gray-900 dark:text-gray-100" :title="row.group_name || undefined">
+                  <span v-if="row.group_name" class="inline-flex max-w-full items-center rounded px-2 py-0.5 text-xs font-medium bg-indigo-100 text-indigo-800 dark:bg-indigo-900 dark:text-indigo-200">
+                    <span class="truncate">{{ row.group_name }}</span>
+                  </span>
+                  <span v-else class="text-sm text-gray-400 dark:text-gray-500">-</span>
                 </td>
-                <td data-testid="cell-model" class="whitespace-nowrap px-3 py-2.5 text-sm text-gray-900 dark:text-gray-100">
+                <td data-testid="cell-model" class="truncate px-3 py-2.5 text-sm text-gray-900 dark:text-gray-100" :title="row.model || undefined">
                   {{ row.model || DASH }}
                 </td>
-                <td data-testid="cell-effort" class="whitespace-nowrap px-3 py-2.5 text-sm text-gray-900 dark:text-gray-100">
-                  {{ row.reasoning_effort?.trim() || DASH }}
+                <td data-testid="cell-effort" class="truncate px-3 py-2.5 text-sm text-gray-900 dark:text-white" :title="row.reasoning_effort?.trim() || undefined">
+                  {{ formatReasoningEffort(row.reasoning_effort) }}
                 </td>
-                <td data-testid="cell-type" class="whitespace-nowrap px-3 py-2.5 text-sm text-gray-900 dark:text-gray-100">
-                  {{ formatType(row) }}
+                <td data-testid="cell-type" class="whitespace-nowrap px-3 py-2.5">
+                  <span class="inline-flex items-center rounded px-2 py-0.5 text-xs font-medium" :class="typeBadgeClass(row)">
+                    {{ formatTypeLabel(row) }}
+                  </span>
                 </td>
-                <td data-testid="cell-tokens" class="whitespace-nowrap px-3 py-2.5 text-sm tabular-nums text-gray-900 dark:text-gray-100">
+                <td data-testid="cell-tokens" class="truncate px-3 py-2.5 text-sm tabular-nums text-gray-900 dark:text-gray-100" :title="formatTokens(row, true)">
                   {{ formatTokens(row, true) }}
                 </td>
-                <td data-testid="cell-ttft" class="whitespace-nowrap px-3 py-2.5 text-sm tabular-nums text-gray-900 dark:text-gray-100">
+                <td data-testid="cell-ttft" class="truncate px-3 py-2.5 text-sm tabular-nums text-gray-900 dark:text-gray-100">
                   {{ formatFirstToken(row.first_token_ms) }}
                 </td>
-                <td data-testid="cell-duration" class="whitespace-nowrap px-3 py-2.5 text-sm tabular-nums text-gray-900 dark:text-gray-100">
+                <td data-testid="cell-duration" class="truncate px-3 py-2.5 text-sm tabular-nums text-gray-900 dark:text-gray-100">
                   {{ formatDuration(row.duration_ms) }}
                 </td>
-                <td data-testid="cell-tps" class="whitespace-nowrap px-3 py-2.5 text-sm tabular-nums text-gray-900 dark:text-gray-100">
+                <td data-testid="cell-tps" class="truncate px-3 py-2.5 text-sm tabular-nums text-gray-900 dark:text-gray-100">
                   {{ formatTps(row, true) }}
                 </td>
               </tr>
@@ -118,9 +136,26 @@
           {{ t('usage.livePanel.recentTitle') }}
         </h3>
         <div class="overflow-x-auto rounded-lg border border-gray-200 dark:border-dark-700">
-          <table class="min-w-full divide-y divide-gray-200 dark:divide-dark-700">
+          <table class="w-full table-fixed divide-y divide-gray-200 dark:divide-dark-700">
+            <colgroup>
+              <col class="w-20" />
+              <col class="w-20" />
+              <col class="w-28" />
+              <col v-if="showUser" class="w-24" />
+              <col class="w-24" />
+              <col class="w-44" />
+              <col class="w-24" />
+              <col class="w-24" />
+              <col class="w-44" />
+              <col class="w-20" />
+              <col class="w-24" />
+              <col class="w-24" />
+            </colgroup>
             <thead class="bg-gray-50 dark:bg-dark-800">
               <tr>
+                <th scope="col" class="px-3 py-2 text-left text-xs font-medium uppercase tracking-wider text-gray-500 dark:text-dark-400">
+                  {{ t('usage.livePanel.time') }}
+                </th>
                 <th scope="col" class="px-3 py-2 text-left text-xs font-medium uppercase tracking-wider text-gray-500 dark:text-dark-400">
                   {{ t('usage.livePanel.status') }}
                 </th>
@@ -158,12 +193,12 @@
             </thead>
             <tbody class="divide-y divide-gray-200 bg-white dark:divide-dark-700 dark:bg-dark-900">
               <tr v-if="initialLoading">
-                <td :colspan="columnCount" class="px-3 py-8 text-center text-sm text-gray-500 dark:text-dark-400">
+                <td :colspan="recentColumnCount" class="px-3 py-8 text-center text-sm text-gray-500 dark:text-dark-400">
                   {{ t('usage.livePanel.loading') }}
                 </td>
               </tr>
               <tr v-else-if="recentRows.length === 0">
-                <td :colspan="columnCount" class="px-3 py-8 text-center text-sm text-gray-500 dark:text-dark-400">
+                <td :colspan="recentColumnCount" class="px-3 py-8 text-center text-sm text-gray-500 dark:text-dark-400">
                   {{ t('usage.livePanel.noRecent') }}
                 </td>
               </tr>
@@ -174,6 +209,9 @@
                 data-testid="recent-row"
                 class="hover:bg-gray-50 dark:hover:bg-dark-800"
               >
+                <td data-testid="cell-time" class="truncate px-3 py-2.5 text-sm tabular-nums text-gray-900 dark:text-gray-100" :title="formatDateTime(row.started_at) || undefined">
+                  {{ formatTime(row.started_at) || DASH }}
+                </td>
                 <td class="whitespace-nowrap px-3 py-2.5">
                   <span
                     v-if="row.failed"
@@ -193,34 +231,39 @@
                     </svg>
                   </span>
                 </td>
-                <td data-testid="cell-api-key" class="whitespace-nowrap px-3 py-2.5 text-sm text-gray-900 dark:text-gray-100">
+                <td data-testid="cell-api-key" class="truncate px-3 py-2.5 text-sm text-gray-900 dark:text-gray-100" :title="row.api_key_name || undefined">
                   {{ row.api_key_name || DASH }}
                 </td>
-                <td v-if="showUser" data-testid="cell-user" class="whitespace-nowrap px-3 py-2.5 text-sm text-gray-900 dark:text-gray-100">
+                <td v-if="showUser" data-testid="cell-user" class="truncate px-3 py-2.5 text-sm text-gray-900 dark:text-gray-100" :title="row.user_name || undefined">
                   {{ row.user_name || DASH }}
                 </td>
-                <td data-testid="cell-group" class="whitespace-nowrap px-3 py-2.5 text-sm text-gray-900 dark:text-gray-100">
-                  {{ row.group_name || DASH }}
+                <td data-testid="cell-group" class="truncate px-3 py-2.5 text-sm text-gray-900 dark:text-gray-100" :title="row.group_name || undefined">
+                  <span v-if="row.group_name" class="inline-flex max-w-full items-center rounded px-2 py-0.5 text-xs font-medium bg-indigo-100 text-indigo-800 dark:bg-indigo-900 dark:text-indigo-200">
+                    <span class="truncate">{{ row.group_name }}</span>
+                  </span>
+                  <span v-else class="text-sm text-gray-400 dark:text-gray-500">-</span>
                 </td>
-                <td data-testid="cell-model" class="whitespace-nowrap px-3 py-2.5 text-sm text-gray-900 dark:text-gray-100">
+                <td data-testid="cell-model" class="truncate px-3 py-2.5 text-sm text-gray-900 dark:text-gray-100" :title="row.model || undefined">
                   {{ row.model || DASH }}
                 </td>
-                <td data-testid="cell-effort" class="whitespace-nowrap px-3 py-2.5 text-sm text-gray-900 dark:text-gray-100">
-                  {{ row.reasoning_effort?.trim() || DASH }}
+                <td data-testid="cell-effort" class="truncate px-3 py-2.5 text-sm text-gray-900 dark:text-white" :title="row.reasoning_effort?.trim() || undefined">
+                  {{ formatReasoningEffort(row.reasoning_effort) }}
                 </td>
-                <td data-testid="cell-type" class="whitespace-nowrap px-3 py-2.5 text-sm text-gray-900 dark:text-gray-100">
-                  {{ formatType(row) }}
+                <td data-testid="cell-type" class="whitespace-nowrap px-3 py-2.5">
+                  <span class="inline-flex items-center rounded px-2 py-0.5 text-xs font-medium" :class="typeBadgeClass(row)">
+                    {{ formatTypeLabel(row) }}
+                  </span>
                 </td>
-                <td data-testid="cell-tokens" class="whitespace-nowrap px-3 py-2.5 text-sm tabular-nums text-gray-900 dark:text-gray-100">
+                <td data-testid="cell-tokens" class="truncate px-3 py-2.5 text-sm tabular-nums text-gray-900 dark:text-gray-100" :title="formatTokens(row, false)">
                   {{ formatTokens(row, false) }}
                 </td>
-                <td data-testid="cell-ttft" class="whitespace-nowrap px-3 py-2.5 text-sm tabular-nums text-gray-900 dark:text-gray-100">
+                <td data-testid="cell-ttft" class="truncate px-3 py-2.5 text-sm tabular-nums text-gray-900 dark:text-gray-100">
                   {{ formatFirstToken(row.first_token_ms) }}
                 </td>
-                <td data-testid="cell-duration" class="whitespace-nowrap px-3 py-2.5 text-sm tabular-nums text-gray-900 dark:text-gray-100">
+                <td data-testid="cell-duration" class="truncate px-3 py-2.5 text-sm tabular-nums text-gray-900 dark:text-gray-100">
                   {{ formatDuration(row.duration_ms) }}
                 </td>
-                <td data-testid="cell-tps" class="whitespace-nowrap px-3 py-2.5 text-sm tabular-nums text-gray-900 dark:text-gray-100">
+                <td data-testid="cell-tps" class="truncate px-3 py-2.5 text-sm tabular-nums text-gray-900 dark:text-gray-100">
                   {{ formatTps(row, false) }}
                 </td>
               </tr>
@@ -237,6 +280,9 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { LiveRequestItem } from '@/api/usage'
+import { formatDateTime, formatReasoningEffort, formatTime, formatTokensK } from '@/utils/format'
+import { requestTypeBadgeClass, requestTypeLabelKey } from '@/utils/errorBadges'
+import { resolveUsageRequestType } from '@/utils/usageRequestType'
 
 const { t } = useI18n()
 
@@ -259,7 +305,8 @@ const props = withDefaults(
 
 const DASH = '—'
 
-const columnCount = computed(() => (props.showUser ? 11 : 10))
+const liveColumnCount = computed(() => (props.showUser ? 11 : 10))
+const recentColumnCount = computed(() => liveColumnCount.value + 1)
 const recentRows = computed(() => props.recent.slice(0, 10))
 const initialLoading = computed(
   () => props.loading && props.live.length === 0 && props.recent.length === 0 && !props.error
@@ -280,13 +327,13 @@ const formatFirstToken = (ms: number | null | undefined): string =>
 const formatTokens = (row: LiveRequestItem, isLive: boolean): string => {
   const parts: string[] = []
   if (isLive) {
-    if (row.input_tokens != null) parts.push(`in ${row.input_tokens}`)
-    if (row.est_output_tokens > 0) parts.push(`≈ ${row.est_output_tokens} out`)
+    if (row.input_tokens != null) parts.push(`in ${formatTokensK(row.input_tokens)}`)
+    if (row.est_output_tokens > 0) parts.push(`≈ ${formatTokensK(row.est_output_tokens)} out`)
     return parts.length > 0 ? parts.join(' · ') : DASH
   }
   const output = row.output_tokens ?? (row.est_output_tokens > 0 ? row.est_output_tokens : null)
-  if (row.input_tokens != null) parts.push(`in ${row.input_tokens}`)
-  if (output != null) parts.push(`out ${output}`)
+  if (row.input_tokens != null) parts.push(`in ${formatTokensK(row.input_tokens)}`)
+  if (output != null) parts.push(`out ${formatTokensK(output)}`)
   return parts.length > 0 ? parts.join(' · ') : DASH
 }
 
@@ -296,10 +343,9 @@ const formatTps = (row: LiveRequestItem, isLive: boolean): string => {
   return isLive ? `≈ ${value}` : value
 }
 
-const formatType = (row: LiveRequestItem): string => {
-  if (row.request_type === 'ws_v2') return 'ws'
-  if (row.request_type === 'stream') return 'stream'
-  if (row.request_type === 'sync') return 'sync'
-  return row.stream ? 'stream' : 'sync'
-}
+const formatTypeLabel = (row: LiveRequestItem): string =>
+  t(requestTypeLabelKey(resolveUsageRequestType(row)))
+
+const typeBadgeClass = (row: LiveRequestItem): string =>
+  requestTypeBadgeClass(resolveUsageRequestType(row))
 </script>
