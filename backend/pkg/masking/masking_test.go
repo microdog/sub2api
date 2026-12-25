@@ -607,7 +607,7 @@ func TestPendingSlotOverflowKeepsHeldTails(t *testing.T) {
 	for index := range maxPendingStreams {
 		_, _ = stream.WriteString(delta(index, "p"+head))
 	}
-	stream.WriteString(delta(maxPendingStreams, key+"end"))
+	_, _ = stream.WriteString(delta(maxPendingStreams, key+"end"))
 	out, w := reply(t, e, "text/event-stream", stream.String())
 	if w.Degraded() == 0 {
 		t.Fatal("slot overflow did not degrade")
