@@ -43,6 +43,8 @@ export default {
     runtime: '运行状态',
     healthy: '运行正常',
     unhealthy: '未运行',
+    pluginReady: '插件就绪',
+    pluginUnavailable: '插件不可用',
     compatible: '兼容',
     untested: '未验证版本',
     incompatible: '不兼容',

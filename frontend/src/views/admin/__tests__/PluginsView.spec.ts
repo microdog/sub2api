@@ -21,6 +21,7 @@ const {
   testPluginConfig,
   previewPlugin,
   createUISession,
+  getPluginStatus,
   stepUpRun,
   showError,
   showSuccess,
@@ -36,6 +37,7 @@ const {
   testPluginConfig: vi.fn(),
   previewPlugin: vi.fn(),
   createUISession: vi.fn(),
+  getPluginStatus: vi.fn(() => Promise.resolve({ healthy: false, message: '' })),
   stepUpRun: vi.fn((action: () => Promise<unknown>) => action()),
   showError: vi.fn(),
   showSuccess: vi.fn(),
@@ -56,6 +58,7 @@ vi.mock('@/api/admin', () => ({
       saveConfig: savePluginConfig,
       preview: previewPlugin,
       test: testPluginConfig,
+      status: getPluginStatus,
       createUISession,
     },
   },
@@ -179,6 +182,7 @@ describe('管理员插件页二次验证', () => {
     vi.clearAllMocks()
     stepUpRun.mockImplementation((action: () => Promise<unknown>) => action())
     listPlugins.mockResolvedValue([plugin])
+    getPluginStatus.mockResolvedValue({ healthy: false, message: '' })
     uploadPlugin.mockResolvedValue(plugin)
     enablePlugin.mockResolvedValue(plugin)
     savePluginConfig.mockResolvedValue({ enabled: true })
@@ -291,6 +295,98 @@ describe('管理员插件页二次验证', () => {
   })
 })
 
+describe('plugin-reported status', () => {
+  const enabledPlugin = { ...plugin, state: 'enabled' as const }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    stepUpRun.mockImplementation((action: () => Promise<unknown>) => action())
+    listPlugins.mockResolvedValue([enabledPlugin])
+    enablePlugin.mockResolvedValue(enabledPlugin)
+    getPluginStatus.mockResolvedValue({ healthy: false, message: '' })
+    createUISession.mockResolvedValue({
+      url: '/api/v1/plugin-ui/token/index.html#bridge_token=bridge',
+      bridge_token: 'bridge',
+      ui_bridge_version: 1,
+      expires_at: '2026-08-22T01:00:00Z',
+    })
+  })
+
+  it.each([
+    { healthy: true, key: 'admin.plugins.pluginReady', message: 'Privacy masking is ready' },
+    { healthy: false, key: 'admin.plugins.pluginUnavailable', message: 'Inference unavailable' },
+  ])('shows the plugin-reported status on an enabled plugin card (healthy: $healthy)', async ({ healthy, key, message }) => {
+    let resolveStatus!: (status: { healthy: boolean; message: string }) => void
+    getPluginStatus.mockReturnValueOnce(new Promise(resolve => { resolveStatus = resolve }))
+    const wrapper = mountView()
+    await flushPromises()
+
+    expect(getPluginStatus).toHaveBeenCalledWith(7)
+    expect(wrapper.text()).not.toContain(key)
+    resolveStatus({ healthy, message })
+    await flushPromises()
+    expect(wrapper.text()).toContain(key)
+    expect(wrapper.text()).toContain(message)
+  })
+
+  it('does not request status for disabled or errored plugins', async () => {
+    listPlugins.mockResolvedValue([plugin, { ...plugin, id: 8, state: 'error' }])
+    const wrapper = mountView()
+    await flushPromises()
+
+    expect(getPluginStatus).not.toHaveBeenCalled()
+    expect(wrapper.text()).not.toContain('admin.plugins.pluginReady')
+    expect(wrapper.text()).not.toContain('admin.plugins.pluginUnavailable')
+  })
+
+  it('keeps the card rendered when the status request fails', async () => {
+    getPluginStatus.mockRejectedValueOnce(new Error('status unavailable'))
+    const wrapper = mountView()
+    await flushPromises()
+
+    expect(getPluginStatus).toHaveBeenCalledWith(7)
+    expect(wrapper.text()).toContain('Test Transport')
+    expect(wrapper.text()).not.toContain('admin.plugins.pluginReady')
+    expect(wrapper.text()).not.toContain('admin.plugins.pluginUnavailable')
+    expect(showError).not.toHaveBeenCalled()
+  })
+
+  it('refreshes the status after the configuration dialog closes', async () => {
+    getPluginStatus
+      .mockResolvedValueOnce({ healthy: false, message: 'Inference unavailable' })
+      .mockResolvedValueOnce({ healthy: true, message: 'Privacy masking is ready' })
+    const wrapper = mountView()
+    await flushPromises()
+    expect(wrapper.text()).toContain('admin.plugins.pluginUnavailable')
+
+    await wrapper.findAll('button').find(item => item.text() === 'admin.plugins.configure')!.trigger('click')
+    await flushPromises()
+    wrapper.getComponent(BaseDialog).vm.$emit('close')
+    await flushPromises()
+
+    expect(getPluginStatus).toHaveBeenCalledTimes(2)
+    expect(wrapper.text()).toContain('admin.plugins.pluginReady')
+    expect(wrapper.text()).toContain('Privacy masking is ready')
+  })
+
+  it('ignores a stale status response after the list reloads', async () => {
+    let resolveOld!: (status: { healthy: boolean; message: string }) => void
+    getPluginStatus
+      .mockReturnValueOnce(new Promise(resolve => { resolveOld = resolve }))
+      .mockResolvedValueOnce({ healthy: true, message: 'Fresh status' })
+    const wrapper = mountView()
+    await flushPromises()
+    await wrapper.findAll('button').find(item => item.text() === 'admin.plugins.enable')!.trigger('click')
+    await flushPromises()
+
+    resolveOld({ healthy: false, message: 'Stale status' })
+    await flushPromises()
+    expect(wrapper.text()).toContain('admin.plugins.pluginReady')
+    expect(wrapper.text()).toContain('Fresh status')
+    expect(wrapper.text()).not.toContain('Stale status')
+  })
+})
+
 describe('content plugin groups', () => {
   const protectedGroup = { id: 17, name: 'Engineering', platform: 'openai', status: 'active', enabled: true }
   const excludedGroup = { id: 26, name: 'Archive', platform: 'anthropic', status: 'inactive', enabled: false }
@@ -299,6 +395,7 @@ describe('content plugin groups', () => {
     vi.clearAllMocks()
     stepUpRun.mockImplementation((action: () => Promise<unknown>) => action())
     listPlugins.mockResolvedValue([plugin, contentPlugin, { ...contentPlugin, id: 10, name: 'Other content plugin' }])
+    getPluginStatus.mockResolvedValue({ healthy: false, message: '' })
     listPluginGroups.mockImplementation(async () => [{ ...protectedGroup }, { ...excludedGroup }])
     setPluginGroupEnabled.mockImplementation(async (_id: number, groupId: number, enabled: boolean) => ({
       group_id: groupId, enabled,
@@ -682,6 +779,7 @@ describe('plugin UI bridge', () => {
     testPluginConfig.mockResolvedValue({ success: true, message: 'ok', latency_ms: 1 })
     previewPlugin.mockResolvedValue(previewResult)
     listPlugins.mockResolvedValue([contentPlugin, { ...contentPlugin, id: 10, name: 'Other content plugin' }])
+    getPluginStatus.mockResolvedValue({ healthy: false, message: '' })
     createUISession.mockResolvedValue({
       url: 'about:blank',
       bridge_token: 'bridge',
