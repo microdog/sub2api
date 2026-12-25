@@ -4,7 +4,7 @@
 
 ## Coverage and trust
 
-Initial supported content paths are the text fields selected by the masking engine for `anthropic`, `responses`, `chat`, `gemini`, and `text`. Images, audio, files, unsupported JSON forms, non-identity content encodings, and unsupported response types are rejected for requests subject to masking. Pattern coverage is heuristic. A `warn` action intentionally leaves matching text unmasked and is not a privacy guarantee. The host and plugin process handle plaintext; host plugin config and KV are the protected persistence boundaries.
+Initial supported content paths are the text fields selected by the masking engine for `anthropic`, `responses`, `chat`, `gemini`, and `text`. Image, file, audio, and video attachment blocks are forwarded unchanged and are not inspected or masked by default; set `policy.attachments` to `reject` to refuse such requests instead. Unsupported JSON forms, non-identity content encodings, and unsupported response types are rejected for requests subject to masking. Pattern coverage is heuristic. A `warn` action intentionally leaves matching text unmasked and is not a privacy guarantee. The host and plugin process handle plaintext; host plugin config and KV are the protected persistence boundaries.
 
 All participating groups share one policy and retention period. Mapping identity is isolated using trusted user ID, API-key ID, and group ID supplied by the host. Each original mapping value is independently AES-GCM encrypted before host KV storage; exact placeholder lookups restore previous-context responses without listing tenant mappings. Storage is bounded by host limits and plugin request/lookup limits. A storage failure blocks processing; plaintext mappings are never persisted.
 
@@ -61,6 +61,12 @@ An allowlist entry exempts an exact field or detected value. Case-insensitive co
 Supported shapes include common `sk-`, `sk-proj-`, `sk-ant-api03-`, `ghp_`, `github_pat_`, `glpat-`, `AIza`, `hf_`, `sk_live_`, `npm_`, `pypi-` and `SG.` keys. Keys longer than 256 bytes, unsupported formats such as AWS access key IDs or Slack tokens, short keys and ambiguous overlaps use ordinary placeholders. A request with only key aliases does not receive the placeholder note. A mixed request still does.
 
 Aliases restore through the same scoped, encrypted mappings as ordinary placeholders, including across sessions or after disabling this option, until mappings expire. Reading an alias from conversation history does not extend its lifetime. An unrecognized lookalike is not trusted as a replacement in a new request. Do not downgrade a plugin that still needs to restore aliases: older versions recognize only ordinary placeholders.
+
+### Attachments
+
+`policy.attachments` is `pass` by default (also when omitted). Attachment blocks — `image`, `image_url`, `input_image`, `file`, `input_file`, `inline_data`, audio and video blocks in messages, content parts and tool results — are forwarded unchanged, and text in the same request is still masked. Text inside an attachment is not masked and the model can read it, so treat attachments as trusted input.
+
+Set `policy.attachments` to `reject` to refuse any request that carries such a block. The request fails with a 400 `unsupported_content` decision before reaching the model. Multipart and form-encoded bodies are always rejected; only JSON requests can be processed.
 
 ### Preview before saving
 

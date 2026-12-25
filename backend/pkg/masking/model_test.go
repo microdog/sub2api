@@ -330,7 +330,7 @@ func TestModelLimitsAndUnchangedBody(t *testing.T) {
 			t.Fatal("inference ran before structural validation")
 			return nil, nil
 		})
-		_, err := e.MaskJSON([]byte(`{"messages":[{"content":"Alice"},{"content":[{"type":"image"}]}]}`), "chat", Policy{})
+		_, err := e.MaskJSON([]byte(`{"messages":[{"content":"Alice"},{"content":[{"type":"image"}]}]}`), "chat", Policy{Attachments: "reject"})
 		if !errors.Is(err, errUnsupportedInput) || len(e.Mappings()) != 0 {
 			t.Fatal("structural failure retained mappings")
 		}

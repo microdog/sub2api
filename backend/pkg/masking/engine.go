@@ -410,7 +410,12 @@ func (r *requestMasker) walk(value any, deep, schema bool, depth int) (any, bool
 	case map[string]any:
 		if !deep && !schema {
 			if unsupportedBlock(v) {
-				return nil, false, errUnsupportedInput
+				if r.policy.rejectsAttachments() {
+					return nil, false, errUnsupportedInput
+				}
+				// Attachments are not text: forward the block as it came
+				// instead of masking inside it.
+				return v, false, nil
 			}
 			if hasSignature(v) || opaqueBlock(v) {
 				return v, false, nil
@@ -437,8 +442,18 @@ func (r *requestMasker) walk(value any, deep, schema bool, depth int) (any, bool
 				continue
 			}
 			childDeep := deep || toolPayload(v, key)
-			if !deep && childDeep && key == "content" && unsupportedToolContent(child) {
-				return nil, false, errUnsupportedInput
+			if !deep && childDeep && (key == "content" || key == "output") {
+				if blocks, ok := child.([]any); ok {
+					result, edited, err := r.walkToolContent(blocks, depth)
+					if err != nil {
+						return nil, false, err
+					}
+					if edited {
+						v[key] = result
+						changed = true
+					}
+					continue
+				}
 			}
 			kind := noRuleKind
 			if r.policy.Secrets {
@@ -680,28 +695,55 @@ func isSchemaKey(key string) bool {
 
 // A tool result may carry protocol content blocks, but its ordinary JSON
 // data is opaque to protocol type checks (it can legitimately name an image).
-func unsupportedToolContent(content any) bool {
-	blocks, ok := content.([]any)
-	if !ok {
-		return false
-	}
-	for _, block := range blocks {
+// Attachment blocks are forwarded unchanged or rejected by policy; text
+// blocks are masked.
+func (r *requestMasker) walkToolContent(blocks []any, depth int) (any, bool, error) {
+	changed := false
+	for i, block := range blocks {
 		if object, ok := block.(map[string]any); ok && unsupportedBlock(object) {
-			return true
+			if r.policy.rejectsAttachments() {
+				return nil, false, errUnsupportedInput
+			}
+			continue
 		}
+		result, edited, err := r.walk(block, true, false, depth+1)
+		if err != nil {
+			return nil, false, err
+		}
+		if edited {
+			blocks[i] = result
+			changed = true
+		}
+	}
+	return blocks, changed, nil
+}
+
+// attachmentTypeBlock reports a protocol content block whose type is an
+// image, file, audio, or video attachment.
+func attachmentTypeBlock(object map[string]any) bool {
+	typ, _ := object["type"].(string)
+	switch typ {
+	case "image", "image_url", "input_image", "file", "input_file", "file_data", "inline_data", "audio", "input_audio", "video", "input_video", "document", "computer_screenshot":
+		return true
 	}
 	return false
 }
 
 func unsupportedBlock(object map[string]any) bool {
-	typ, _ := object["type"].(string)
-	switch typ {
-	case "image", "image_url", "input_image", "file", "input_file", "audio", "input_audio", "video", "input_video", "document", "computer_screenshot":
+	if attachmentTypeBlock(object) {
 		return true
 	}
-	for _, key := range []string{"inlineData", "inline_data", "fileData", "file_data", "image_url", "input_audio", "file_id", "image_id", "audio_url"} {
+	for _, key := range []string{"inlineData", "inline_data", "fileData", "file_data", "image_url", "input_image", "image_data", "input_file", "input_audio", "audio_data", "input_video", "video_data", "file_id", "image_id", "audio_url"} {
 		if _, ok := object[key]; ok {
 			return true
+		}
+	}
+	for _, key := range []string{"media_type", "mime_type", "mediaType", "mimeType"} {
+		if media, ok := object[key].(string); ok {
+			media = strings.ToLower(media)
+			if strings.HasPrefix(media, "image/") || strings.HasPrefix(media, "audio/") || strings.HasPrefix(media, "video/") {
+				return true
+			}
 		}
 	}
 	return false

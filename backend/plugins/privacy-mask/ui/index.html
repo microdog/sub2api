@@ -132,6 +132,11 @@ A placeholder like __D.ab12cd34…__ (shortened here) stands for a real value. U
 &lt;/placeholder_instructions&gt;</textarea>
         <p class="help">The note is sent upstream when at least one value is replaced by a standard placeholder.</p>
       </section>
+      <section aria-labelledby="attachments-title">
+        <h2 id="attachments-title">Attachments</h2>
+        <label class="check"><input id="reject-attachments" type="checkbox" aria-describedby="attachments-help"> Reject requests that carry image, file, audio, or video attachments</label>
+        <p id="attachments-help" class="help">Attachments are forwarded unchanged by default; text in the same request is still masked. Enabling this rejects the whole request instead, because attachments cannot be inspected or restored.</p>
+      </section>
       <section aria-labelledby="cache-title">
         <h2 id="cache-title">Detection cache</h2>
         <label for="cache-mode">Reuse detections for the same user, API key and group</label>

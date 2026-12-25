@@ -34,7 +34,13 @@ type Policy struct {
 	AllowAnyCase   bool               `json:"allow_any_case,omitempty"`
 	KeepKeyForm    bool               `json:"keep_key_form,omitempty"`
 	Exceptions     []Exception        `json:"exceptions,omitempty"`
+	// Attachments controls requests that carry image, file, audio, or video
+	// blocks. Empty or "pass" forwards those blocks unchanged without
+	// inspecting them; "reject" refuses the request.
+	Attachments string `json:"attachments,omitempty"`
 }
+
+func (p Policy) rejectsAttachments() bool { return p.Attachments == "reject" }
 
 // Rule supplies exactly one RE2 pattern or literal prefix. A prefix rule
 // matches the literal prefix and the value immediately following it.
@@ -113,6 +119,11 @@ func compilePolicy(p Policy) (compiledPolicy, error) {
 	}
 	if err := p.validateCategories(); err != nil {
 		return c, err
+	}
+	switch p.Attachments {
+	case "", "pass", "reject":
+	default:
+		return c, errPolicy
 	}
 	c.Policy = p
 	for _, family := range [][]detector{secrets, personal} {
