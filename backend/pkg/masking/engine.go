@@ -14,7 +14,7 @@ import (
 )
 
 const (
-	maxRequestBytes      = 8 << 20
+	maxRequestBytes      = 32 << 20
 	maxResponseBytes     = 8 << 20
 	maxEventBytes        = 1 << 20 // parse guard; larger events are relayed as they came
 	maxMappingEntries    = 8192
