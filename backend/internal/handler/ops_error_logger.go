@@ -18,6 +18,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/Wei-Shaw/sub2api/internal/liverequest"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/ctxkey"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/ip"
 	middleware2 "github.com/Wei-Shaw/sub2api/internal/server/middleware"
@@ -449,6 +450,10 @@ func setOpsRequestContext(c *gin.Context, model string, stream bool) {
 	if c.Request != nil && model != "" {
 		ctx := context.WithValue(c.Request.Context(), ctxkey.Model, model)
 		c.Request = c.Request.WithContext(ctx)
+		if tracker := liverequest.TrackerFromContext(ctx); tracker != nil {
+			tracker.SetModel(ctx, model)
+			tracker.SetStream(ctx, stream)
+		}
 	}
 }
 
@@ -462,6 +467,13 @@ func setOpsEndpointContext(c *gin.Context, upstreamModel string, requestType int
 		c.Set(opsUpstreamModelKey, upstreamModel)
 	}
 	c.Set(opsRequestTypeKey, requestType)
+	if c.Request != nil {
+		if tracker := liverequest.TrackerFromContext(c.Request.Context()); tracker != nil {
+			if rt := service.RequestTypeFromInt16(requestType); rt != service.RequestTypeUnknown {
+				tracker.SetRequestType(c.Request.Context(), rt.String())
+			}
+		}
+	}
 }
 
 func setOpsSelectedAccount(c *gin.Context, accountID int64, platform ...string) {

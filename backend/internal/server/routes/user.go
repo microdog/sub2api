@@ -102,6 +102,9 @@ func RegisterUserRoutes(
 			channels.GET("/available", h.AvailableChannel.List)
 		}
 
+		// 实时请求列表由前端轮询（约 1s 一次），不叠加 Heavy 档限流，只受全局档约束。
+		authenticated.GET("/usage/live", h.Usage.Live)
+
 		// 使用记录（聚合统计属重查询，叠加更严格的按用户限流）
 		usage := authenticated.Group("/usage")
 		usage.Use(panelRateLimiter.Heavy())

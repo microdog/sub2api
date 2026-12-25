@@ -1,0 +1,215 @@
+package liverequest
+
+import (
+	"bytes"
+	"encoding/json"
+	"strings"
+	"unicode/utf8"
+)
+
+type sseEffects struct {
+	contentBytes   int64
+	tokens         int
+	inputTokens    int
+	hasInputTokens bool
+}
+
+// findSSEEventEnd returns the index of the next event separator (\n\n or
+// \r\n\r\n) and its length, or -1 if no complete event is present.
+func findSSEEventEnd(buf []byte) (int, int) {
+	i1 := bytes.Index(buf, []byte("\n\n"))
+	i2 := bytes.Index(buf, []byte("\r\n\r\n"))
+	switch {
+	case i1 < 0 && i2 < 0:
+		return -1, 0
+	case i1 < 0:
+		return i2, 4
+	case i2 < 0:
+		return i1, 2
+	case i1 <= i2:
+		return i1, 2
+	default:
+		return i2, 4
+	}
+}
+
+// parseSSEEvent parses one complete SSE event (without the trailing blank
+// line). It reports whether the event carried a non-empty data payload that is
+// not [DONE].
+func parseSSEEvent(event []byte) (sseEffects, bool) {
+	var dataLines []string
+	for _, raw := range bytes.Split(event, []byte("\n")) {
+		line := bytes.TrimSuffix(raw, []byte("\r"))
+		if len(line) == 0 {
+			continue
+		}
+		if line[0] == ':' {
+			continue
+		}
+		if bytes.HasPrefix(line, []byte("data:")) {
+			v := line[len("data:"):]
+			if len(v) > 0 && v[0] == ' ' {
+				v = v[1:]
+			}
+			dataLines = append(dataLines, string(v))
+		}
+	}
+	if len(dataLines) == 0 {
+		return sseEffects{}, false
+	}
+	data := strings.Join(dataLines, "\n")
+	trimmed := strings.TrimSpace(data)
+	if trimmed == "" || trimmed == "[DONE]" {
+		return sseEffects{}, false
+	}
+	return extractFromJSON([]byte(data)), true
+}
+
+// heuristicTokens estimates tokens for s: ceil(ascii bytes / 4) plus one token
+// per non-ASCII rune.
+func heuristicTokens(s string) int {
+	if s == "" {
+		return 0
+	}
+	ascii := 0
+	nonASCII := 0
+	for _, r := range s {
+		if r < utf8.RuneSelf {
+			ascii++
+		} else {
+			nonASCII++
+		}
+	}
+	return (ascii+3)/4 + nonASCII
+}
+
+func stringField(m map[string]any, key string) string {
+	s, _ := m[key].(string)
+	return s
+}
+
+func intFromAny(v any) int {
+	switch n := v.(type) {
+	case float64:
+		return int(n)
+	case float32:
+		return int(n)
+	case int:
+		return n
+	case int64:
+		return int(n)
+	case json.Number:
+		i, _ := n.Int64()
+		return int(i)
+	default:
+		return 0
+	}
+}
+
+// extractFromJSON extracts content and usage from one SSE JSON payload across
+// the Anthropic, OpenAI chat completions, OpenAI responses, and Gemini shapes.
+func extractFromJSON(data []byte) sseEffects {
+	var root map[string]any
+	if err := json.Unmarshal(data, &root); err != nil {
+		return sseEffects{}
+	}
+	var eff sseEffects
+	addString := func(s string) {
+		if s == "" {
+			return
+		}
+		eff.contentBytes += int64(len(s))
+		eff.tokens += heuristicTokens(s)
+	}
+
+	if typ, _ := root["type"].(string); typ != "" {
+		switch typ {
+		case "content_block_delta":
+			if delta, ok := root["delta"].(map[string]any); ok {
+				addString(stringField(delta, "text"))
+				addString(stringField(delta, "thinking"))
+				addString(stringField(delta, "partial_json"))
+			}
+		case "content_block_start":
+			if cb, ok := root["content_block"].(map[string]any); ok {
+				addString(stringField(cb, "text"))
+			}
+		case "message_start":
+			if msg, ok := root["message"].(map[string]any); ok {
+				if usage, ok := msg["usage"].(map[string]any); ok {
+					eff.inputTokens = intFromAny(usage["input_tokens"]) +
+						intFromAny(usage["cache_creation_input_tokens"]) +
+						intFromAny(usage["cache_read_input_tokens"])
+					eff.hasInputTokens = true
+				}
+			}
+		case "response.output_text.delta",
+			"response.reasoning_summary_text.delta",
+			"response.reasoning_text.delta",
+			"response.function_call_arguments.delta":
+			addString(stringField(root, "delta"))
+		}
+	}
+
+	if choices, ok := root["choices"].([]any); ok {
+		for _, c := range choices {
+			cm, ok := c.(map[string]any)
+			if !ok {
+				continue
+			}
+			delta, ok := cm["delta"].(map[string]any)
+			if !ok {
+				continue
+			}
+			addString(stringField(delta, "content"))
+			addString(stringField(delta, "reasoning_content"))
+			addString(stringField(delta, "reasoning"))
+			if tcs, ok := delta["tool_calls"].([]any); ok {
+				for _, tc := range tcs {
+					tcm, ok := tc.(map[string]any)
+					if !ok {
+						continue
+					}
+					if fn, ok := tcm["function"].(map[string]any); ok {
+						addString(stringField(fn, "name"))
+						addString(stringField(fn, "arguments"))
+					}
+				}
+			}
+		}
+	}
+
+	if cands, ok := root["candidates"].([]any); ok {
+		for _, c := range cands {
+			cm, ok := c.(map[string]any)
+			if !ok {
+				continue
+			}
+			content, ok := cm["content"].(map[string]any)
+			if !ok {
+				continue
+			}
+			parts, ok := content["parts"].([]any)
+			if !ok {
+				continue
+			}
+			for _, p := range parts {
+				pm, ok := p.(map[string]any)
+				if !ok {
+					continue
+				}
+				addString(stringField(pm, "text"))
+				if fc, ok := pm["functionCall"].(map[string]any); ok {
+					addString(stringField(fc, "name"))
+					if args, ok := fc["args"]; ok && args != nil {
+						if b, err := json.Marshal(args); err == nil {
+							addString(string(b))
+						}
+					}
+				}
+			}
+		}
+	}
+
+	return eff
+}

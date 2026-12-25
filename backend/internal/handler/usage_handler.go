@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/handler/dto"
+	"github.com/Wei-Shaw/sub2api/internal/liverequest"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/pagination"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/response"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/timezone"
@@ -51,6 +52,7 @@ type UsageHandler struct {
 	opsService     *service.OpsService
 	settingService *service.SettingService
 	channelService *service.ChannelService
+	liveRequests   *liverequest.Store
 }
 
 // NewUsageHandler creates a new UsageHandler
@@ -60,6 +62,7 @@ func NewUsageHandler(
 	opsService *service.OpsService,
 	settingService *service.SettingService,
 	channelService *service.ChannelService,
+	liveRequests *liverequest.Store,
 ) *UsageHandler {
 	return &UsageHandler{
 		usageService:   usageService,
@@ -67,6 +70,7 @@ func NewUsageHandler(
 		opsService:     opsService,
 		settingService: settingService,
 		channelService: channelService,
+		liveRequests:   liveRequests,
 	}
 }
 
