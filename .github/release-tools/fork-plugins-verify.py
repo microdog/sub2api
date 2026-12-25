@@ -138,7 +138,7 @@ def check_package(path, spec, public, work):
     variant, target = spec.split("-", 1)
     arch = target.removeprefix("linux-")
     runtime = f"runtimes/{target}/privacy-mask"
-    payloads = {runtime, "ui/index.html", "ui/app.js", "ui/style.css", "ui/build.js", *LICENSES}
+    payloads = {runtime, "ui/index.html", "ui/i18n.js", "ui/app.js", "ui/style.css", "ui/build.js", *LICENSES}
     expected_entries = payloads | {"manifest.json", "signature.json"}
     with zipfile.ZipFile(path) as archive:
         entries = archive.infolist()
