@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/Wei-Shaw/sub2api/internal/domain"
+	"github.com/Wei-Shaw/sub2api/internal/liverequest"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/ctxkey"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/openai"
 	"github.com/tidwall/gjson"
@@ -413,6 +414,9 @@ func WithRequestedReasoningEffort(ctx context.Context, effort string) context.Co
 	effort = strings.TrimSpace(effort)
 	if effort == "" {
 		return ctx
+	}
+	if tracker := liverequest.TrackerFromContext(ctx); tracker != nil {
+		tracker.SetEffort(ctx, effort)
 	}
 	return context.WithValue(ctx, requestedReasoningEffortContextKey{}, effort)
 }

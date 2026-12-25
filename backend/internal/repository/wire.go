@@ -8,6 +8,7 @@ import (
 	entsql "entgo.io/ent/dialect/sql"
 	"github.com/Wei-Shaw/sub2api/ent"
 	"github.com/Wei-Shaw/sub2api/internal/config"
+	"github.com/Wei-Shaw/sub2api/internal/liverequest"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/google/wire"
 	"github.com/redis/go-redis/v9"
@@ -174,6 +175,7 @@ var ProviderSet = wire.NewSet(
 	ProvideEnt,
 	ProvideSQLDB,
 	ProvideRedis,
+	ProvideLiveRequestStore,
 )
 
 // ProvideEnt 为依赖注入提供 Ent 客户端。
@@ -234,4 +236,9 @@ func ProvideSQLDB(client *ent.Client) (*sql.DB, error) {
 // 提供：*redis.Client
 func ProvideRedis(cfg *config.Config) *redis.Client {
 	return InitRedis(cfg)
+}
+
+// ProvideLiveRequestStore 提供在途请求实时登记表（Redis 共享，跨副本可见）。
+func ProvideLiveRequestStore(rdb *redis.Client) *liverequest.Store {
+	return liverequest.NewStore(rdb)
 }

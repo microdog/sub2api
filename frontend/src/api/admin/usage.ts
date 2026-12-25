@@ -6,6 +6,9 @@
 import { apiClient } from '../client'
 import type { AdminUsageLog, UsageQueryParams, PaginatedResponse, UsageRequestType } from '@/types'
 import type { EndpointStat } from '@/types'
+import type { LiveRequestsParams, LiveRequestsResponse } from '../usage'
+
+export type { LiveRequestItem, LiveRequestsResponse } from '../usage'
 
 // ==================== Types ====================
 
@@ -207,6 +210,21 @@ export async function cancelCleanupTask(taskId: number): Promise<{ id: number; s
   return data
 }
 
+export interface AdminLiveRequestsParams extends LiveRequestsParams {
+  user_id?: number
+}
+
+export async function live(
+  params?: AdminLiveRequestsParams,
+  config: { signal?: AbortSignal } = {}
+): Promise<LiveRequestsResponse> {
+  const { data } = await apiClient.get<LiveRequestsResponse>('/admin/usage/live', {
+    params,
+    signal: config.signal
+  })
+  return data
+}
+
 export const adminUsageAPI = {
   list,
   getStats,
@@ -214,7 +232,8 @@ export const adminUsageAPI = {
   searchApiKeys,
   listCleanupTasks,
   createCleanupTask,
-  cancelCleanupTask
+  cancelCleanupTask,
+  live
 }
 
 export default adminUsageAPI

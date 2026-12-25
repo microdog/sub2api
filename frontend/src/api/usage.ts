@@ -370,6 +370,54 @@ export async function getMyErrorDetail(id: number): Promise<UserErrorRequestDeta
   return data
 }
 
+// ==================== Live Requests ====================
+
+export interface LiveRequestItem {
+  request_id: string
+  user_id: number
+  user_name: string
+  api_key_id: number
+  api_key_name: string
+  group_id: number | null
+  group_name: string
+  model: string
+  reasoning_effort: string
+  request_type: 'sync' | 'stream' | 'ws_v2' | ''
+  stream: boolean
+  endpoint: string
+  started_at: string
+  duration_ms: number
+  first_token_ms: number | null
+  input_tokens: number | null
+  output_tokens: number | null
+  est_output_tokens: number
+  output_tps: number | null
+  failed: boolean
+}
+
+export interface LiveRequestsResponse {
+  live: LiveRequestItem[]
+  recent: LiveRequestItem[]
+  server_time_ms: number
+}
+
+export interface LiveRequestsParams {
+  api_key_id?: number
+  group_id?: number
+  model?: string
+}
+
+export async function live(
+  params?: LiveRequestsParams,
+  config: { signal?: AbortSignal } = {}
+): Promise<LiveRequestsResponse> {
+  const { data } = await apiClient.get<LiveRequestsResponse>('/usage/live', {
+    params,
+    signal: config.signal
+  })
+  return data
+}
+
 export const usageAPI = {
   list,
   query,
@@ -386,7 +434,9 @@ export const usageAPI = {
   getDashboardApiKeysUsage,
   // Error requests
   listMyErrorRequests,
-  getMyErrorDetail
+  getMyErrorDetail,
+  // Live requests
+  live
 }
 
 export default usageAPI

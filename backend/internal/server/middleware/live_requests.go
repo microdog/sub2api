@@ -1,0 +1,128 @@
+package middleware
+
+import (
+	"context"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/Wei-Shaw/sub2api/internal/liverequest"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/ctxkey"
+
+	"github.com/gin-gonic/gin"
+)
+
+// LiveRequests registers each gateway request in the shared live registry and
+// observes response writes so in-flight token estimates and TTFT can be shown
+// on the usage pages. Best-effort: without a store or request identity it is a
+// pass-through, and the tracker never blocks or fails the gateway path.
+func LiveRequests(store *liverequest.Store) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if store == nil || c.Request == nil {
+			c.Next()
+			return
+		}
+		// Only inference requests: discovery/status GETs and the hijacked
+		// Responses WebSocket are not observable through the response writer.
+		if c.Request.Method != http.MethodPost {
+			c.Next()
+			return
+		}
+		apiKey, ok := GetAPIKeyFromContext(c)
+		if !ok || apiKey == nil {
+			c.Next()
+			return
+		}
+		requestID := liveRequestIDFromContext(c.Request.Context())
+		if requestID == "" {
+			c.Next()
+			return
+		}
+		subject, _ := GetAuthSubjectFromContext(c)
+		entry := liverequest.Entry{
+			RequestID:   requestID,
+			UserID:      subject.UserID,
+			APIKeyID:    apiKey.ID,
+			APIKeyName:  strings.TrimSpace(apiKey.Name),
+			GroupID:     apiKey.GroupID,
+			Endpoint:    c.Request.URL.Path,
+			StartedAtMs: time.Now().UnixMilli(),
+			RequestType: "sync",
+		}
+		if apiKey.User != nil {
+			entry.UserName = strings.TrimSpace(apiKey.User.Username)
+			if entry.UserName == "" {
+				entry.UserName = strings.TrimSpace(apiKey.User.Email)
+			}
+		}
+		if apiKey.Group != nil {
+			entry.GroupName = strings.TrimSpace(apiKey.Group.Name)
+		}
+
+		tracker := liverequest.NewTracker(store, entry)
+		c.Request = c.Request.WithContext(liverequest.WithTracker(c.Request.Context(), tracker))
+
+		original := c.Writer
+		c.Writer = &liveResponseWriter{ResponseWriter: original, tracker: tracker}
+		defer func() {
+			c.Writer = original
+			if recovered := recover(); recovered != nil {
+				tracker.Finish(true)
+				panic(recovered)
+			}
+			tracker.Finish(original.Status() >= http.StatusBadRequest)
+		}()
+		c.Next()
+	}
+}
+
+// liveRequestIDFromContext mirrors resolveUsageBillingRequestID for regular
+// gateway requests so a finished live entry can be matched to its usage log.
+func liveRequestIDFromContext(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	if clientRequestID, _ := ctx.Value(ctxkey.ClientRequestID).(string); strings.TrimSpace(clientRequestID) != "" {
+		return "client:" + strings.TrimSpace(clientRequestID)
+	}
+	if requestID, _ := ctx.Value(ctxkey.RequestID).(string); strings.TrimSpace(requestID) != "" {
+		return "local:" + strings.TrimSpace(requestID)
+	}
+	return ""
+}
+
+type liveResponseWriter struct {
+	gin.ResponseWriter
+	tracker    *liverequest.Tracker
+	sseChecked bool
+	sse        bool
+}
+
+func (w *liveResponseWriter) Write(p []byte) (int, error) {
+	n, err := w.ResponseWriter.Write(p)
+	if n > 0 {
+		w.observe(p[:n])
+	}
+	return n, err
+}
+
+func (w *liveResponseWriter) WriteString(s string) (int, error) {
+	n, err := w.ResponseWriter.WriteString(s)
+	if n > 0 {
+		w.observe([]byte(s[:n]))
+	}
+	return n, err
+}
+
+func (w *liveResponseWriter) observe(p []byte) {
+	if !w.sseChecked {
+		w.sseChecked = true
+		contentType := strings.ToLower(w.Header().Get("Content-Type"))
+		w.sse = strings.Contains(contentType, "text/event-stream")
+	}
+	if w.sse {
+		w.tracker.ObserveSSE(p)
+		return
+	}
+	w.tracker.ObserveWrite(p)
+}

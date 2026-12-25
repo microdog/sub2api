@@ -131,13 +131,13 @@
           </div>
 
           <div class="flex w-full flex-wrap items-center justify-end gap-3 sm:w-auto">
-            <button type="button" @click="refreshData" :disabled="activeTab === 'errors' ? errorLoading : loading" class="btn btn-secondary">
+            <button type="button" @click="refreshData" :disabled="activeTab === 'errors' ? errorLoading : activeTab === 'live' ? liveLoading : loading" class="btn btn-secondary">
               {{ t('common.refresh') }}
             </button>
             <button type="button" @click="resetFilters" class="btn btn-secondary">
               {{ t('common.reset') }}
             </button>
-            <div class="relative" ref="columnDropdownRef">
+            <div v-if="activeTab !== 'live'" class="relative" ref="columnDropdownRef">
               <button
                 type="button"
                 data-testid="usage-column-settings"
@@ -165,19 +165,22 @@
                 </button>
               </div>
             </div>
-            <button v-if="activeTab !== 'errors'" type="button" @click="exportToCSV" :disabled="exporting" class="btn btn-primary">
+            <button v-if="activeTab === 'usage'" type="button" @click="exportToCSV" :disabled="exporting" class="btn btn-primary">
               {{ exporting ? t('usage.exporting') : t('usage.exportCsv') }}
             </button>
           </div>
         </div>
       </div>
 
-      <div v-if="errorViewEnabled" class="flex gap-2 border-b border-gray-200 dark:border-dark-700">
+      <div class="flex gap-2 border-b border-gray-200 dark:border-dark-700">
         <button class="tab" :class="{ 'tab-active': activeTab === 'usage' }" @click="activeTab = 'usage'">
           {{ t('usage.tabs.usage') }}
         </button>
-        <button class="tab" :class="{ 'tab-active': activeTab === 'errors' }" @click="switchToErrors">
+        <button v-if="errorViewEnabled" class="tab" :class="{ 'tab-active': activeTab === 'errors' }" @click="switchToErrors">
           {{ t('usage.tabs.errors') }}
+        </button>
+        <button class="tab" :class="{ 'tab-active': activeTab === 'live' }" @click="activeTab = 'live'">
+          {{ t('usage.tabs.live') }}
         </button>
       </div>
 
@@ -204,6 +207,15 @@
           @update:pageSize="handlePageSizeChange"
         />
       </template>
+
+      <LiveUsageTable
+        v-else-if="activeTab === 'live'"
+        :live="liveRows"
+        :recent="recentRows"
+        :show-user="false"
+        :loading="liveLoading"
+        :error="liveError"
+      />
 
       <UserErrorRequestsTable
         v-else-if="errorViewEnabled"
@@ -235,6 +247,9 @@ import Select, { type SelectOption } from '@/components/common/Select.vue'
 import DateRangePicker from '@/components/common/DateRangePicker.vue'
 import UsageStatsCards from '@/components/admin/usage/UsageStatsCards.vue'
 import UsageTable from '@/components/admin/usage/UsageTable.vue'
+import LiveUsageTable from '@/components/admin/usage/LiveUsageTable.vue'
+import { useLiveRequests } from '@/composables/useLiveRequests'
+import type { LiveRequestsParams } from '@/api/usage'
 import ModelDistributionChart from '@/components/charts/ModelDistributionChart.vue'
 import GroupDistributionChart from '@/components/charts/GroupDistributionChart.vue'
 import EndpointDistributionChart from '@/components/charts/EndpointDistributionChart.vue'
@@ -361,7 +376,7 @@ const modelDistributionMetric = ref<DistributionMetric>('tokens')
 const groupDistributionMetric = ref<DistributionMetric>('tokens')
 const endpointDistributionMetric = ref<DistributionMetric>('tokens')
 const endpointDistributionSource = ref<EndpointSource>('inbound')
-const activeTab = ref<'usage' | 'errors'>('usage')
+const activeTab = ref<'usage' | 'errors' | 'live'>('usage')
 const errorViewEnabled = computed(() => appStore.cachedPublicSettings?.allow_user_view_error_requests ?? false)
 
 const filters = ref<UsageQueryParams>({
@@ -440,6 +455,31 @@ const normalizedFilters = computed<UsageQueryParams>(() => {
     stream: legacyStream === null ? undefined : legacyStream,
   }
 })
+
+const liveTabActive = computed(() => activeTab.value === 'live')
+
+const buildLiveParams = (): LiveRequestsParams => {
+  const params: LiveRequestsParams = {}
+  if (filters.value.api_key_id) params.api_key_id = filters.value.api_key_id
+  if (filters.value.group_id) params.group_id = filters.value.group_id
+  if (filters.value.model) params.model = filters.value.model
+  return params
+}
+
+const {
+  live: liveRows,
+  recent: recentRows,
+  loading: liveLoading,
+  error: liveError,
+  refreshNow: refreshLive,
+} = useLiveRequests(liveTabActive, (signal) => usageAPI.live(buildLiveParams(), { signal }))
+
+watch(
+  () => [filters.value.api_key_id, filters.value.group_id, filters.value.model],
+  () => {
+    if (activeTab.value === 'live') refreshLive()
+  }
+)
 
 const buildUsageListParams = (page: number, pageSize: number): UsageQueryParams => ({
   page,
@@ -562,6 +602,7 @@ const refreshData = () => {
   void loadModelStats()
   void loadChartData()
   if (activeTab.value === 'errors') void loadErrors()
+  if (activeTab.value === 'live') refreshLive()
 }
 
 const resetFilters = () => {
