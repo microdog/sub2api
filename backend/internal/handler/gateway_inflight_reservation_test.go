@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
+	"github.com/Wei-Shaw/sub2api/internal/liverequest"
 	middleware2 "github.com/Wei-Shaw/sub2api/internal/server/middleware"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/gin-gonic/gin"
@@ -163,7 +164,28 @@ func TestWrapUsageRecordTaskContext_HandsReservationToBillingTask(t *testing.T) 
 	require.Equal(t, 0, cache.count())
 }
 
-// 新接入的端点（独立 web_search）：在途预留超过余额时拒绝，且不残留预留。
+func TestWrapUsageRecordTaskContext_PreservesTelemetryTracker(t *testing.T) {
+	tracker := liverequest.NewTracker(liverequest.NewStore(nil), liverequest.Entry{
+		RequestID:   "telemetry",
+		StartedAtMs: time.Now().UnixMilli(),
+	})
+	tracker.MarkTTFB()
+	parent := liverequest.WithTracker(context.Background(), tracker)
+
+	var got *service.UsageLog
+	task, abandon := wrapUsageRecordTaskContext(parent, func(ctx context.Context) {
+		log := &service.UsageLog{}
+		service.ApplyLiveRequestTelemetry(ctx, log)
+		got = log
+	})
+	defer abandon()
+	task(context.Background())
+
+	require.NotNil(t, got)
+	require.NotNil(t, got.TTFBMs, "usage record task context must keep the request telemetry tracker")
+}
+
+// 新接入的端点（独立 web_search）：在途预留超过余额时拒绝，不残留预留。
 func TestWebSearch_RejectsWhenInflightExceedsBalance(t *testing.T) {
 	cache := newHandlerInflightCache(1.5)
 	cfg := &config.Config{}
