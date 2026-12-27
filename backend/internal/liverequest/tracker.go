@@ -323,7 +323,8 @@ func (t *Tracker) SetInputTokens(n int) {
 }
 
 // ObserveWrite records raw bytes written to the client. It sets FirstTokenMs
-// as a fallback for sync/non-SSE responses.
+// and FirstTextMs as a fallback for sync/non-SSE responses: the first body
+// bytes are the first visible output.
 func (t *Tracker) ObserveWrite(p []byte) {
 	if t == nil || len(p) == 0 {
 		return
@@ -334,13 +335,16 @@ func (t *Tracker) ObserveWrite(p []byte) {
 		return
 	}
 	t.responseBytes += int64(len(p))
+	d := t.nowMs() - t.entry.StartedAtMs
+	if d < 0 {
+		d = 0
+	}
 	if t.entry.FirstTokenMs == nil {
-		d := t.nowMs() - t.entry.StartedAtMs
-		if d < 0 {
-			d = 0
-		}
 		t.entry.FirstTokenMs = new(int(d))
 		t.dirty = true
+	}
+	if t.firstTextMs == nil {
+		t.firstTextMs = new(int(d))
 	}
 	t.maybeFlushLocked()
 }

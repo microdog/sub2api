@@ -138,7 +138,7 @@ describe('RequestDetailModal', () => {
 
       // Tokens
       expect(tileText(wrapper, 'reasoning_tokens')).toContain('120')
-      expect(tileText(wrapper, 'cache_hit_rate')).toContain('62%')
+      expect(tileText(wrapper, 'cache_hit_rate')).toContain('62.0%')
 
       // Sizes
       expect(tileText(wrapper, 'request_bytes')).toContain('1.5 KB')

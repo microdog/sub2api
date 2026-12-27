@@ -68,6 +68,8 @@ func TestTrackerSSEChunkingCommentsDoneAndCRLF(t *testing.T) {
 	snap3 := tk3.Snapshot()
 	require.NotNil(t, snap3.FirstTokenMs)
 	require.Equal(t, 800, *snap3.FirstTokenMs)
+	require.NotNil(t, tk3.Telemetry().FirstTextMs)
+	require.Equal(t, 800, *tk3.Telemetry().FirstTextMs)
 }
 
 func TestTrackerTelemetry(t *testing.T) {

@@ -25,9 +25,9 @@ export function cacheHitRate(log: Partial<CacheHitRateInputs> | null | undefined
   return Number.isFinite(rate) ? rate : null
 }
 
-/** Integer percent display, or an em dash when the rate is unavailable. */
+/** One-decimal percent display, or an em dash when the rate is unavailable. */
 export function formatCacheHitRate(log: Partial<CacheHitRateInputs> | null | undefined): string {
   const rate = cacheHitRate(log)
   if (rate == null) return '—'
-  return `${Math.round(rate * 100)}%`
+  return `${(rate * 100).toFixed(1)}%`
 }

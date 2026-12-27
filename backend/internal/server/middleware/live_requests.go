@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"net/http"
@@ -181,11 +182,24 @@ func (w *liveResponseWriter) observe(p []byte) {
 	if !w.sseChecked {
 		w.sseChecked = true
 		contentType := strings.ToLower(w.Header().Get("Content-Type"))
-		w.sse = strings.Contains(contentType, "text/event-stream")
+		w.sse = strings.Contains(contentType, "text/event-stream") || looksLikeSSEPayload(p)
 	}
 	if w.sse {
 		w.tracker.ObserveSSE(p)
 		return
 	}
 	w.tracker.ObserveWrite(p)
+}
+
+// looksLikeSSEPayload catches streaming responses whose upstream omitted or
+// mislabeled the Content-Type header; without it the tracker would treat the
+// SSE framing as an opaque body and miss first-text/first-reasoning timing.
+func looksLikeSSEPayload(p []byte) bool {
+	trimmed := bytes.TrimLeft(p, " \t\r\n")
+	for _, prefix := range [][]byte{[]byte("data:"), []byte("event:"), []byte("id:"), []byte("retry:"), []byte(":")} {
+		if bytes.HasPrefix(trimmed, prefix) {
+			return true
+		}
+	}
+	return false
 }
