@@ -260,3 +260,27 @@ func TestLiveRequestsSkipsNonInferencePaths(t *testing.T) {
 	router.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/v1beta/models/gemini-2.5:countTokens", nil))
 	require.False(t, tracked["/v1beta/models/*modelAction"])
 }
+
+func TestLiveRequestsDetectsSSEWithoutEventStreamContentType(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	store := newLiveTestStore(t)
+
+	var tracker *liverequest.Tracker
+	router := gin.New()
+	router.Use(liveTestAuth())
+	router.Use(LiveRequests(store))
+	router.POST("/v1/messages", func(c *gin.Context) {
+		tracker = liverequest.TrackerFromContext(c.Request.Context())
+		require.NotNil(t, tracker)
+		// Proxies and passthrough upstreams can omit or mislabel the SSE
+		// content type; the payload sniff must still parse text deltas.
+		c.Writer.Header().Set("Content-Type", "application/json")
+		_, _ = c.Writer.WriteString("event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"Hello\"}}\n\n")
+	})
+
+	router.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/v1/messages", nil))
+
+	tel := tracker.Telemetry()
+	require.NotNil(t, tel.FirstTextMs, "mislabeled SSE text event must record first-text timing")
+	require.NotNil(t, tel.ResponseBytes)
+}
