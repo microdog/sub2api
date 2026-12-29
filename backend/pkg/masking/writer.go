@@ -49,6 +49,7 @@ type Writer struct {
 	arguments   map[string]*argumentDelta
 	queue       []*sseFrame
 	queuedBytes int
+	turn        *turnRecorder
 	degraded    int  // response parts relayed without restoration
 	raw         bool // relaying an unparsable SSE event, or the rest of a JSON body
 }
@@ -322,6 +323,7 @@ func (w *Writer) finishBody() error {
 	if err := jsonDecode(body, &value); err != nil {
 		return w.relay(body, err)
 	}
+	w.observeTurn(value)
 	frame := sseFrame{}
 	w.budget = maxResponseBytes
 	if err := w.restoreRoot(&value, &frame, false); err != nil {
@@ -487,6 +489,7 @@ func (w *Writer) handleFrame(raw []byte) error {
 		if err := jsonDecode(payload, &frame.value); err != nil {
 			return w.relayFrame(raw)
 		}
+		w.observeTurn(frame.value)
 		w.budget = maxEventBytes
 		if err := w.restoreRoot(&frame.value, frame, true); err != nil {
 			if degradable(err) {
