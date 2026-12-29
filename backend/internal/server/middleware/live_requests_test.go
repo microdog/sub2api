@@ -100,7 +100,7 @@ func TestLiveRequestsTracksStreamingRequest(t *testing.T) {
 		c.Writer.Flush()
 
 		liveSeen = waitForLiveEntry(t, store, liverequest.Filter{UserID: 3}, func(e liverequest.Entry) bool {
-			return !e.Done && e.Model == "claude-sonnet" && e.EstOutputTokens > 0
+			return !e.Done && e.Model == "claude-sonnet" && e.ContentBytes == int64(len("Hello world again"))
 		})
 		liveFound = true
 	})

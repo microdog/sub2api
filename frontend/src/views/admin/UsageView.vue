@@ -177,6 +177,7 @@
             :live="liveRows"
             :recent="recentRows"
             :show-user="true"
+            :show-account="true"
             :loading="liveLoading"
             :error="liveError"
           />

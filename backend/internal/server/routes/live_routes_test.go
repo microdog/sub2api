@@ -53,6 +53,7 @@ func seedLiveRouteEntries(t *testing.T, store *liverequest.Store) {
 	groupID := int64(5)
 	require.NoError(t, store.Register(ctx, liverequest.Entry{
 		RequestID: "mine-live", UserID: 42, UserName: "alice", APIKeyID: 1, GroupID: &groupID, GroupName: "team",
+		AccountID: 11, AccountName: "upstream-a",
 		Model: "claude-sonnet", StartedAtMs: now.Add(-3 * time.Second).UnixMilli(),
 	}))
 	started := now.Add(-10 * time.Second).UnixMilli()
@@ -62,6 +63,7 @@ func seedLiveRouteEntries(t *testing.T, store *liverequest.Store) {
 	}))
 	require.NoError(t, store.Finish(ctx, liverequest.Entry{
 		RequestID: "mine-done", UserID: 42, UserName: "alice", APIKeyID: 1, GroupID: &groupID, GroupName: "team",
+		AccountID: 11, AccountName: "upstream-a",
 		Model: "claude-sonnet", StartedAtMs: started, OutputTokens: new(5),
 	}))
 	require.NoError(t, store.Register(ctx, liverequest.Entry{
@@ -147,6 +149,21 @@ func TestAdminLiveListsAllUsers(t *testing.T) {
 	require.Equal(t, "other-user", env.Data.Live[0].RequestID)
 	require.Equal(t, "mine-live", env.Data.Live[1].RequestID)
 	require.Equal(t, "alice", env.Data.Live[1].UserName)
+	require.Equal(t, int64(11), env.Data.Live[1].AccountID)
+	require.Equal(t, "upstream-a", env.Data.Live[1].AccountName)
+	require.Len(t, env.Data.Recent, 1)
+	require.Equal(t, "upstream-a", env.Data.Recent[0].AccountName)
+}
+
+func TestUserLiveHidesUpstreamAccount(t *testing.T) {
+	store := newLiveRouteTestStore(t)
+	seedLiveRouteEntries(t, store)
+	rec := httptest.NewRecorder()
+	newLiveRouteTestRouter(store).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/usage/live", nil))
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Contains(t, rec.Body.String(), "mine-live")
+	require.NotContains(t, rec.Body.String(), "account")
+	require.NotContains(t, rec.Body.String(), "upstream-a")
 }
 
 func TestAdminLiveFilters(t *testing.T) {

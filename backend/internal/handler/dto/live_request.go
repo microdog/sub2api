@@ -30,6 +30,10 @@ type LiveRequestItem struct {
 	EstOutputTokens int      `json:"est_output_tokens"`
 	OutputTPS       *float64 `json:"output_tps"`
 	Failed          bool     `json:"failed"`
+
+	// Set only by BuildAdminLiveRequests.
+	AccountID   int64  `json:"account_id,omitempty"`
+	AccountName string `json:"account_name,omitempty"`
 }
 
 // LiveRequestsResponse separates in-flight rows from the short recently
@@ -59,6 +63,19 @@ func BuildLiveRequests(live, recent []liverequest.Entry, now time.Time) LiveRequ
 	}
 	for i := range recent {
 		resp.Recent = append(resp.Recent, LiveRequestItemFromEntry(recent[i], nowMs))
+	}
+	return resp
+}
+
+// BuildAdminLiveRequests is BuildLiveRequests plus the upstream account of each
+// request, which must not reach the user endpoint.
+func BuildAdminLiveRequests(live, recent []liverequest.Entry, now time.Time) LiveRequestsResponse {
+	resp := BuildLiveRequests(live, recent, now)
+	for i := range live {
+		resp.Live[i].AccountID, resp.Live[i].AccountName = live[i].AccountID, live[i].AccountName
+	}
+	for i := range recent {
+		resp.Recent[i].AccountID, resp.Recent[i].AccountName = recent[i].AccountID, recent[i].AccountName
 	}
 	return resp
 }

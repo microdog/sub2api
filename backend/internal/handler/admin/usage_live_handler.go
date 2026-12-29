@@ -43,7 +43,7 @@ func (h *UsageHandler) Live(c *gin.Context) {
 	filter.Model = strings.TrimSpace(c.Query("model"))
 
 	if h.liveRequests == nil {
-		response.Success(c, dto.BuildLiveRequests(nil, nil, time.Now()))
+		response.Success(c, dto.BuildAdminLiveRequests(nil, nil, time.Now()))
 		return
 	}
 	live, recent, err := h.liveRequests.List(c.Request.Context(), filter)
@@ -51,5 +51,5 @@ func (h *UsageHandler) Live(c *gin.Context) {
 		response.ErrorFrom(c, err)
 		return
 	}
-	response.Success(c, dto.BuildLiveRequests(live, recent, time.Now()))
+	response.Success(c, dto.BuildAdminLiveRequests(live, recent, time.Now()))
 }

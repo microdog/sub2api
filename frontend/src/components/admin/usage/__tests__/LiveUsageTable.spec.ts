@@ -20,6 +20,7 @@ const messages: Record<string, string> = {
   'usage.livePanel.failed': 'Failed',
   'usage.apiKeyFilter': 'API Key',
   'admin.usage.user': 'User',
+  'admin.usage.account': 'Account',
   'admin.usage.group': 'Group',
   'usage.model': 'Model',
   'usage.reasoningEffort': 'Reasoning Effort',
@@ -168,10 +169,26 @@ describe('LiveUsageTable', () => {
     expect(wrapper.get('[data-testid="live-row"] [data-testid="cell-effort"]').text()).toBe('-')
   })
 
+  it('shows no type until the request type is known', () => {
+    const wrapper = mountTable({ live: [makeRow({ request_type: '', stream: false })] })
+    expect(wrapper.get('[data-testid="live-row"] [data-testid="cell-type"]').text()).toBe('—')
+  })
+
   it('shows the user column only when showUser is true', () => {
     const wrapper = mountTable({ showUser: true, live: [makeRow()] })
     expect(wrapper.get('[data-testid="cell-user"]').text()).toBe('alice')
     expect(wrapper.text()).toContain('User')
+  })
+
+  it('shows the account in both lists only when showAccount is true', () => {
+    const rows = {
+      live: [makeRow(), makeRow({ request_id: 'req-2', account_id: 5, account_name: 'claude-max-1' })],
+      recent: [makeRow({ account_id: 6, account_name: '' })],
+    }
+    const wrapper = mountTable({ ...rows, showAccount: true })
+    expect(wrapper.findAll('[data-testid="cell-account"]').map((cell) => cell.text())).toEqual(['—', 'claude-max-1', '#6'])
+    expect(wrapper.findAll('th').filter((th) => th.text() === 'Account')).toHaveLength(2)
+    expect(mountTable(rows).find('[data-testid="cell-account"]').exists()).toBe(false)
   })
 
   it('caps the recent list at 10 rows and renders empty states', () => {

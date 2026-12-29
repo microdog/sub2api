@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/apicompat"
 	"github.com/gin-gonic/gin"
@@ -40,7 +39,7 @@ func (s *GeminiMessagesCompatService) ForwardAsResponses(
 	account *Account,
 	body []byte,
 ) (*ForwardResult, error) {
-	startTime := time.Now()
+	startTime := beginForwardAttempt(ctx, account)
 
 	normalizedBody, normalized, err := normalizeOpenAIResponsesLegacyIngressWithConfig(s.cfg, body)
 	if err != nil {

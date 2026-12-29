@@ -17,7 +17,6 @@ func TestTrackerSSEChunkingCommentsDoneAndCRLF(t *testing.T) {
 	store.SetClock(func() time.Time { return clock })
 
 	tk := NewTracker(store, Entry{RequestID: "r", StartedAtMs: base.UnixMilli()})
-	require.Equal(t, "sync", tk.Snapshot().RequestType)
 
 	evt := "data: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"hello\"}}\n\n"
 	half := len(evt) / 2
@@ -129,6 +128,45 @@ func TestTrackerTelemetry(t *testing.T) {
 	require.Equal(t, beforeFinish, *tel.ResponseBytes)
 }
 
+// Every timing is measured from the attempt that answered: a failed first
+// attempt, queueing and keepalive pings must not make TTFT and TTFB disagree.
+func TestTrackerTimingsFollowTheAnsweringAttempt(t *testing.T) {
+	base := time.UnixMilli(1_800_000_000_000)
+	clock := base
+	store := NewStore(nil)
+	store.SetClock(func() time.Time { return clock })
+	at := func(ms int) time.Time { return base.Add(time.Duration(ms) * time.Millisecond) }
+
+	tk := NewTracker(store, Entry{RequestID: "failover", StartedAtMs: base.UnixMilli()})
+	clock = at(1000)
+	tk.ObserveSSE([]byte("data: {\"type\": \"ping\"}\n\n"))
+	require.Nil(t, tk.Snapshot().FirstTokenMs, "a queue ping is not output")
+
+	tk.BeginAttempt(at(2000), 1, "first")
+	clock = at(2500)
+	tk.MarkTTFB()
+	require.Equal(t, 500, *tk.Telemetry().TTFBMs)
+
+	tk.BeginAttempt(at(5000), 2, "second")
+	require.Nil(t, tk.Telemetry().TTFBMs, "the failed attempt's TTFB is dropped")
+	clock = at(5300)
+	tk.MarkTTFB()
+	clock = at(5400)
+	tk.ObserveSSE([]byte("data: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"hi\"}}\n\n"))
+
+	// Calls made after output began change neither the clock nor TTFB.
+	clock = at(9000)
+	tk.MarkTTFB()
+	tk.BeginAttempt(at(9000), 2, "second")
+
+	snap, tel := tk.Snapshot(), tk.Telemetry()
+	require.Equal(t, int64(2), snap.AccountID)
+	require.Equal(t, "second", snap.AccountName)
+	require.Equal(t, 300, *tel.TTFBMs)
+	require.Equal(t, 400, *snap.FirstTokenMs)
+	require.Equal(t, 400, *tel.FirstTextMs)
+}
+
 func TestTrackerMultipleEventsOneChunkAndSplitSeparator(t *testing.T) {
 	base := time.UnixMilli(1_800_000_000_000)
 	store := NewStore(nil)
@@ -166,7 +204,7 @@ func TestTrackerSettersAndContextHelpers(t *testing.T) {
 	store.SetClock(func() time.Time { return base })
 
 	tk := NewTracker(store, Entry{RequestID: "set", StartedAtMs: base.UnixMilli()})
-	require.Equal(t, "sync", tk.Snapshot().RequestType)
+	require.Empty(t, tk.Snapshot().RequestType, "the type is unknown until the body is parsed")
 
 	tk.SetStream(context.Background(), true)
 	snap := tk.Snapshot()
@@ -193,10 +231,6 @@ func TestTrackerSettersAndContextHelpers(t *testing.T) {
 	// Snapshot is a copy.
 	*snap.InputTokens = 7
 	require.Equal(t, 42, *tk.Snapshot().InputTokens)
-
-	// Stream defaults from base.
-	tkStream := NewTracker(NewStore(nil), Entry{RequestID: "s", Stream: true})
-	require.Equal(t, "stream", tkStream.Snapshot().RequestType)
 
 	ctx := WithTracker(context.Background(), tk)
 	require.Same(t, tk, TrackerFromContext(ctx))
@@ -396,6 +430,28 @@ func TestTrackerLastFlushAndFinishWithRedis(t *testing.T) {
 	_, recent, err := s.List(ctx, Filter{UserID: 1})
 	require.NoError(t, err)
 	require.Len(t, recent, 1)
+}
+
+// Metadata set back to back right after registration must reach the store
+// before any output, and the type must never be published as a wrong guess.
+func TestTrackerPublishesMetadataWithoutOutput(t *testing.T) {
+	s, _, rdb := newTestStore(t)
+	ctx := context.Background()
+	tk := NewTracker(s, Entry{RequestID: "meta", UserID: 1})
+	require.Eventually(t, func() bool {
+		return rdb.Exists(ctx, reqKey("meta")).Val() == 1
+	}, 2*time.Second, 5*time.Millisecond)
+	require.Empty(t, getEntry(t, rdb, "meta").RequestType)
+
+	tk.SetModel(ctx, "m")
+	tk.SetStream(ctx, true)
+	tk.SetEffort(ctx, "high")
+	require.Eventually(t, func() bool {
+		e := getEntry(t, rdb, "meta")
+		require.NotEqual(t, "sync", e.RequestType)
+		return e.Model == "m" && e.RequestType == "stream" && e.Stream && e.ReasoningEffort == "high"
+	}, 2*time.Second, time.Millisecond)
+	tk.Finish(false)
 }
 
 func waitTrackerRatio(t *testing.T, tk *Tracker, model string, want float64) {

@@ -131,7 +131,7 @@ func rejectGeminiAccountOnAnthropicChain(account *Account) error {
 }
 
 func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *Account, parsed *ParsedRequest) (result *ForwardResult, err error) {
-	startTime := time.Now()
+	startTime := beginForwardAttempt(ctx, account)
 	if parsed == nil {
 		return nil, fmt.Errorf("parse request: empty request")
 	}

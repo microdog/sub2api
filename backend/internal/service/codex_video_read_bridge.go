@@ -833,7 +833,7 @@ func (s *OpenAIGatewayService) forwardOpenAICodexVideoRead(
 	setCodexToolNameReverse(c, nil)
 	rememberOpenAIResponsesClientInstructions(c, body)
 
-	startTime := time.Now()
+	startTime := beginForwardAttempt(ctx, account)
 	apiKey := getAPIKeyFromContext(c)
 	if account == nil ||
 		!account.SupportsOpenAIEndpointCapability(OpenAIEndpointCapabilityCodexVideoRead) ||

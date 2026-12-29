@@ -14,6 +14,7 @@ type sseEffects struct {
 	tokens         int
 	inputTokens    int
 	hasInputTokens bool
+	ping           bool
 }
 
 // findSSEEventEnd returns the index of the next event separator (\n\n or
@@ -37,7 +38,8 @@ func findSSEEventEnd(buf []byte) (int, int) {
 
 // parseSSEEvent parses one complete SSE event (without the trailing blank
 // line). It reports whether the event carried a non-empty data payload that is
-// not [DONE].
+// neither [DONE] nor a keepalive ping, which the gateway also sends while a
+// request is still queued.
 func parseSSEEvent(event []byte) (sseEffects, bool) {
 	var dataLines []string
 	for _, raw := range bytes.Split(event, []byte("\n")) {
@@ -64,7 +66,8 @@ func parseSSEEvent(event []byte) (sseEffects, bool) {
 	if trimmed == "" || trimmed == "[DONE]" {
 		return sseEffects{}, false
 	}
-	return extractFromJSON([]byte(data)), true
+	eff := extractFromJSON([]byte(data))
+	return eff, !eff.ping
 }
 
 // heuristicTokens estimates tokens for s: ceil(ascii bytes / 4) plus one token
@@ -140,6 +143,8 @@ func extractFromJSON(data []byte) sseEffects {
 
 	if typ, _ := root["type"].(string); typ != "" {
 		switch typ {
+		case "ping":
+			eff.ping = true
 		case "content_block_delta":
 			if delta, ok := root["delta"].(map[string]any); ok {
 				addText(stringField(delta, "text"))

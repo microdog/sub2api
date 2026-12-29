@@ -44,6 +44,9 @@ type Tracker struct {
 	ratio           float64
 	ratioModel      string
 
+	// clockStart is what every timing is measured from: the start of the
+	// current forward attempt, or the request arrival before the first one.
+	clockStart       time.Time
 	ttfbMs           *int
 	firstTextMs      *int
 	firstReasoningMs *int
@@ -53,9 +56,10 @@ type Tracker struct {
 
 	sseBuf []byte
 
-	dirty     bool
-	lastFlush time.Time
-	finished  bool
+	dirty       bool
+	lastFlush   time.Time
+	flushQueued bool
+	finished    bool
 
 	writeMu  sync.Mutex
 	regReady chan struct{}
@@ -74,17 +78,11 @@ func NewTracker(store *Store, base Entry) *Tracker {
 	if e.StartedAtMs == 0 {
 		e.StartedAtMs = now.UnixMilli()
 	}
-	if e.RequestType == "" {
-		if e.Stream {
-			e.RequestType = "stream"
-		} else {
-			e.RequestType = "sync"
-		}
-	}
 	t := &Tracker{
-		store:     store,
-		entry:     e,
-		lastFlush: time.Now(),
+		store:      store,
+		entry:      e,
+		clockStart: time.UnixMilli(e.StartedAtMs),
+		lastFlush:  time.Now(),
 	}
 	if store.enabled() {
 		snap := cloneEntry(e)
@@ -118,9 +116,8 @@ func (t *Tracker) heartbeat() {
 				t.mu.Unlock()
 				return
 			}
-			snap := cloneEntry(t.entry)
+			t.flushLocked()
 			t.mu.Unlock()
-			t.flushAsync(snap)
 		}
 	}
 }
@@ -163,34 +160,63 @@ func (t *Tracker) waitRegistered() {
 	}
 }
 
-// flushAsync writes snap via Store.Update in a goroutine, serialized with the
-// initial register and any other flushes.
-func (t *Tracker) flushAsync(snap Entry) {
-	if !t.store.enabled() {
+// flushLocked queues an asynchronous Store.Update, serialized with the initial
+// register and any other flushes. The entry is copied when the write starts, so
+// calls made while one is queued share it and a write never carries state older
+// than the previous one. Caller holds t.mu.
+func (t *Tracker) flushLocked() {
+	if !t.store.enabled() || t.finished {
 		return
 	}
+	t.lastFlush = time.Now()
+	t.dirty = false
+	if t.flushQueued {
+		return
+	}
+	t.flushQueued = true
 	go func() {
 		t.waitRegistered()
 		t.writeMu.Lock()
 		defer t.writeMu.Unlock()
+		t.mu.Lock()
+		t.flushQueued = false
+		if t.finished {
+			t.mu.Unlock()
+			return
+		}
+		snap := cloneEntry(t.entry)
+		t.mu.Unlock()
 		ctx, cancel := context.WithTimeout(context.Background(), trackerStoreTimeout)
 		defer cancel()
 		_ = t.store.Update(ctx, snap)
 	}()
 }
 
-// maybeFlushLocked throttles asynchronous store updates. Caller holds t.mu.
+// maybeFlushLocked throttles counter updates. Caller holds t.mu.
 func (t *Tracker) maybeFlushLocked() {
-	if !t.store.enabled() || t.finished || !t.dirty {
+	if !t.dirty || time.Since(t.lastFlush) < trackerFlushInterval {
 		return
 	}
-	now := time.Now()
-	if !t.lastFlush.IsZero() && now.Sub(t.lastFlush) < trackerFlushInterval {
+	t.flushLocked()
+}
+
+// setMeta applies a request metadata change and publishes it without the
+// counter throttle: nothing else may be written until the first output, so a
+// throttled change would stay invisible until then.
+func (t *Tracker) setMeta(apply func(e *Entry)) {
+	if t == nil {
 		return
 	}
-	t.lastFlush = now
-	t.dirty = false
-	t.flushAsync(cloneEntry(t.entry))
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.finished {
+		return
+	}
+	before := t.entry
+	apply(&t.entry)
+	if t.entry != before {
+		t.flushLocked()
+	}
 }
 
 func (t *Tracker) recomputeEstimateLocked() {
@@ -213,11 +239,7 @@ func (t *Tracker) SetModel(ctx context.Context, model string) {
 		t.mu.Unlock()
 		return
 	}
-	if t.entry.Model == "" && model != "" {
-		// Make the model visible on the first poll instead of waiting out the
-		// update throttle.
-		t.lastFlush = time.Time{}
-	}
+	changed := t.entry.Model != model
 	t.entry.Model = model
 	needFetch := t.store.enabled() && model != "" && model != t.ratioModel
 	if model == "" {
@@ -229,8 +251,9 @@ func (t *Tracker) SetModel(ctx context.Context, model string) {
 		t.ratioModel = model
 		t.recomputeEstimateLocked()
 	}
-	t.dirty = true
-	t.maybeFlushLocked()
+	if changed {
+		t.flushLocked()
+	}
 	t.mu.Unlock()
 
 	if needFetch {
@@ -252,57 +275,47 @@ func (t *Tracker) SetModel(ctx context.Context, model string) {
 
 // SetStream sets Stream and updates RequestType without clobbering ws_v2.
 func (t *Tracker) SetStream(ctx context.Context, stream bool) {
-	if t == nil {
-		return
-	}
-	t.mu.Lock()
-	if t.finished {
-		t.mu.Unlock()
-		return
-	}
-	t.entry.Stream = stream
-	if t.entry.RequestType != "ws_v2" {
-		if stream {
-			t.entry.RequestType = "stream"
-		} else {
-			t.entry.RequestType = "sync"
+	t.setMeta(func(e *Entry) {
+		e.Stream = stream
+		if e.RequestType == "ws_v2" {
+			return
 		}
-	}
-	t.dirty = true
-	t.maybeFlushLocked()
-	t.mu.Unlock()
+		if stream {
+			e.RequestType = "stream"
+		} else {
+			e.RequestType = "sync"
+		}
+	})
 }
 
 // SetRequestType sets RequestType ("sync", "stream", or "ws_v2").
 func (t *Tracker) SetRequestType(ctx context.Context, rt string) {
-	if t == nil {
-		return
-	}
-	t.mu.Lock()
-	if t.finished {
-		t.mu.Unlock()
-		return
-	}
-	t.entry.RequestType = rt
-	t.dirty = true
-	t.maybeFlushLocked()
-	t.mu.Unlock()
+	t.setMeta(func(e *Entry) { e.RequestType = rt })
 }
 
 // SetEffort sets the request's reasoning effort.
 func (t *Tracker) SetEffort(ctx context.Context, effort string) {
-	if t == nil {
-		return
-	}
-	t.mu.Lock()
-	if t.finished {
-		t.mu.Unlock()
-		return
-	}
-	t.entry.ReasoningEffort = effort
-	t.dirty = true
-	t.maybeFlushLocked()
-	t.mu.Unlock()
+	t.setMeta(func(e *Entry) { e.ReasoningEffort = effort })
+}
+
+// BeginAttempt records the account now serving the request and restarts the
+// timing clock at start, the instant the usage log's duration and first-token
+// time are measured from. Queueing and earlier failed attempts are therefore
+// excluded from every timing alike. Once output has begun the clock is fixed.
+func (t *Tracker) BeginAttempt(start time.Time, accountID int64, accountName string) {
+	t.setMeta(func(e *Entry) {
+		e.AccountID = accountID
+		e.AccountName = accountName
+		if e.FirstTokenMs == nil {
+			t.clockStart = start
+			t.ttfbMs = nil
+		}
+	})
+}
+
+// elapsedMsLocked returns the time since clockStart. Caller holds t.mu.
+func (t *Tracker) elapsedMsLocked() int {
+	return int(max(0, t.store.nowTime().Sub(t.clockStart).Milliseconds()))
 }
 
 // SetInputTokens records the prompt input token count.
@@ -335,16 +348,12 @@ func (t *Tracker) ObserveWrite(p []byte) {
 		return
 	}
 	t.responseBytes += int64(len(p))
-	d := t.nowMs() - t.entry.StartedAtMs
-	if d < 0 {
-		d = 0
-	}
 	if t.entry.FirstTokenMs == nil {
-		t.entry.FirstTokenMs = new(int(d))
+		t.entry.FirstTokenMs = new(t.elapsedMsLocked())
 		t.dirty = true
 	}
 	if t.firstTextMs == nil {
-		t.firstTextMs = new(int(d))
+		t.firstTextMs = new(t.elapsedMsLocked())
 	}
 	t.maybeFlushLocked()
 }
@@ -363,7 +372,6 @@ func (t *Tracker) ObserveSSE(p []byte) {
 	t.responseBytes += int64(len(p))
 
 	t.sseBuf = append(t.sseBuf, p...)
-	now := t.nowMs()
 	changed := false
 
 	buf := t.sseBuf
@@ -381,26 +389,14 @@ func (t *Tracker) ObserveSSE(p []byte) {
 			continue
 		}
 		if t.entry.FirstTokenMs == nil {
-			d := now - t.entry.StartedAtMs
-			if d < 0 {
-				d = 0
-			}
-			t.entry.FirstTokenMs = new(int(d))
+			t.entry.FirstTokenMs = new(t.elapsedMsLocked())
 			changed = true
 		}
 		if eff.textBytes > 0 && t.firstTextMs == nil {
-			d := now - t.entry.StartedAtMs
-			if d < 0 {
-				d = 0
-			}
-			t.firstTextMs = new(int(d))
+			t.firstTextMs = new(t.elapsedMsLocked())
 		}
 		if eff.reasoningBytes > 0 && t.firstReasoningMs == nil {
-			d := now - t.entry.StartedAtMs
-			if d < 0 {
-				d = 0
-			}
-			t.firstReasoningMs = new(int(d))
+			t.firstReasoningMs = new(t.elapsedMsLocked())
 		}
 		if eff.hasInputTokens {
 			v := eff.inputTokens
@@ -430,22 +426,19 @@ func (t *Tracker) ObserveSSE(p []byte) {
 	}
 }
 
-// MarkTTFB records the elapsed time until the latest successful upstream
-// response headers arrived, overwriting any earlier value.
+// MarkTTFB records the elapsed time until the latest upstream response headers
+// arrived, overwriting any earlier value. Upstream calls made after output has
+// begun did not produce the first byte and are ignored.
 func (t *Tracker) MarkTTFB() {
 	if t == nil {
 		return
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if t.finished {
+	if t.finished || t.entry.FirstTokenMs != nil {
 		return
 	}
-	d := t.nowMs() - t.entry.StartedAtMs
-	if d < 0 {
-		d = 0
-	}
-	t.ttfbMs = new(int(d))
+	t.ttfbMs = new(t.elapsedMsLocked())
 }
 
 // SetUpstreamBytes records the upstream response body size when n >= 0,

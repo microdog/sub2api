@@ -49,7 +49,6 @@ func LiveRequests(store *liverequest.Store) gin.HandlerFunc {
 			GroupID:     apiKey.GroupID,
 			Endpoint:    c.Request.URL.Path,
 			StartedAtMs: time.Now().UnixMilli(),
-			RequestType: "sync",
 		}
 		if apiKey.User != nil {
 			entry.UserName = strings.TrimSpace(apiKey.User.Username)

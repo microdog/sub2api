@@ -248,11 +248,12 @@ func TestStoreCompleteMergesExactValuesAndFinishPreservesThem(t *testing.T) {
 	require.Equal(t, 800, *got.DurationMs)
 	require.Equal(t, 50, got.EstOutputTokens)
 
-	// A larger FirstTokenMs does not replace the smaller stored value.
+	// The usage value also wins when it is larger, so the live row matches the
+	// usage record.
 	largerFT := 700
 	require.NoError(t, s.Complete(ctx, "exact", nil, "m", 50, nil, &largerFT, nil))
 	got = getEntry(t, rdb, "exact")
-	require.Equal(t, 250, *got.FirstTokenMs)
+	require.Equal(t, 700, *got.FirstTokenMs)
 
 	// Finish with a tracker snapshot must preserve all exact values, while
 	// filling metadata that the tracker did not have.
@@ -272,7 +273,7 @@ func TestStoreCompleteMergesExactValuesAndFinishPreservesThem(t *testing.T) {
 	require.False(t, got.Failed)
 	require.Equal(t, 50, *got.OutputTokens)
 	require.Equal(t, 12, *got.InputTokens)
-	require.Equal(t, 250, *got.FirstTokenMs)
+	require.Equal(t, 700, *got.FirstTokenMs)
 	require.Equal(t, 800, *got.DurationMs)
 	require.Equal(t, 50, got.EstOutputTokens)
 	require.Equal(t, "m", got.Model)

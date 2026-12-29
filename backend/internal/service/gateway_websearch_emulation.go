@@ -174,7 +174,7 @@ func (s *GatewayService) handleWebSearchEmulation(
 func writeEmulatedWebSearch(
 	ctx context.Context, c *gin.Context, account *Account, body []byte, model string, stream bool,
 ) (*ForwardResult, error) {
-	startTime := time.Now()
+	startTime := beginForwardAttempt(ctx, account)
 
 	query := extractSearchQueryFromBody(body)
 	if query == "" {

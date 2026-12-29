@@ -29,6 +29,17 @@ func (s *OpenAIGatewayService) SetLiveRequestStore(store *liverequest.Store) {
 	s.liveRequests = store
 }
 
+// beginForwardAttempt starts the clock of one forward attempt. The tracker in
+// ctx shares it, so TTFB and the other telemetry timings stay comparable with
+// the FirstTokenMs and Duration the attempt reports.
+func beginForwardAttempt(ctx context.Context, account *Account) time.Time {
+	start := time.Now()
+	if account != nil {
+		liverequest.TrackerFromContext(ctx).BeginAttempt(start, account.ID, account.Name)
+	}
+	return start
+}
+
 // CompleteLiveRequestUsage records exact completion values for the live entry
 // of this request. Best-effort: never blocks or fails usage recording.
 func CompleteLiveRequestUsage(ctx context.Context, store *liverequest.Store, log *UsageLog) {

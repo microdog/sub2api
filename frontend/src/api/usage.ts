@@ -382,6 +382,7 @@ export interface LiveRequestItem {
   group_name: string
   model: string
   reasoning_effort: string
+  /** Empty until the gateway has parsed the request body. */
   request_type: 'sync' | 'stream' | 'ws_v2' | ''
   stream: boolean
   endpoint: string
@@ -393,6 +394,9 @@ export interface LiveRequestItem {
   est_output_tokens: number
   output_tps: number | null
   failed: boolean
+  /** Admin endpoint only; absent until an account is serving the request. */
+  account_id?: number
+  account_name?: string
 }
 
 export interface LiveRequestsResponse {
