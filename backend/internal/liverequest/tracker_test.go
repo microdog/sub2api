@@ -128,6 +128,45 @@ func TestTrackerTelemetry(t *testing.T) {
 	require.Equal(t, beforeFinish, *tel.ResponseBytes)
 }
 
+// Every timing is measured from the attempt that answered: a failed first
+// attempt, queueing and keepalive pings must not make TTFT and TTFB disagree.
+func TestTrackerTimingsFollowTheAnsweringAttempt(t *testing.T) {
+	base := time.UnixMilli(1_800_000_000_000)
+	clock := base
+	store := NewStore(nil)
+	store.SetClock(func() time.Time { return clock })
+	at := func(ms int) time.Time { return base.Add(time.Duration(ms) * time.Millisecond) }
+
+	tk := NewTracker(store, Entry{RequestID: "failover", StartedAtMs: base.UnixMilli()})
+	clock = at(1000)
+	tk.ObserveSSE([]byte("data: {\"type\": \"ping\"}\n\n"))
+	require.Nil(t, tk.Snapshot().FirstTokenMs, "a queue ping is not output")
+
+	tk.BeginAttempt(at(2000), 1, "first")
+	clock = at(2500)
+	tk.MarkTTFB()
+	require.Equal(t, 500, *tk.Telemetry().TTFBMs)
+
+	tk.BeginAttempt(at(5000), 2, "second")
+	require.Nil(t, tk.Telemetry().TTFBMs, "the failed attempt's TTFB is dropped")
+	clock = at(5300)
+	tk.MarkTTFB()
+	clock = at(5400)
+	tk.ObserveSSE([]byte("data: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"hi\"}}\n\n"))
+
+	// Calls made after output began change neither the clock nor TTFB.
+	clock = at(9000)
+	tk.MarkTTFB()
+	tk.BeginAttempt(at(9000), 2, "second")
+
+	snap, tel := tk.Snapshot(), tk.Telemetry()
+	require.Equal(t, int64(2), snap.AccountID)
+	require.Equal(t, "second", snap.AccountName)
+	require.Equal(t, 300, *tel.TTFBMs)
+	require.Equal(t, 400, *snap.FirstTokenMs)
+	require.Equal(t, 400, *tel.FirstTextMs)
+}
+
 func TestTrackerMultipleEventsOneChunkAndSplitSeparator(t *testing.T) {
 	base := time.UnixMilli(1_800_000_000_000)
 	store := NewStore(nil)

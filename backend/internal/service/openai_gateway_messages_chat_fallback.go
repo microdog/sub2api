@@ -35,7 +35,7 @@ func (s *OpenAIGatewayService) forwardAnthropicViaRawChatCompletions(
 	body []byte,
 	defaultMappedModel string,
 ) (*OpenAIForwardResult, error) {
-	startTime := time.Now()
+	startTime := beginForwardAttempt(ctx, account)
 	if IsCNProvider(account.Platform) {
 		policyBody, _, policyErr := ApplyOpenAIReasoningEffortPolicyFromContext(ctx, body)
 		if policyErr != nil {

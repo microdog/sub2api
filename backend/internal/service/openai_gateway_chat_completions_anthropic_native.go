@@ -41,7 +41,7 @@ func (s *OpenAIGatewayService) forwardChatCompletionsViaNativeAnthropic(
 	body []byte,
 	defaultMappedModel string,
 ) (*OpenAIForwardResult, error) {
-	startTime := time.Now()
+	startTime := beginForwardAttempt(ctx, account)
 	SetActualOpenAIUpstreamEndpoint(c, "/v1/messages")
 	if diagnosticRequestedReasoningEffortFromContext(ctx) == nil {
 		ctx = WithRawRequestedReasoningEffort(ctx, body)

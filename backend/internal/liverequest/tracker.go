@@ -44,6 +44,9 @@ type Tracker struct {
 	ratio           float64
 	ratioModel      string
 
+	// clockStart is what every timing is measured from: the start of the
+	// current forward attempt, or the request arrival before the first one.
+	clockStart       time.Time
 	ttfbMs           *int
 	firstTextMs      *int
 	firstReasoningMs *int
@@ -76,9 +79,10 @@ func NewTracker(store *Store, base Entry) *Tracker {
 		e.StartedAtMs = now.UnixMilli()
 	}
 	t := &Tracker{
-		store:     store,
-		entry:     e,
-		lastFlush: time.Now(),
+		store:      store,
+		entry:      e,
+		clockStart: time.UnixMilli(e.StartedAtMs),
+		lastFlush:  time.Now(),
 	}
 	if store.enabled() {
 		snap := cloneEntry(e)
@@ -294,6 +298,26 @@ func (t *Tracker) SetEffort(ctx context.Context, effort string) {
 	t.setMeta(func(e *Entry) { e.ReasoningEffort = effort })
 }
 
+// BeginAttempt records the account now serving the request and restarts the
+// timing clock at start, the instant the usage log's duration and first-token
+// time are measured from. Queueing and earlier failed attempts are therefore
+// excluded from every timing alike. Once output has begun the clock is fixed.
+func (t *Tracker) BeginAttempt(start time.Time, accountID int64, accountName string) {
+	t.setMeta(func(e *Entry) {
+		e.AccountID = accountID
+		e.AccountName = accountName
+		if e.FirstTokenMs == nil {
+			t.clockStart = start
+			t.ttfbMs = nil
+		}
+	})
+}
+
+// elapsedMsLocked returns the time since clockStart. Caller holds t.mu.
+func (t *Tracker) elapsedMsLocked() int {
+	return int(max(0, t.store.nowTime().Sub(t.clockStart).Milliseconds()))
+}
+
 // SetInputTokens records the prompt input token count.
 func (t *Tracker) SetInputTokens(n int) {
 	if t == nil {
@@ -324,16 +348,12 @@ func (t *Tracker) ObserveWrite(p []byte) {
 		return
 	}
 	t.responseBytes += int64(len(p))
-	d := t.nowMs() - t.entry.StartedAtMs
-	if d < 0 {
-		d = 0
-	}
 	if t.entry.FirstTokenMs == nil {
-		t.entry.FirstTokenMs = new(int(d))
+		t.entry.FirstTokenMs = new(t.elapsedMsLocked())
 		t.dirty = true
 	}
 	if t.firstTextMs == nil {
-		t.firstTextMs = new(int(d))
+		t.firstTextMs = new(t.elapsedMsLocked())
 	}
 	t.maybeFlushLocked()
 }
@@ -352,7 +372,6 @@ func (t *Tracker) ObserveSSE(p []byte) {
 	t.responseBytes += int64(len(p))
 
 	t.sseBuf = append(t.sseBuf, p...)
-	now := t.nowMs()
 	changed := false
 
 	buf := t.sseBuf
@@ -370,26 +389,14 @@ func (t *Tracker) ObserveSSE(p []byte) {
 			continue
 		}
 		if t.entry.FirstTokenMs == nil {
-			d := now - t.entry.StartedAtMs
-			if d < 0 {
-				d = 0
-			}
-			t.entry.FirstTokenMs = new(int(d))
+			t.entry.FirstTokenMs = new(t.elapsedMsLocked())
 			changed = true
 		}
 		if eff.textBytes > 0 && t.firstTextMs == nil {
-			d := now - t.entry.StartedAtMs
-			if d < 0 {
-				d = 0
-			}
-			t.firstTextMs = new(int(d))
+			t.firstTextMs = new(t.elapsedMsLocked())
 		}
 		if eff.reasoningBytes > 0 && t.firstReasoningMs == nil {
-			d := now - t.entry.StartedAtMs
-			if d < 0 {
-				d = 0
-			}
-			t.firstReasoningMs = new(int(d))
+			t.firstReasoningMs = new(t.elapsedMsLocked())
 		}
 		if eff.hasInputTokens {
 			v := eff.inputTokens
@@ -419,22 +426,19 @@ func (t *Tracker) ObserveSSE(p []byte) {
 	}
 }
 
-// MarkTTFB records the elapsed time until the latest successful upstream
-// response headers arrived, overwriting any earlier value.
+// MarkTTFB records the elapsed time until the latest upstream response headers
+// arrived, overwriting any earlier value. Upstream calls made after output has
+// begun did not produce the first byte and are ignored.
 func (t *Tracker) MarkTTFB() {
 	if t == nil {
 		return
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if t.finished {
+	if t.finished || t.entry.FirstTokenMs != nil {
 		return
 	}
-	d := t.nowMs() - t.entry.StartedAtMs
-	if d < 0 {
-		d = 0
-	}
-	t.ttfbMs = new(int(d))
+	t.ttfbMs = new(t.elapsedMsLocked())
 }
 
 // SetUpstreamBytes records the upstream response body size when n >= 0,

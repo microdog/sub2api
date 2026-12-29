@@ -102,7 +102,7 @@ func (s *OpenAIGatewayService) ForwardAsAnthropic(
 		body = policyBody
 	}
 
-	startTime := time.Now()
+	startTime := beginForwardAttempt(ctx, account)
 
 	// 1. Parse Anthropic request
 	var anthropicReq apicompat.AnthropicRequest

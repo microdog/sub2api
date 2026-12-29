@@ -79,7 +79,7 @@ func (s *GeminiMessagesCompatService) ForwardInteractions(
 ) (*ForwardResult, string, error) {
 	beginUpstreamResponseModelObservation(c)
 	beginGeminiImageOutputObservation(c)
-	startTime := time.Now()
+	startTime := beginForwardAttempt(ctx, account)
 
 	if strings.TrimSpace(originalModel) == "" {
 		return nil, "", s.writeGoogleError(c, http.StatusBadRequest, "Missing model in request body")

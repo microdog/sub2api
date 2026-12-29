@@ -34,7 +34,7 @@ func (s *AntigravityGatewayService) Forward(ctx context.Context, c *gin.Context,
 		return s.ForwardUpstream(ctx, c, account, body)
 	}
 
-	startTime := time.Now()
+	startTime := beginForwardAttempt(ctx, account)
 
 	sessionID := getSessionID(c)
 	prefix := logPrefix(sessionID, account.Name)

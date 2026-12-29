@@ -39,6 +39,8 @@ type Entry struct {
 	APIKeyName      string `json:"api_key_name,omitempty"`
 	GroupID         *int64 `json:"group_id,omitempty"`
 	GroupName       string `json:"group_name,omitempty"`
+	AccountID       int64  `json:"account_id,omitempty"` // upstream account; admin-only, never shown to users
+	AccountName     string `json:"account_name,omitempty"`
 	Model           string `json:"model,omitempty"`
 	ReasoningEffort string `json:"reasoning_effort,omitempty"`
 	RequestType     string `json:"request_type,omitempty"` // "sync" | "stream" | "ws_v2"; empty until the body is parsed
@@ -373,7 +375,7 @@ func (s *Store) Complete(ctx context.Context, requestID string, fallbackIDs []st
 	if inputTokens != nil {
 		e.InputTokens = clonePtr(inputTokens)
 	}
-	if firstTokenMs != nil && (e.FirstTokenMs == nil || *firstTokenMs < *e.FirstTokenMs) {
+	if firstTokenMs != nil {
 		e.FirstTokenMs = clonePtr(firstTokenMs)
 	}
 	if durationMs != nil {
