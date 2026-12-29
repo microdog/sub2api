@@ -99,20 +99,40 @@ func (s *mappingStore) persist(mappings map[string]string) error {
 		if _, replayed := s.replayedMappings[key]; replayed {
 			continue
 		}
-		nonce := make([]byte, s.aead.NonceSize())
-		if _, err := rand.Read(nonce); err != nil {
-			return errStore
-		}
-		value := append([]byte{1}, nonce...)
-		value = s.aead.Seal(value, nonce, []byte(original), []byte(key))
-		ctx, cancel := context.WithTimeout(s.ctx, storeTimeout)
-		_, err = s.client.KVSet(ctx, &pluginv1.KVSetRequest{Namespace: mappingNamespace, Key: key, Value: value, TtlSeconds: s.ttl})
-		cancel()
-		if err != nil {
-			return errStore
+		if err := s.write(key, []byte(original)); err != nil {
+			return err
 		}
 	}
 	return nil
+}
+
+// write seals plaintext for key and stores it for the configured retention.
+func (s *mappingStore) write(key string, plaintext []byte) error {
+	nonce := make([]byte, s.aead.NonceSize())
+	if _, err := rand.Read(nonce); err != nil {
+		return errStore
+	}
+	value := append([]byte{1}, nonce...)
+	value = s.aead.Seal(value, nonce, plaintext, []byte(key))
+	ctx, cancel := context.WithTimeout(s.ctx, storeTimeout)
+	defer cancel()
+	if _, err := s.client.KVSet(ctx, &pluginv1.KVSetRequest{Namespace: mappingNamespace, Key: key, Value: value, TtlSeconds: s.ttl}); err != nil {
+		return errStore
+	}
+	return nil
+}
+
+// open authenticates a stored value against key and decrypts it.
+func (s *mappingStore) open(key string, value []byte) ([]byte, error) {
+	if len(value) <= 1+s.aead.NonceSize()+s.aead.Overhead() || len(value) > maxStoredValue || value[0] != 1 {
+		return nil, errStore
+	}
+	nonce := value[1 : 1+s.aead.NonceSize()]
+	plaintext, err := s.aead.Open(nil, nonce, value[1+s.aead.NonceSize():], []byte(key))
+	if err != nil {
+		return nil, errStore
+	}
+	return plaintext, nil
 }
 
 func (s *mappingStore) resolve(placeholder string) (string, error) {
@@ -133,12 +153,7 @@ func (s *mappingStore) resolve(placeholder string) (string, error) {
 	if !response.Found {
 		return "", nil
 	}
-	value := response.Value
-	if len(value) <= 1+s.aead.NonceSize()+s.aead.Overhead() || len(value) > maxStoredValue || value[0] != 1 {
-		return "", errStore
-	}
-	nonce := value[1 : 1+s.aead.NonceSize()]
-	original, err := s.aead.Open(nil, nonce, value[1+s.aead.NonceSize():], []byte(key))
+	original, err := s.open(key, response.Value)
 	if err != nil || !utf8.Valid(original) {
 		return "", errStore
 	}

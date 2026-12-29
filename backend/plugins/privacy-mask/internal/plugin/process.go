@@ -102,6 +102,7 @@ func (s *Server) prepareResponse(stream pluginv1.ContentPlugin_ProcessServer, st
 		}
 	}
 	engine.SetResolver(store.resolve)
+	engine.SetTurnStore(turnStore{store, s.logger})
 	if config.config.CacheMode != "off" {
 		engine.SetRuleCache(s.rules)
 	}

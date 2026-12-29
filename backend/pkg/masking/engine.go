@@ -69,6 +69,8 @@ type Engine struct {
 	resolve        func(string) (string, error)
 	detect         Detector
 	ruleCache      *RuleCache
+	turns          TurnStore
+	recordTurn     bool            // the response is an Anthropic reply to follow
 	missing        map[string]bool // whether this miss was observed in the response
 	placeholderTag string
 	systemNote     string
@@ -149,7 +151,11 @@ func (e *Engine) Mappings() map[string]string {
 // NewResponseWriter wraps a JSON or SSE destination. Finish must be called
 // after the last write, including after a Flush, to observe all errors.
 func (e *Engine) NewResponseWriter(dst http.ResponseWriter) *Writer {
-	return &Writer{engine: e, dst: dst}
+	w := &Writer{engine: e, dst: dst}
+	if e.recordTurn {
+		w.turn = &turnRecorder{at: make(map[json.Number]*turnBlock)}
+	}
+	return w
 }
 
 func (e *Engine) importMapping(key, value string) error {
@@ -307,6 +313,12 @@ func (e *Engine) MaskJSON(body []byte, protocol string, policy Policy) (Result, 
 	default:
 		return Result{}, errUnsupportedInput
 	}
+	e.recordTurn = protocol == "anthropic" && e.turns != nil
+	if e.recordTurn {
+		if err = request.replayTurns(value); err != nil {
+			return Result{}, err
+		}
+	}
 	value, changed, err := request.walk(value, false, false, 0)
 	if err != nil {
 		return Result{}, err
@@ -318,6 +330,7 @@ func (e *Engine) MaskJSON(body []byte, protocol string, policy Policy) (Result, 
 		}
 		changed = request.changed
 	}
+	changed = changed || request.replayed
 	result := Result{Body: body, Blocked: request.blocked}
 	for hit, count := range request.hits {
 		hit.Count = count
@@ -362,7 +375,7 @@ type requestMasker struct {
 	blocked                         bool
 	fields                          []*modelText
 	deferredMatches                 int
-	changed, usedRegular            bool
+	changed, usedRegular, replayed  bool
 }
 
 func (r *requestMasker) placeholder(value string, keyEligible bool) (string, error) {
