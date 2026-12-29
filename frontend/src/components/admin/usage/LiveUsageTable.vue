@@ -15,6 +15,7 @@
               <col class="w-20" />
               <col class="w-28" />
               <col v-if="showUser" class="w-24" />
+              <col v-if="showAccount" class="w-32" />
               <col class="w-24" />
               <col class="w-44" />
               <col class="w-24" />
@@ -34,6 +35,9 @@
                 </th>
                 <th v-if="showUser" scope="col" class="px-3 py-2 text-left text-xs font-medium uppercase tracking-wider text-gray-500 dark:text-dark-400">
                   {{ t('admin.usage.user') }}
+                </th>
+                <th v-if="showAccount" scope="col" class="px-3 py-2 text-left text-xs font-medium uppercase tracking-wider text-gray-500 dark:text-dark-400">
+                  {{ t('admin.usage.account') }}
                 </th>
                 <th scope="col" class="px-3 py-2 text-left text-xs font-medium uppercase tracking-wider text-gray-500 dark:text-dark-400">
                   {{ t('admin.usage.group') }}
@@ -95,6 +99,9 @@
                 <td v-if="showUser" data-testid="cell-user" class="truncate px-3 py-2.5 text-sm text-gray-900 dark:text-gray-100" :title="row.user_name || undefined">
                   {{ row.user_name || DASH }}
                 </td>
+                <td v-if="showAccount" data-testid="cell-account" class="truncate px-3 py-2.5 text-sm text-gray-900 dark:text-gray-100" :title="row.account_name || undefined">
+                  {{ row.account_name || (row.account_id ? `#${row.account_id}` : DASH) }}
+                </td>
                 <td data-testid="cell-group" class="truncate px-3 py-2.5 text-sm text-gray-900 dark:text-gray-100" :title="row.group_name || undefined">
                   <span v-if="row.group_name" class="inline-flex max-w-full items-center rounded px-2 py-0.5 text-xs font-medium bg-indigo-100 text-indigo-800 dark:bg-indigo-900 dark:text-indigo-200">
                     <span class="truncate">{{ row.group_name }}</span>
@@ -143,6 +150,7 @@
               <col class="w-20" />
               <col class="w-28" />
               <col v-if="showUser" class="w-24" />
+              <col v-if="showAccount" class="w-32" />
               <col class="w-24" />
               <col class="w-44" />
               <col class="w-24" />
@@ -165,6 +173,9 @@
                 </th>
                 <th v-if="showUser" scope="col" class="px-3 py-2 text-left text-xs font-medium uppercase tracking-wider text-gray-500 dark:text-dark-400">
                   {{ t('admin.usage.user') }}
+                </th>
+                <th v-if="showAccount" scope="col" class="px-3 py-2 text-left text-xs font-medium uppercase tracking-wider text-gray-500 dark:text-dark-400">
+                  {{ t('admin.usage.account') }}
                 </th>
                 <th scope="col" class="px-3 py-2 text-left text-xs font-medium uppercase tracking-wider text-gray-500 dark:text-dark-400">
                   {{ t('admin.usage.group') }}
@@ -238,6 +249,9 @@
                 <td v-if="showUser" data-testid="cell-user" class="truncate px-3 py-2.5 text-sm text-gray-900 dark:text-gray-100" :title="row.user_name || undefined">
                   {{ row.user_name || DASH }}
                 </td>
+                <td v-if="showAccount" data-testid="cell-account" class="truncate px-3 py-2.5 text-sm text-gray-900 dark:text-gray-100" :title="row.account_name || undefined">
+                  {{ row.account_name || (row.account_id ? `#${row.account_id}` : DASH) }}
+                </td>
                 <td data-testid="cell-group" class="truncate px-3 py-2.5 text-sm text-gray-900 dark:text-gray-100" :title="row.group_name || undefined">
                   <span v-if="row.group_name" class="inline-flex max-w-full items-center rounded px-2 py-0.5 text-xs font-medium bg-indigo-100 text-indigo-800 dark:bg-indigo-900 dark:text-indigo-200">
                     <span class="truncate">{{ row.group_name }}</span>
@@ -293,12 +307,14 @@ const props = withDefaults(
     live: LiveRequestItem[]
     recent: LiveRequestItem[]
     showUser?: boolean
+    showAccount?: boolean
     loading?: boolean
     error?: boolean
     flat?: boolean
   }>(),
   {
     showUser: false,
+    showAccount: false,
     loading: false,
     error: false,
     flat: false,
@@ -307,7 +323,7 @@ const props = withDefaults(
 
 const DASH = '—'
 
-const liveColumnCount = computed(() => (props.showUser ? 11 : 10))
+const liveColumnCount = computed(() => 10 + Number(props.showUser) + Number(props.showAccount))
 const recentColumnCount = computed(() => liveColumnCount.value + 1)
 const recentRows = computed(() => props.recent.slice(0, 10))
 const initialLoading = computed(

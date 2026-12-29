@@ -394,6 +394,9 @@ export interface LiveRequestItem {
   est_output_tokens: number
   output_tps: number | null
   failed: boolean
+  /** Admin endpoint only; absent until an account is serving the request. */
+  account_id?: number
+  account_name?: string
 }
 
 export interface LiveRequestsResponse {
