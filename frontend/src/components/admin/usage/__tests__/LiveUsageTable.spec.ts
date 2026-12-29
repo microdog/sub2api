@@ -168,6 +168,11 @@ describe('LiveUsageTable', () => {
     expect(wrapper.get('[data-testid="live-row"] [data-testid="cell-effort"]').text()).toBe('-')
   })
 
+  it('shows no type until the request type is known', () => {
+    const wrapper = mountTable({ live: [makeRow({ request_type: '', stream: false })] })
+    expect(wrapper.get('[data-testid="live-row"] [data-testid="cell-type"]').text()).toBe('—')
+  })
+
   it('shows the user column only when showUser is true', () => {
     const wrapper = mountTable({ showUser: true, live: [makeRow()] })
     expect(wrapper.get('[data-testid="cell-user"]').text()).toBe('alice')

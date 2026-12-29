@@ -53,9 +53,10 @@ type Tracker struct {
 
 	sseBuf []byte
 
-	dirty     bool
-	lastFlush time.Time
-	finished  bool
+	dirty       bool
+	lastFlush   time.Time
+	flushQueued bool
+	finished    bool
 
 	writeMu  sync.Mutex
 	regReady chan struct{}
@@ -73,13 +74,6 @@ func NewTracker(store *Store, base Entry) *Tracker {
 	}
 	if e.StartedAtMs == 0 {
 		e.StartedAtMs = now.UnixMilli()
-	}
-	if e.RequestType == "" {
-		if e.Stream {
-			e.RequestType = "stream"
-		} else {
-			e.RequestType = "sync"
-		}
 	}
 	t := &Tracker{
 		store:     store,
@@ -118,9 +112,8 @@ func (t *Tracker) heartbeat() {
 				t.mu.Unlock()
 				return
 			}
-			snap := cloneEntry(t.entry)
+			t.flushLocked()
 			t.mu.Unlock()
-			t.flushAsync(snap)
 		}
 	}
 }
@@ -163,34 +156,63 @@ func (t *Tracker) waitRegistered() {
 	}
 }
 
-// flushAsync writes snap via Store.Update in a goroutine, serialized with the
-// initial register and any other flushes.
-func (t *Tracker) flushAsync(snap Entry) {
-	if !t.store.enabled() {
+// flushLocked queues an asynchronous Store.Update, serialized with the initial
+// register and any other flushes. The entry is copied when the write starts, so
+// calls made while one is queued share it and a write never carries state older
+// than the previous one. Caller holds t.mu.
+func (t *Tracker) flushLocked() {
+	if !t.store.enabled() || t.finished {
 		return
 	}
+	t.lastFlush = time.Now()
+	t.dirty = false
+	if t.flushQueued {
+		return
+	}
+	t.flushQueued = true
 	go func() {
 		t.waitRegistered()
 		t.writeMu.Lock()
 		defer t.writeMu.Unlock()
+		t.mu.Lock()
+		t.flushQueued = false
+		if t.finished {
+			t.mu.Unlock()
+			return
+		}
+		snap := cloneEntry(t.entry)
+		t.mu.Unlock()
 		ctx, cancel := context.WithTimeout(context.Background(), trackerStoreTimeout)
 		defer cancel()
 		_ = t.store.Update(ctx, snap)
 	}()
 }
 
-// maybeFlushLocked throttles asynchronous store updates. Caller holds t.mu.
+// maybeFlushLocked throttles counter updates. Caller holds t.mu.
 func (t *Tracker) maybeFlushLocked() {
-	if !t.store.enabled() || t.finished || !t.dirty {
+	if !t.dirty || time.Since(t.lastFlush) < trackerFlushInterval {
 		return
 	}
-	now := time.Now()
-	if !t.lastFlush.IsZero() && now.Sub(t.lastFlush) < trackerFlushInterval {
+	t.flushLocked()
+}
+
+// setMeta applies a request metadata change and publishes it without the
+// counter throttle: nothing else may be written until the first output, so a
+// throttled change would stay invisible until then.
+func (t *Tracker) setMeta(apply func(e *Entry)) {
+	if t == nil {
 		return
 	}
-	t.lastFlush = now
-	t.dirty = false
-	t.flushAsync(cloneEntry(t.entry))
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.finished {
+		return
+	}
+	before := t.entry
+	apply(&t.entry)
+	if t.entry != before {
+		t.flushLocked()
+	}
 }
 
 func (t *Tracker) recomputeEstimateLocked() {
@@ -213,11 +235,7 @@ func (t *Tracker) SetModel(ctx context.Context, model string) {
 		t.mu.Unlock()
 		return
 	}
-	if t.entry.Model == "" && model != "" {
-		// Make the model visible on the first poll instead of waiting out the
-		// update throttle.
-		t.lastFlush = time.Time{}
-	}
+	changed := t.entry.Model != model
 	t.entry.Model = model
 	needFetch := t.store.enabled() && model != "" && model != t.ratioModel
 	if model == "" {
@@ -229,8 +247,9 @@ func (t *Tracker) SetModel(ctx context.Context, model string) {
 		t.ratioModel = model
 		t.recomputeEstimateLocked()
 	}
-	t.dirty = true
-	t.maybeFlushLocked()
+	if changed {
+		t.flushLocked()
+	}
 	t.mu.Unlock()
 
 	if needFetch {
@@ -252,57 +271,27 @@ func (t *Tracker) SetModel(ctx context.Context, model string) {
 
 // SetStream sets Stream and updates RequestType without clobbering ws_v2.
 func (t *Tracker) SetStream(ctx context.Context, stream bool) {
-	if t == nil {
-		return
-	}
-	t.mu.Lock()
-	if t.finished {
-		t.mu.Unlock()
-		return
-	}
-	t.entry.Stream = stream
-	if t.entry.RequestType != "ws_v2" {
-		if stream {
-			t.entry.RequestType = "stream"
-		} else {
-			t.entry.RequestType = "sync"
+	t.setMeta(func(e *Entry) {
+		e.Stream = stream
+		if e.RequestType == "ws_v2" {
+			return
 		}
-	}
-	t.dirty = true
-	t.maybeFlushLocked()
-	t.mu.Unlock()
+		if stream {
+			e.RequestType = "stream"
+		} else {
+			e.RequestType = "sync"
+		}
+	})
 }
 
 // SetRequestType sets RequestType ("sync", "stream", or "ws_v2").
 func (t *Tracker) SetRequestType(ctx context.Context, rt string) {
-	if t == nil {
-		return
-	}
-	t.mu.Lock()
-	if t.finished {
-		t.mu.Unlock()
-		return
-	}
-	t.entry.RequestType = rt
-	t.dirty = true
-	t.maybeFlushLocked()
-	t.mu.Unlock()
+	t.setMeta(func(e *Entry) { e.RequestType = rt })
 }
 
 // SetEffort sets the request's reasoning effort.
 func (t *Tracker) SetEffort(ctx context.Context, effort string) {
-	if t == nil {
-		return
-	}
-	t.mu.Lock()
-	if t.finished {
-		t.mu.Unlock()
-		return
-	}
-	t.entry.ReasoningEffort = effort
-	t.dirty = true
-	t.maybeFlushLocked()
-	t.mu.Unlock()
+	t.setMeta(func(e *Entry) { e.ReasoningEffort = effort })
 }
 
 // SetInputTokens records the prompt input token count.

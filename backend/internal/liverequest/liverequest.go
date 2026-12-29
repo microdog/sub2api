@@ -41,7 +41,7 @@ type Entry struct {
 	GroupName       string `json:"group_name,omitempty"`
 	Model           string `json:"model,omitempty"`
 	ReasoningEffort string `json:"reasoning_effort,omitempty"`
-	RequestType     string `json:"request_type,omitempty"` // "sync" | "stream" | "ws_v2"
+	RequestType     string `json:"request_type,omitempty"` // "sync" | "stream" | "ws_v2"; empty until the body is parsed
 	Stream          bool   `json:"stream"`
 	Endpoint        string `json:"endpoint,omitempty"`
 	StartedAtMs     int64  `json:"started_at_ms"`

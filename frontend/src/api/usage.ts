@@ -382,6 +382,7 @@ export interface LiveRequestItem {
   group_name: string
   model: string
   reasoning_effort: string
+  /** Empty until the gateway has parsed the request body. */
   request_type: 'sync' | 'stream' | 'ws_v2' | ''
   stream: boolean
   endpoint: string

@@ -107,10 +107,11 @@
                 <td data-testid="cell-effort" class="truncate px-3 py-2.5 text-sm text-gray-900 dark:text-white" :title="row.reasoning_effort?.trim() || undefined">
                   {{ formatReasoningEffort(row.reasoning_effort) }}
                 </td>
-                <td data-testid="cell-type" class="whitespace-nowrap px-3 py-2.5">
-                  <span class="inline-flex items-center rounded px-2 py-0.5 text-xs font-medium" :class="typeBadgeClass(row)">
+                <td data-testid="cell-type" class="whitespace-nowrap px-3 py-2.5 text-sm text-gray-900 dark:text-gray-100">
+                  <span v-if="row.request_type" class="inline-flex items-center rounded px-2 py-0.5 text-xs font-medium" :class="typeBadgeClass(row)">
                     {{ formatTypeLabel(row) }}
                   </span>
+                  <template v-else>{{ DASH }}</template>
                 </td>
                 <td data-testid="cell-tokens" class="truncate px-3 py-2.5 text-sm tabular-nums text-gray-900 dark:text-gray-100" :title="formatTokens(row, true)">
                   {{ formatTokens(row, true) }}
@@ -249,10 +250,11 @@
                 <td data-testid="cell-effort" class="truncate px-3 py-2.5 text-sm text-gray-900 dark:text-white" :title="row.reasoning_effort?.trim() || undefined">
                   {{ formatReasoningEffort(row.reasoning_effort) }}
                 </td>
-                <td data-testid="cell-type" class="whitespace-nowrap px-3 py-2.5">
-                  <span class="inline-flex items-center rounded px-2 py-0.5 text-xs font-medium" :class="typeBadgeClass(row)">
+                <td data-testid="cell-type" class="whitespace-nowrap px-3 py-2.5 text-sm text-gray-900 dark:text-gray-100">
+                  <span v-if="row.request_type" class="inline-flex items-center rounded px-2 py-0.5 text-xs font-medium" :class="typeBadgeClass(row)">
                     {{ formatTypeLabel(row) }}
                   </span>
+                  <template v-else>{{ DASH }}</template>
                 </td>
                 <td data-testid="cell-tokens" class="truncate px-3 py-2.5 text-sm tabular-nums text-gray-900 dark:text-gray-100" :title="formatTokens(row, false)">
                   {{ formatTokens(row, false) }}

@@ -17,7 +17,6 @@ func TestTrackerSSEChunkingCommentsDoneAndCRLF(t *testing.T) {
 	store.SetClock(func() time.Time { return clock })
 
 	tk := NewTracker(store, Entry{RequestID: "r", StartedAtMs: base.UnixMilli()})
-	require.Equal(t, "sync", tk.Snapshot().RequestType)
 
 	evt := "data: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"hello\"}}\n\n"
 	half := len(evt) / 2
@@ -166,7 +165,7 @@ func TestTrackerSettersAndContextHelpers(t *testing.T) {
 	store.SetClock(func() time.Time { return base })
 
 	tk := NewTracker(store, Entry{RequestID: "set", StartedAtMs: base.UnixMilli()})
-	require.Equal(t, "sync", tk.Snapshot().RequestType)
+	require.Empty(t, tk.Snapshot().RequestType, "the type is unknown until the body is parsed")
 
 	tk.SetStream(context.Background(), true)
 	snap := tk.Snapshot()
@@ -193,10 +192,6 @@ func TestTrackerSettersAndContextHelpers(t *testing.T) {
 	// Snapshot is a copy.
 	*snap.InputTokens = 7
 	require.Equal(t, 42, *tk.Snapshot().InputTokens)
-
-	// Stream defaults from base.
-	tkStream := NewTracker(NewStore(nil), Entry{RequestID: "s", Stream: true})
-	require.Equal(t, "stream", tkStream.Snapshot().RequestType)
 
 	ctx := WithTracker(context.Background(), tk)
 	require.Same(t, tk, TrackerFromContext(ctx))
@@ -396,6 +391,28 @@ func TestTrackerLastFlushAndFinishWithRedis(t *testing.T) {
 	_, recent, err := s.List(ctx, Filter{UserID: 1})
 	require.NoError(t, err)
 	require.Len(t, recent, 1)
+}
+
+// Metadata set back to back right after registration must reach the store
+// before any output, and the type must never be published as a wrong guess.
+func TestTrackerPublishesMetadataWithoutOutput(t *testing.T) {
+	s, _, rdb := newTestStore(t)
+	ctx := context.Background()
+	tk := NewTracker(s, Entry{RequestID: "meta", UserID: 1})
+	require.Eventually(t, func() bool {
+		return rdb.Exists(ctx, reqKey("meta")).Val() == 1
+	}, 2*time.Second, 5*time.Millisecond)
+	require.Empty(t, getEntry(t, rdb, "meta").RequestType)
+
+	tk.SetModel(ctx, "m")
+	tk.SetStream(ctx, true)
+	tk.SetEffort(ctx, "high")
+	require.Eventually(t, func() bool {
+		e := getEntry(t, rdb, "meta")
+		require.NotEqual(t, "sync", e.RequestType)
+		return e.Model == "m" && e.RequestType == "stream" && e.Stream && e.ReasoningEffort == "high"
+	}, 2*time.Second, time.Millisecond)
+	tk.Finish(false)
 }
 
 func waitTrackerRatio(t *testing.T, tk *Tracker, model string, want float64) {
