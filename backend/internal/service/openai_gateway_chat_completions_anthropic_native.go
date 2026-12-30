@@ -379,7 +379,6 @@ func (s *OpenAIGatewayService) handleCCStreamingFromNativeAnthropic(
 
 	var usage ClaudeUsage
 	var firstTokenMs *int
-	firstChunk := true
 	clientDisconnected := false
 	stopReason := ""
 
@@ -455,8 +454,7 @@ func (s *OpenAIGatewayService) handleCCStreamingFromNativeAnthropic(
 	}
 
 	processAnthropicEvent := func(event *apicompat.AnthropicStreamEvent) bool {
-		if firstChunk && event.Type != "ping" {
-			firstChunk = false
+		if firstTokenMs == nil && anthropicEventStartsOutput(event) {
 			ms := int(time.Since(startTime).Milliseconds())
 			firstTokenMs = &ms
 		}

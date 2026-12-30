@@ -44,18 +44,25 @@ func TestTrackerSSEChunkingCommentsDoneAndCRLF(t *testing.T) {
 	require.Equal(t, int64(11), snap.ContentBytes)
 	require.Equal(t, 4, snap.EstOutputTokens)
 
-	// The first data event sets FirstTokenMs even if it yields no content.
+	// Stream metadata does not set FirstTokenMs, but fixes the clock and TTFB.
 	tk2 := NewTracker(store, Entry{RequestID: "r2", StartedAtMs: base.UnixMilli()})
 	clock = base.Add(700 * time.Millisecond)
 	tk2.ObserveSSE([]byte(": ping\n\ndata: [DONE]\n\n"))
 	snap2 := tk2.Snapshot()
 	require.Nil(t, snap2.FirstTokenMs)
 	require.Zero(t, snap2.ContentBytes)
+	tk2.MarkTTFB()
 	clock = base.Add(1200 * time.Millisecond)
-	tk2.ObserveSSE([]byte("data: {\"foo\":\"bar\"}\n\n"))
+	tk2.ObserveSSE([]byte("data: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":3}}}\n\n"))
+	tk2.MarkTTFB()
+	tk2.BeginAttempt(clock, 1, "late")
+	require.Nil(t, tk2.Snapshot().FirstTokenMs)
+	require.Equal(t, 700, *tk2.Telemetry().TTFBMs)
+	clock = base.Add(1900 * time.Millisecond)
+	tk2.ObserveSSE([]byte("data: {\"type\":\"content_block_start\",\"content_block\":{\"type\":\"tool_use\",\"name\":\"f\",\"input\":{}}}\n\n"))
 	snap2 = tk2.Snapshot()
 	require.NotNil(t, snap2.FirstTokenMs)
-	require.Equal(t, 1200, *snap2.FirstTokenMs)
+	require.Equal(t, 1900, *snap2.FirstTokenMs)
 	require.Zero(t, snap2.ContentBytes)
 
 	// ObserveWrite sets the first-response fallback once.
@@ -69,6 +76,43 @@ func TestTrackerSSEChunkingCommentsDoneAndCRLF(t *testing.T) {
 	require.Equal(t, 800, *snap3.FirstTokenMs)
 	require.NotNil(t, tk3.Telemetry().FirstTextMs)
 	require.Equal(t, 800, *tk3.Telemetry().FirstTextMs)
+}
+
+func TestStartsOutput(t *testing.T) {
+	for data, want := range map[string]bool{
+		``:                false,
+		`[DONE]`:          false,
+		`{"type":"ping"}`: false,
+		`{"type":"message_start","message":{"content":[],"usage":{"input_tokens":3}}}`:                false,
+		`{"type":"content_block_start","content_block":{"type":"text","text":""}}`:                    false,
+		`{"type":"content_block_start","content_block":{"type":"thinking","thinking":""}}`:            false,
+		`{"type":"content_block_start","content_block":{"type":"tool_use","name":"f","input":{}}}`:    true,
+		`{"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"a"}}`:             true,
+		`{"type":"content_block_delta","delta":{"type":"signature_delta","signature":"a"}}`:           false,
+		`{"type":"content_block_delta","delta":{"type":"input_json_delta","partial_json":"{"}}`:       true,
+		`{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":2}}`:     false,
+		`{"choices":[{"delta":{"role":"assistant","content":""}}]}`:                                   false,
+		`{"choices":[{"delta":{"role":"assistant","content":null,"tool_calls":[]}}]}`:                 false,
+		`{"choices":[],"usage":{"prompt_tokens":1}}`:                                                  false,
+		`{"choices":[{"delta":{"content":"a"}}]}`:                                                     true,
+		`{"choices":[{"delta":{"reasoning_content":"a"}}]}`:                                           true,
+		`{"choices":[{"delta":{"refusal":"a"}}]}`:                                                     true,
+		`{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":"f","arguments":""}}]}}]}`: true,
+		`{"type":"response.created","response":{"id":"r"}}`:                                           false,
+		`{"type":"response.output_item.added","item":{"type":"reasoning","summary":[]}}`:              false,
+		`{"type":"response.output_text.delta","delta":""}`:                                            false,
+		`{"type":"response.custom_tool_call_input.delta","delta":"a"}`:                                true,
+		`{"candidates":[{"content":{"parts":[{"text":""}]}}]}`:                                        false,
+		`{"candidates":[{"content":{"parts":[{"inlineData":{"data":"a"}}]}}]}`:                        true,
+		`{"event_type":"interaction.created","interaction":{"id":"i"}}`:                               false,
+		`{"event_type":"step.delta","delta":{"type":"image","data":"a"}}`:                             true,
+	} {
+		require.Equal(t, want, StartsOutput([]byte(data)), data)
+	}
+
+	const start = "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{}}\n\n"
+	require.False(t, SSEStartsOutput([]byte(start)))
+	require.True(t, SSEStartsOutput([]byte(start+"data: {\"type\":\"content_block_delta\",\"delta\":{\"text\":\"a\"}}\n\n")))
 }
 
 func TestTrackerTelemetry(t *testing.T) {

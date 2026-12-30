@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/liverequest"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/Wei-Shaw/sub2api/internal/util/responseheaders"
 	"github.com/tidwall/gjson"
@@ -1239,7 +1240,7 @@ func (s *GatewayService) handleStreamingResponse(ctx context.Context, resp *http
 
 				// usage 与首 token 时间按原事件算一次，还原器可能把这一事件拆成多个块或整段扣住。
 				if data != "" {
-					if firstTokenMs == nil && data != "[DONE]" && !anthropicStreamDataIsPing(data) {
+					if firstTokenMs == nil && liverequest.StartsOutput([]byte(data)) {
 						ms := int(time.Since(startTime).Milliseconds())
 						firstTokenMs = &ms
 					}

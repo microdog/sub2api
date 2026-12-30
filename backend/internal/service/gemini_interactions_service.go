@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/liverequest"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/geminicli"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/Wei-Shaw/sub2api/internal/util/responseheaders"
@@ -538,7 +539,7 @@ func (s *GeminiMessagesCompatService) handleInteractionsStreamingResponse(
 						finished = true
 						failed = true
 					}
-					if firstTokenMs == nil {
+					if firstTokenMs == nil && liverequest.StartsOutput(rawBytes) {
 						ms := int(time.Since(startTime).Milliseconds())
 						firstTokenMs = &ms
 					}

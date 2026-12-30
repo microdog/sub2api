@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/apicompat"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 )
@@ -119,6 +120,76 @@ func TestOpenAIResponsesTTFTDefaultsToSemanticOutput(t *testing.T) {
 				`{"type":"response.output_text.delta","delta":"test output"}`)
 			require.NotNil(t, result.firstTokenMs)
 			require.Less(t, *result.firstTokenMs, 100)
+		})
+	}
+}
+
+// Streams converted from Responses and raw Chat Completions streams open with
+// metadata that must not count as the first token.
+func TestOpenAIChatAndMessagesTTFTSkipsStreamMetadata(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	const responsesMetadata = "data: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_test\"}}\n\n" +
+		"data: {\"type\":\"response.output_item.added\",\"item\":{\"id\":\"item_test\",\"type\":\"message\",\"content\":[]}}\n\n"
+	const responsesOutput = "data: {\"type\":\"response.output_text.delta\",\"delta\":\"test output\"}\n\n" +
+		"data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_test\",\"status\":\"completed\",\"usage\":{\"input_tokens\":1,\"output_tokens\":1}}}\n\n"
+	const chatMetadata = "data: {\"id\":\"chatcmpl_test\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\"}}]}\n\n"
+	const chatOutput = "data: {\"id\":\"chatcmpl_test\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"test output\"},\"finish_reason\":\"stop\"}]}\n\n" +
+		"data: [DONE]\n\n"
+	account := &Account{ID: 1, Name: "account_test", Platform: PlatformOpenAI}
+
+	tests := []struct {
+		name             string
+		metadata, output string
+		run              func(*OpenAIGatewayService, *http.Response, *gin.Context) (*int, error)
+	}{
+		{name: "responses to messages", metadata: responsesMetadata, output: responsesOutput,
+			run: func(svc *OpenAIGatewayService, resp *http.Response, c *gin.Context) (*int, error) {
+				result, err := svc.handleAnthropicStreamingResponse(resp, c, account, "m", "m", "m", time.Now())
+				if err != nil {
+					return nil, err
+				}
+				return result.FirstTokenMs, nil
+			}},
+		{name: "responses to chat completions", metadata: responsesMetadata, output: responsesOutput,
+			run: func(svc *OpenAIGatewayService, resp *http.Response, c *gin.Context) (*int, error) {
+				result, err := svc.handleChatStreamingResponse(resp, c, account, "m", "m", "m", time.Now(), 0)
+				if err != nil {
+					return nil, err
+				}
+				return result.FirstTokenMs, nil
+			}},
+		{name: "raw chat completions", metadata: chatMetadata, output: chatOutput,
+			run: func(svc *OpenAIGatewayService, resp *http.Response, c *gin.Context) (*int, error) {
+				beginUpstreamResponseModelObservation(c)
+				result, err := svc.streamRawChatCompletions(c, resp, account, "m", "m", "m", nil, nil, time.Now(), 0)
+				if err != nil {
+					return nil, err
+				}
+				return result.FirstTokenMs, nil
+			}},
+		{name: "chat completions scan", metadata: chatMetadata, output: chatOutput,
+			run: func(svc *OpenAIGatewayService, resp *http.Response, c *gin.Context) (*int, error) {
+				st := svc.scanCCStream(c, resp, account, "m", "test", "rid", time.Now(), func(*apicompat.ChatCompletionsChunk) {})
+				return st.FirstTokenMs, st.Err
+			}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			reader, writer := io.Pipe()
+			defer func() { _ = reader.Close() }()
+			go func() {
+				defer func() { _ = writer.Close() }()
+				_, _ = io.WriteString(writer, tt.metadata)
+				time.Sleep(120 * time.Millisecond)
+				_, _ = io.WriteString(writer, tt.output)
+			}()
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+			svc := &OpenAIGatewayService{cfg: &config.Config{Gateway: config.GatewayConfig{MaxLineSize: defaultMaxLineSize}}}
+			firstTokenMs, err := tt.run(svc, &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: reader}, c)
+			require.NoError(t, err)
+			require.NotNil(t, firstTokenMs)
+			require.GreaterOrEqual(t, *firstTokenMs, 100)
 		})
 	}
 }

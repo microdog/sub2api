@@ -23,6 +23,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/Wei-Shaw/sub2api/internal/domain"
 	"github.com/Wei-Shaw/sub2api/internal/liverequest"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/apicompat"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/openai"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/xai"
@@ -219,10 +220,25 @@ func anthropicStreamEventIsTerminal(eventName, data string) bool {
 	return gjson.Get(trimmed, "type").String() == "message_stop"
 }
 
-// anthropicStreamDataIsPing reports whether an Anthropic SSE data payload is a
-// ping event, which only keeps the connection alive and carries no output.
-func anthropicStreamDataIsPing(data string) bool {
-	return gjson.Get(data, "type").String() == "ping"
+// anthropicEventStartsOutput is liverequest.StartsOutput for a decoded event.
+func anthropicEventStartsOutput(event *apicompat.AnthropicStreamEvent) bool {
+	if event == nil {
+		return false
+	}
+	if event.ContentBlock != nil {
+		block := event.ContentBlock
+		return block.Type == "tool_use" ||
+			block.Text != "" ||
+			block.Thinking != "" ||
+			block.Source != nil
+	}
+	if event.Delta != nil {
+		delta := event.Delta
+		return delta.Text != "" ||
+			delta.PartialJSON != "" ||
+			delta.Thinking != ""
+	}
+	return false
 }
 
 func cloneStringSlice(src []string) []string {
