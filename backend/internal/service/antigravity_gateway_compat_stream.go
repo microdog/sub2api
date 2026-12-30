@@ -260,7 +260,7 @@ func (s *antigravityCompatStreamSession) emitOrBuffer(event apicompat.AnthropicS
 	}
 
 	s.pendingEvents = append(s.pendingEvents, event)
-	if !isMeaningfulAntigravityCompatEvent(&event) {
+	if !anthropicEventStartsOutput(&event) {
 		return
 	}
 
@@ -271,26 +271,6 @@ func (s *antigravityCompatStreamSession) emitOrBuffer(event apicompat.AnthropicS
 		s.adapter.Emit(&s.pendingEvents[i], s.writer)
 	}
 	s.pendingEvents = nil
-}
-
-func isMeaningfulAntigravityCompatEvent(event *apicompat.AnthropicStreamEvent) bool {
-	if event == nil {
-		return false
-	}
-	if event.ContentBlock != nil {
-		block := event.ContentBlock
-		return block.Type == "tool_use" ||
-			block.Text != "" ||
-			block.Thinking != "" ||
-			block.Source != nil
-	}
-	if event.Delta != nil {
-		delta := event.Delta
-		return delta.Text != "" ||
-			delta.PartialJSON != "" ||
-			delta.Thinking != ""
-	}
-	return false
 }
 
 func mergeAntigravityCompatUsage(dst *ClaudeUsage, src *antigravity.ClaudeUsage) {

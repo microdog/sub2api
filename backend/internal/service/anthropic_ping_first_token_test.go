@@ -18,7 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// firstTokenProbeWriter signals the first ping and the first non-ping payload
+// firstTokenProbeWriter signals the first ping and the first model output
 // written to the client.
 type firstTokenProbeWriter struct {
 	gin.ResponseWriter
@@ -31,7 +31,7 @@ type firstTokenProbeWriter struct {
 func (w *firstTokenProbeWriter) observe(s string) {
 	if strings.Contains(s, "ping") {
 		w.pingOnce.Do(func() { close(w.pinged) })
-	} else if strings.Contains(s, "{") {
+	} else if strings.Contains(s, "firstword") {
 		w.dataOnce.Do(func() { close(w.data) })
 	}
 }
@@ -48,7 +48,7 @@ func (w *firstTokenProbeWriter) WriteString(s string) (int, error) {
 	return n, err
 }
 
-func TestAnthropicStreamFirstTokenSkipsUpstreamPing(t *testing.T) {
+func TestAnthropicStreamFirstTokenSkipsPingAndMetadata(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	const model = "claude-sonnet-4"
 	account := &Account{ID: 701}
@@ -189,13 +189,14 @@ func TestAnthropicStreamFirstTokenSkipsUpstreamPing(t *testing.T) {
 						_, _ = io.WriteString(pw, ":\n\nevent: ping\ndata: {\"type\": \"ping\"}\n\n")
 						time.Sleep(100 * time.Millisecond)
 					}
+					_, _ = io.WriteString(pw, "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-sonnet-4\",\"content\":[],\"usage\":{\"input_tokens\":3}}}\n\n"+
+						"event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n")
+					time.Sleep(100 * time.Millisecond)
 					sentAt = time.Since(start)
-					_, _ = io.WriteString(pw, "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-sonnet-4\",\"content\":[],\"usage\":{\"input_tokens\":3}}}\n\n")
+					_, _ = io.WriteString(pw, "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"firstword\"}}\n\n")
 					await(writer.data)
 					seenAt = time.Since(start)
 					_, _ = io.WriteString(pw, strings.Join([]string{
-						"event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n",
-						"event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"hi\"}}\n\n",
 						"event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n",
 						"event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":2}}\n\n",
 						"event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n",

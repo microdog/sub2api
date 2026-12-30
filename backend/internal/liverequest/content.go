@@ -15,6 +15,48 @@ type sseEffects struct {
 	inputTokens    int
 	hasInputTokens bool
 	ping           bool
+	output         bool // carries model output, see StartsOutput
+}
+
+// StartsOutput reports whether an SSE data payload carries model output: text,
+// reasoning, a tool call or media. Stream metadata such as message_start,
+// role-only chunks and empty blocks does not, so the first payload it accepts
+// marks the first token.
+func StartsOutput(data []byte) bool {
+	return extractFromJSON(data).output
+}
+
+// SSEStartsOutput is StartsOutput for a run of complete SSE events.
+func SSEStartsOutput(events []byte) bool {
+	for {
+		idx, sepLen := findSSEEventEnd(events)
+		if idx < 0 {
+			return false
+		}
+		if eff, _ := parseSSEEvent(events[:idx]); eff.output {
+			return true
+		}
+		events = events[idx+sepLen:]
+	}
+}
+
+// chatOutputFields are the Chat Completions delta fields that carry output.
+var chatOutputFields = [...]string{
+	"content", "refusal", "reasoning_content", "reasoning", "reasoning_details",
+	"tool_calls", "function_call", "audio",
+}
+
+func nonEmptyJSON(v any) bool {
+	switch v := v.(type) {
+	case string:
+		return v != ""
+	case []any:
+		return len(v) > 0
+	case map[string]any:
+		return len(v) > 0
+	default:
+		return false
+	}
 }
 
 // findSSEEventEnd returns the index of the next event separator (\n\n or
@@ -154,6 +196,9 @@ func extractFromJSON(data []byte) sseEffects {
 		case "content_block_start":
 			if cb, ok := root["content_block"].(map[string]any); ok {
 				addText(stringField(cb, "text"))
+				eff.output = stringField(cb, "type") == "tool_use" ||
+					stringField(cb, "thinking") != "" ||
+					nonEmptyJSON(cb["source"])
 			}
 		case "message_start":
 			if msg, ok := root["message"].(map[string]any); ok {
@@ -172,6 +217,14 @@ func extractFromJSON(data []byte) sseEffects {
 		case "response.function_call_arguments.delta":
 			addString(stringField(root, "delta"))
 		}
+		if strings.HasSuffix(typ, ".delta") && stringField(root, "delta") != "" ||
+			strings.HasSuffix(typ, ".partial_image") {
+			eff.output = true
+		}
+	}
+	// Gemini Interactions events name their type event_type.
+	if strings.HasSuffix(stringField(root, "event_type"), ".delta") {
+		eff.output = true
 	}
 
 	if choices, ok := root["choices"].([]any); ok {
@@ -187,6 +240,12 @@ func extractFromJSON(data []byte) sseEffects {
 			addText(stringField(delta, "content"))
 			addReasoning(stringField(delta, "reasoning_content"))
 			addReasoning(stringField(delta, "reasoning"))
+			for _, field := range chatOutputFields {
+				if nonEmptyJSON(delta[field]) {
+					eff.output = true
+					break
+				}
+			}
 			if tcs, ok := delta["tool_calls"].([]any); ok {
 				for _, tc := range tcs {
 					tcm, ok := tc.(map[string]any)
@@ -234,9 +293,15 @@ func extractFromJSON(data []byte) sseEffects {
 						}
 					}
 				}
+				if nonEmptyJSON(pm["inlineData"]) {
+					eff.output = true
+				}
 			}
 		}
 	}
 
+	if eff.contentBytes > 0 {
+		eff.output = true
+	}
 	return eff
 }

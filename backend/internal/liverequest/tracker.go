@@ -46,7 +46,10 @@ type Tracker struct {
 
 	// clockStart is what every timing is measured from: the start of the
 	// current forward attempt, or the request arrival before the first one.
-	clockStart       time.Time
+	clockStart time.Time
+	// responding is set once any response data other than a ping was written.
+	// It fixes clockStart and TTFB; the first token may come later.
+	responding       bool
 	ttfbMs           *int
 	firstTextMs      *int
 	firstReasoningMs *int
@@ -301,12 +304,13 @@ func (t *Tracker) SetEffort(ctx context.Context, effort string) {
 // BeginAttempt records the account now serving the request and restarts the
 // timing clock at start, the instant the usage log's duration and first-token
 // time are measured from. Queueing and earlier failed attempts are therefore
-// excluded from every timing alike. Once output has begun the clock is fixed.
+// excluded from every timing alike. Once the response has begun the clock is
+// fixed.
 func (t *Tracker) BeginAttempt(start time.Time, accountID int64, accountName string) {
 	t.setMeta(func(e *Entry) {
 		e.AccountID = accountID
 		e.AccountName = accountName
-		if e.FirstTokenMs == nil {
+		if !t.responding {
 			t.clockStart = start
 			t.ttfbMs = nil
 		}
@@ -348,6 +352,7 @@ func (t *Tracker) ObserveWrite(p []byte) {
 		return
 	}
 	t.responseBytes += int64(len(p))
+	t.responding = true
 	if t.entry.FirstTokenMs == nil {
 		t.entry.FirstTokenMs = new(t.elapsedMsLocked())
 		t.dirty = true
@@ -388,7 +393,8 @@ func (t *Tracker) ObserveSSE(p []byte) {
 		if !hasData {
 			continue
 		}
-		if t.entry.FirstTokenMs == nil {
+		t.responding = true
+		if eff.output && t.entry.FirstTokenMs == nil {
 			t.entry.FirstTokenMs = new(t.elapsedMsLocked())
 			changed = true
 		}
@@ -427,15 +433,15 @@ func (t *Tracker) ObserveSSE(p []byte) {
 }
 
 // MarkTTFB records the elapsed time until the latest upstream response headers
-// arrived, overwriting any earlier value. Upstream calls made after output has
-// begun did not produce the first byte and are ignored.
+// arrived, overwriting any earlier value. Upstream calls made after the
+// response has begun did not produce the first byte and are ignored.
 func (t *Tracker) MarkTTFB() {
 	if t == nil {
 		return
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if t.finished || t.entry.FirstTokenMs != nil {
+	if t.finished || t.responding {
 		return
 	}
 	t.ttfbMs = new(t.elapsedMsLocked())
