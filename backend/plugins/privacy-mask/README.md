@@ -286,7 +286,10 @@ plugin and the standalone worker. The plugin logs `source` (`request` or
 logs `status` and a `reason` such as `unauthorized`, `draining`,
 `admission_limit`, `invalid_request`, `models_unsupported`,
 `generation_mismatch`, `scan_failed` (with a bounded `detail`), `scan_timeout`,
-`scan_canceled`, `invalid_results` or `encode_failed`. Detail contains only
+`scan_canceled`, `invalid_results` or `encode_failed`. A `scan_failed` detail
+names the failure class after the engine message: `token_limit`,
+`span_limit`, `invalid_output`, `model_closed`, `canceled`, `timeout` or
+`native`. Detail contains only
 local transport or engine error text, never request or response content. A
 host-canceled stream —
 the client disconnected, including right after the terminal response event —

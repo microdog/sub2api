@@ -16,6 +16,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 	"unsafe"
+
+	"github.com/Wei-Shaw/sub2api/plugins/privacy-mask/internal/inference"
 )
 
 // The tokenizer is the model's tokenizer.json as Hugging Face's
@@ -238,7 +240,7 @@ func (v vocabSpan) each(scores bool, f func(piece []byte, quoted bool, score flo
 
 const maxTokens = 131072 // AstrLink's documented per-request token cap.
 
-var errTokenLimit = errors.New("guard: token limit exceeded")
+var errTokenLimit = inference.Fail(inference.ClassTokenLimit, errors.New("guard: token limit exceeded"))
 
 // encode is text's tokens, without <s> and </s>.
 func (t *tokenizer) encode(ctx context.Context, text string) ([]token, error) {

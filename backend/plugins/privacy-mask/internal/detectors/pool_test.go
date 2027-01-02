@@ -3,6 +3,7 @@ package detectors
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -100,5 +101,41 @@ func TestShortScanYieldsBehindOnlyOneWindow(t *testing.T) {
 		if _, err := p.Generation(t.Context(), []string{inference.Guard}); err == nil {
 			t.Fatal("closed pool authorized cached hits")
 		}
+	}
+}
+
+type failingModel struct {
+	inference.Model
+	err error
+}
+
+func (m *failingModel) Plan(context.Context, []string, inference.Options) (inference.Plan, error) {
+	return nil, m.err
+}
+
+func (m *failingModel) Close() {}
+
+// A failed scan reports only the content-free class, never the native text.
+func TestScanFailureReportsOnlyItsClass(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"classified", inference.Fail(inference.ClassTokenLimit, errors.New("native text: user input")), "privacy detector unavailable: token_limit"},
+		{"unclassified", errors.New("native text: user input"), "privacy detector unavailable: native"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			p := &Pool{workers: make(map[string]chan *batch), stop: make(chan struct{}), generation: inference.Generation("cpu")}
+			p.start(inference.Guard, &failingModel{err: tt.err})
+			defer p.Close()
+			_, err := p.Scan(t.Context(), inference.Request{Models: []string{inference.Guard}, Texts: []string{"test"}})
+			if !errors.Is(err, errUnavailable) || err.Error() != tt.want {
+				t.Fatalf("scan error = %v, want %q", err, tt.want)
+			}
+			if strings.Contains(err.Error(), "user input") {
+				t.Fatal("scan error leaked the native message")
+			}
+		})
 	}
 }

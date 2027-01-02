@@ -5,6 +5,7 @@ package detectors
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"runtime"
 	"sync"
@@ -154,8 +155,9 @@ func (b *batch) advance(model inference.Model) bool {
 		b.plan.Close()
 	}
 	if err != nil {
-		// Native diagnostics can include fragments of user input.
-		err = errUnavailable
+		// Native diagnostics can include fragments of user input; keep only
+		// the content-free failure class.
+		err = fmt.Errorf("%w: %s", errUnavailable, inference.Reason(err))
 	}
 	b.done <- outcome{spans: spans, err: err}
 	return false

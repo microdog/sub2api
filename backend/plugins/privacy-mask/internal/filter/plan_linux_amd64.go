@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"runtime"
+	"strings"
 	"time"
 	"unicode/utf8"
 	"unsafe"
@@ -80,7 +81,7 @@ func (m *model) Plan(ctx context.Context, texts []string, opts inference.Options
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.closed || m.ctx == 0 {
-		return nil, errors.New("privacy-filter model is closed")
+		return nil, inference.Fail(inference.ClassModelClosed, errors.New("privacy-filter model is closed"))
 	}
 	if opts.Partition != "" && m.cache == nil {
 		m.cache = detectioncache.New[[]float32](64<<20, 10*time.Minute)
@@ -102,7 +103,7 @@ func (p *filterPlan) Step(ctx context.Context) (bool, error) {
 		return p.done, p.err
 	}
 	if p.closed || m.closed {
-		return false, errors.New("privacy-filter model or plan is closed")
+		return false, inference.Fail(inference.ClassModelClosed, errors.New("privacy-filter model or plan is closed"))
 	}
 	err := ctx.Err()
 	if err == nil {
@@ -159,7 +160,19 @@ func (m *model) nativeError(operation string) error {
 	if message == "" {
 		message = "native operation failed"
 	}
-	return fmt.Errorf("privacy-filter %s: %s", operation, message)
+	err := fmt.Errorf("privacy-filter %s: %s", operation, message)
+	// The patched library reports fixed texts here, never input content, so
+	// they can classify the failure without changing the message.
+	for _, limit := range [...]struct{ text, class string }{
+		{"token inference limit", inference.ClassTokenLimit},
+		{"entity limit exceeded", inference.ClassSpanLimit},
+		{"non-finite logits", inference.ClassInvalidOutput},
+	} {
+		if strings.Contains(message, limit.text) {
+			return inference.Fail(limit.class, err)
+		}
+	}
+	return err
 }
 
 // Tokenize only fields reached by this step. At most one current long field
@@ -193,7 +206,7 @@ func (p *filterPlan) stepWindows(ctx context.Context) error {
 			}
 			field.windows = int(m.windowCount(field.handle))
 			if field.windows < 0 {
-				return errors.New("privacy-filter returned invalid native windows")
+				return inference.Fail(inference.ClassInvalidOutput, errors.New("privacy-filter returned invalid native windows"))
 			}
 			if field.windows == 0 {
 				m.freeField(field.handle)
@@ -205,7 +218,7 @@ func (p *filterPlan) stepWindows(ctx context.Context) error {
 		}
 		var window nativeWindow
 		if m.fieldWindow(field.handle, int32(field.next), &window) != 0 || window.ids == nil || window.length <= 0 || window.length > 4096 {
-			return errors.New("privacy-filter returned invalid native window")
+			return inference.Fail(inference.ClassInvalidOutput, errors.New("privacy-filter returned invalid native window"))
 		}
 		job := windowJob{field: p.field, index: field.next, tokens: int(window.length), row: nrows}
 		if cache {
@@ -247,7 +260,7 @@ func (p *filterPlan) stepWindows(ctx context.Context) error {
 			return err
 		}
 		if nativeOutput == nil || count != uintptr(tokens*m.labels) {
-			return errors.New("privacy-filter returned invalid native logits")
+			return inference.Fail(inference.ClassInvalidOutput, errors.New("privacy-filter returned invalid native logits"))
 		}
 	}
 	var rows [filterBatchRows][]float32
@@ -299,7 +312,7 @@ func (p *filterPlan) decodeField(index int) error {
 		return err
 	}
 	if p.spanCount+len(spans) > inference.MaxSpans {
-		return errors.New("privacy-filter span limit exceeded")
+		return inference.Fail(inference.ClassSpanLimit, errors.New("privacy-filter span limit exceeded"))
 	}
 	p.spanCount += len(spans)
 	p.results[index] = spans

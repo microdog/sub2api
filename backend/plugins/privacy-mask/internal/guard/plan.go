@@ -20,7 +20,7 @@ const guardBatchRows = 4
 // included: the same window can later be terminal and own more tokens.
 type tokenPrediction [1 + 8]byte
 
-var errInvalidOutput = errors.New("invalid model output")
+var errInvalidOutput = inference.Fail(inference.ClassInvalidOutput, errors.New("invalid model output"))
 
 type planField struct {
 	text   string
@@ -51,7 +51,7 @@ func (m *model) Plan(ctx context.Context, texts []string, opts inference.Options
 		return nil, err
 	}
 	if m.runner == nil {
-		return nil, errors.New("guard: model is closed")
+		return nil, inference.Fail(inference.ClassModelClosed, errors.New("guard: model is closed"))
 	}
 	if len(texts) > inference.MaxTexts {
 		return nil, errors.New("guard: input exceeds text limit")
@@ -88,7 +88,7 @@ func (p *guardPlan) Step(ctx context.Context) (bool, error) {
 		return p.done, p.err
 	}
 	if p.model == nil || p.model.runner == nil {
-		return false, errors.New("guard: model or plan is closed")
+		return false, inference.Fail(inference.ClassModelClosed, errors.New("guard: model or plan is closed"))
 	}
 	if err := ctx.Err(); err != nil {
 		p.err = err
@@ -337,7 +337,7 @@ func (p *guardPlan) stitch(job planWindow, pred []tokenPrediction, logits []floa
 		kind := kinds[(best-1)/2]
 		if best%2 == 1 || p.cur < 0 || spans[p.cur].Label != kind {
 			if p.spanCount == inference.MaxSpans {
-				return errors.New("span limit exceeded")
+				return inference.Fail(inference.ClassSpanLimit, errors.New("span limit exceeded"))
 			}
 			p.spanCount++
 			p.cur = len(spans)
