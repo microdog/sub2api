@@ -44,7 +44,7 @@ func run() error {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
 		}
-		return errors.New("invalid inference command settings")
+		return fmt.Errorf("invalid inference command settings: %w", err)
 	}
 	if flags.NArg() != 0 || *tokenFile == "" || (*certFile == "") != (*keyFile == "") {
 		return errors.New("invalid inference command settings")
@@ -56,7 +56,7 @@ func run() error {
 	if *certFile != "" {
 		certificate, err := tls.LoadX509KeyPair(*certFile, *keyFile)
 		if err != nil {
-			return errors.New("inference TLS configuration unavailable")
+			return fmt.Errorf("inference TLS configuration unavailable: %w", err)
 		}
 		tlsConfig = &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{certificate}}
 	}
@@ -74,16 +74,16 @@ func run() error {
 	pool, err := detectors.Open(startup, *root, *device, *threads, models)
 	cancelStartup()
 	if err != nil {
-		return errors.New("native inference startup failed")
+		return fmt.Errorf("native inference startup failed: %w", err)
 	}
 	defer pool.Close()
 	handler, err := remote.NewHandler(pool, token, *device, models)
 	if err != nil {
-		return errors.New("invalid inference service settings")
+		return fmt.Errorf("invalid inference service settings: %w", err)
 	}
 	listener, err := net.Listen("tcp", *listen)
 	if err != nil {
-		return errors.New("inference listen failed")
+		return fmt.Errorf("inference listen failed: %w", err)
 	}
 	server := &http.Server{
 		Handler:           handler,
@@ -106,7 +106,7 @@ func run() error {
 	select {
 	case err := <-finished:
 		if !errors.Is(err, http.ErrServerClosed) {
-			return errors.New("inference HTTP server failed")
+			return fmt.Errorf("inference HTTP server failed: %w", err)
 		}
 		return nil
 	case <-ctx.Done():
@@ -118,7 +118,7 @@ func run() error {
 		_ = server.Close()
 	}
 	if err := <-finished; !errors.Is(err, http.ErrServerClosed) {
-		return errors.New("inference HTTP server failed")
+		return fmt.Errorf("inference HTTP server failed: %w", err)
 	}
 	return nil
 }
@@ -126,7 +126,7 @@ func run() error {
 func readToken(path string) (_ string, err error) {
 	file, err := os.Open(path)
 	if err != nil {
-		return "", errors.New("inference credential unavailable")
+		return "", fmt.Errorf("inference credential unavailable: %w", err)
 	}
 	defer func() {
 		if closeErr := file.Close(); closeErr != nil {
@@ -134,20 +134,26 @@ func readToken(path string) (_ string, err error) {
 		}
 	}()
 	info, err := file.Stat()
-	if err != nil || !info.Mode().IsRegular() {
-		return "", errors.New("inference credential unavailable")
+	if err != nil {
+		return "", fmt.Errorf("inference credential unavailable: %w", err)
+	}
+	if !info.Mode().IsRegular() {
+		return "", errors.New("inference credential unavailable: not a regular file")
 	}
 	data, err := io.ReadAll(io.LimitReader(file, 4099))
-	if err != nil || len(data) > 4098 {
-		return "", errors.New("invalid inference credential")
+	if err != nil {
+		return "", fmt.Errorf("inference credential unavailable: %w", err)
+	}
+	if len(data) > 4098 {
+		return "", errors.New("invalid inference credential: file is too large")
 	}
 	token := strings.TrimSuffix(strings.TrimSuffix(string(data), "\n"), "\r")
 	if len(token) < 32 || len(token) > 4096 {
-		return "", errors.New("invalid inference credential")
+		return "", errors.New("invalid inference credential: length must be 32 to 4096 characters")
 	}
 	for i := range len(token) {
 		if token[i] < '!' || token[i] > '~' {
-			return "", errors.New("invalid inference credential")
+			return "", errors.New("invalid inference credential: must be visible ASCII")
 		}
 	}
 	return token, nil
