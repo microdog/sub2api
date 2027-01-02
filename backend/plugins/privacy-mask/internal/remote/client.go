@@ -102,7 +102,36 @@ func New(endpoint, token string, roots *x509.CertPool) (*Client, error) {
 const (
 	generationHeader = "X-Privacy-Generation"
 	modelsHeader     = "X-Privacy-Models"
+	// failureHeader names a failed request's content-free reason, failing
+	// model and engine failure class, so the plugin log can record why
+	// inference failed without reading the worker log.
+	failureHeader = "X-Privacy-Failure"
 )
+
+const maxFailureContext = 256
+
+// failureContext returns the worker's content-free failure description from a
+// failed response. Missing, oversized or malformed values are ignored.
+func failureContext(reply *http.Response) string {
+	values := reply.Header.Values(failureHeader)
+	if len(values) != 1 || values[0] == "" || len(values[0]) > maxFailureContext {
+		return ""
+	}
+	for i := range len(values[0]) {
+		if c := values[0][i]; c <= ' ' || c > '~' {
+			return ""
+		}
+	}
+	return values[0]
+}
+
+func statusDetail(reply *http.Response) string {
+	detail := fmt.Sprintf("status %d", reply.StatusCode)
+	if failure := failureContext(reply); failure != "" {
+		detail += ": " + failure
+	}
+	return detail
+}
 
 // Generation checks the selected models with the authenticated service even
 // on an all-cache-hit request. A deployment change must invalidate prior hits
@@ -130,7 +159,7 @@ func (c *Client) Generation(ctx context.Context, models []string) (string, error
 		return "", unavailable("close response: " + err.Error())
 	}
 	if reply.StatusCode != http.StatusOK {
-		return "", unavailable(fmt.Sprintf("status %d", reply.StatusCode))
+		return "", unavailable(statusDetail(reply))
 	}
 	if len(g) != 1 {
 		return "", unavailable("missing generation header")
@@ -181,7 +210,7 @@ func (c *Client) Scan(ctx context.Context, req inference.Request) (_ []inference
 		}
 	}()
 	if reply.StatusCode != http.StatusOK {
-		return nil, unavailable(fmt.Sprintf("status %d", reply.StatusCode))
+		return nil, unavailable(statusDetail(reply))
 	}
 	if !jsonContentType(reply.Header.Get("Content-Type")) {
 		return nil, unavailable("unexpected content type")

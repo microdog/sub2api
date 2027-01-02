@@ -5,6 +5,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/binary"
+	"fmt"
 	"hash"
 	"time"
 	"unsafe"
@@ -406,15 +407,15 @@ func (s *modelSession) scanPredictions(ctx context.Context, req inference.Reques
 			req.Texts = append(req.Texts, unit.texts...)
 		}
 	}
-	if inference.ValidateRequest(req) != nil {
-		return nil, &detectError{reason: "predict_failed", cause: masking.ErrDetection}
+	if err := inference.ValidateRequest(req); err != nil {
+		return nil, &detectError{reason: "predict_failed", cause: fmt.Errorf("%w: %w", masking.ErrDetection, err)}
 	}
 	results, err := s.scanner.Scan(ctx, req)
 	if err != nil {
 		return nil, err
 	}
-	if inference.ValidateResults(req, results) != nil {
-		return nil, &detectError{reason: "predict_failed", cause: masking.ErrDetection}
+	if err := inference.ValidateResults(req, results); err != nil {
+		return nil, &detectError{reason: "predict_failed", cause: fmt.Errorf("%w: %w", masking.ErrDetection, err)}
 	}
 	if len(units) == 1 {
 		return []*predictionSet{{Results: results}}, nil

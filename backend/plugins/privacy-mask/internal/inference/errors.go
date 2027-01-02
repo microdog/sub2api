@@ -37,6 +37,26 @@ func Fail(class string, err error) error {
 	return &Classified{Class: class, Err: err}
 }
 
+// ModelError names the selected model whose detector failed. The model name
+// is a fixed identifier, never input text.
+type ModelError struct {
+	Model string
+	Err   error
+}
+
+func (e *ModelError) Error() string { return e.Model + ": " + e.Err.Error() }
+
+func (e *ModelError) Unwrap() error { return e.Err }
+
+// ModelOf returns the model named by err, or "" when none is known.
+func ModelOf(err error) string {
+	var model *ModelError
+	if errors.As(err, &model) {
+		return model.Model
+	}
+	return ""
+}
+
 // Reason returns the failure class of err. Unmarked errors, including native
 // diagnostics, share ClassNative.
 func Reason(err error) string {

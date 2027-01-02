@@ -516,6 +516,28 @@ func TestClientErrorsWrapUnavailableWithDetail(t *testing.T) {
 	}
 }
 
+func TestClientReportsWorkerFailureContext(t *testing.T) {
+	handler := fixtureHandler(t, scannerFunc(func(context.Context, inference.Request) ([]inference.Result, error) {
+		return nil, &inference.ModelError{Model: inference.Guard, Err: inference.Fail(inference.ClassTokenLimit, errors.New("native jane@example.org"))}
+	}))
+	server := httptest.NewTLSServer(handler)
+	defer server.Close()
+	client := trustedClient(t, server, "")
+	if _, err := client.Scan(context.Background(), testRequest); !errors.Is(err, errUnavailable) || !strings.Contains(err.Error(), "status 503: scan_failed:astrlink-guard:token_limit") || strings.Contains(err.Error(), "jane@example.org") {
+		t.Fatalf("scan error did not carry the failure context: %v", err)
+	}
+	// A malformed header from a peer is ignored instead of reaching the log.
+	broken := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set(failureHeader, "scan_failed bad value")
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer broken.Close()
+	other := trustedClient(t, broken, "")
+	if _, err := other.Scan(context.Background(), testRequest); !errors.Is(err, errUnavailable) || err.Error() != "privacy inference unavailable: status 503" {
+		t.Fatalf("malformed failure header was not ignored: %v", err)
+	}
+}
+
 func TestWorkerLogsInferenceFailure(t *testing.T) {
 	var logs bytes.Buffer
 	previous := slog.Default()

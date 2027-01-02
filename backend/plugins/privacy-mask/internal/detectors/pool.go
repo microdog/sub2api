@@ -157,7 +157,8 @@ func (b *batch) advance(model inference.Model) bool {
 	if err != nil {
 		// Native diagnostics can include fragments of user input; keep only
 		// the content-free failure class.
-		err = fmt.Errorf("%w: %s", errUnavailable, inference.Reason(err))
+		class := inference.Reason(err)
+		err = inference.Fail(class, fmt.Errorf("%w: %s", errUnavailable, class))
 	}
 	b.done <- outcome{spans: spans, err: err}
 	return false
@@ -192,7 +193,7 @@ func (p *Pool) Scan(ctx context.Context, req inference.Request) ([]inference.Res
 	for i, name := range req.Models {
 		worker := p.workers[name]
 		if worker == nil {
-			return nil, errUnavailable
+			return nil, &inference.ModelError{Model: name, Err: errUnavailable}
 		}
 		job := &batch{ctx: ctx, texts: req.Texts, options: req.Options, done: done, work: inference.WorkFrom(ctx)}
 		if job.work != nil {
@@ -200,19 +201,19 @@ func (p *Pool) Scan(ctx context.Context, req inference.Request) ([]inference.Res
 		}
 		select {
 		case <-p.stop:
-			return nil, errUnavailable
+			return nil, &inference.ModelError{Model: name, Err: errUnavailable}
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		case worker <- job:
 		}
 		select {
 		case <-p.stop:
-			return nil, errUnavailable
+			return nil, &inference.ModelError{Model: name, Err: errUnavailable}
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		case result := <-done:
 			if result.err != nil {
-				return nil, result.err
+				return nil, &inference.ModelError{Model: name, Err: result.err}
 			}
 			results[i] = inference.Result{Model: name, Spans: result.spans}
 		}

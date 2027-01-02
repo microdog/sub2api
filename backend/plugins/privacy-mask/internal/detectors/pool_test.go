@@ -122,8 +122,8 @@ func TestScanFailureReportsOnlyItsClass(t *testing.T) {
 		err  error
 		want string
 	}{
-		{"classified", inference.Fail(inference.ClassTokenLimit, errors.New("native text: user input")), "privacy detector unavailable: token_limit"},
-		{"unclassified", errors.New("native text: user input"), "privacy detector unavailable: native"},
+		{"classified", inference.Fail(inference.ClassTokenLimit, errors.New("native text: user input")), "astrlink-guard: privacy detector unavailable: token_limit"},
+		{"unclassified", errors.New("native text: user input"), "astrlink-guard: privacy detector unavailable: native"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			p := &Pool{workers: make(map[string]chan *batch), stop: make(chan struct{}), generation: inference.Generation("cpu")}

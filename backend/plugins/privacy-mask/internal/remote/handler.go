@@ -115,14 +115,12 @@ func (h *Handler) detect(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Method == http.MethodHead {
 		if h.draining.Load() {
-			logFailure(http.StatusServiceUnavailable, "draining")
-			w.WriteHeader(http.StatusServiceUnavailable)
+			writeHeadFailure(w, http.StatusServiceUnavailable, "draining")
 			return
 		}
 		models := strings.SplitN(r.Header.Get(modelsHeader), ",", 3)
 		if len(r.Header.Values(modelsHeader)) != 1 || !h.supports(models) {
-			logFailure(http.StatusBadRequest, "models_unsupported")
-			w.WriteHeader(http.StatusBadRequest)
+			writeHeadFailure(w, http.StatusBadRequest, "models_unsupported")
 			return
 		}
 		w.Header().Set(generationHeader, h.generation)
@@ -205,7 +203,7 @@ func (h *Handler) detect(w http.ResponseWriter, r *http.Request) {
 		case ctx.Err() != nil:
 			writeFailure(w, http.StatusServiceUnavailable, "scan_canceled")
 		case err != nil:
-			writeFailure(w, http.StatusServiceUnavailable, "scan_failed", failureDetail(err))
+			writeScanFailure(w, err)
 		default:
 			writeFailure(w, http.StatusServiceUnavailable, "invalid_results")
 		}
@@ -233,11 +231,35 @@ func logFailure(status int, reason string, detail ...string) {
 	slog.Warn("privacy_inference_failed", attrs...)
 }
 
+// writeFailure logs the failure and answers with a fixed body. The response
+// carries the failure reason in X-Privacy-Failure; a caller that knows more
+// sets a richer value first.
 func writeFailure(w http.ResponseWriter, status int, reason string, detail ...string) {
 	logFailure(status, reason, detail...)
+	if w.Header().Get(failureHeader) == "" {
+		w.Header().Set(failureHeader, reason)
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_, _ = w.Write([]byte("{\"error\":\"inference unavailable\"}\n"))
+}
+
+// writeScanFailure answers a failed scan. Its header names the failing model
+// and content-free failure class, never native diagnostics or input text.
+func writeScanFailure(w http.ResponseWriter, err error) {
+	value := "scan_failed:" + inference.Reason(err)
+	if model := inference.ModelOf(err); model != "" {
+		value = "scan_failed:" + model + ":" + inference.Reason(err)
+	}
+	w.Header().Set(failureHeader, value)
+	writeFailure(w, http.StatusServiceUnavailable, "scan_failed", failureDetail(err))
+}
+
+// writeHeadFailure answers a failed HEAD check without a body.
+func writeHeadFailure(w http.ResponseWriter, status int, reason string) {
+	logFailure(status, reason)
+	w.Header().Set(failureHeader, reason)
+	w.WriteHeader(status)
 }
 
 // failureDetail keeps local error text short and single-line so log records
